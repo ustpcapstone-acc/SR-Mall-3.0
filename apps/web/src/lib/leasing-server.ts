@@ -11,6 +11,7 @@ import { notify } from "@/lib/notify";
 import { formatPHDate } from "@/lib/ph-date";
 import {
   DEFAULT_LEASE_SETTINGS,
+  NON_PAYMENT_END,
   addDays,
   addMonths,
   daysUntil,
@@ -222,7 +223,7 @@ export async function runRenewalSweep(now: Date = new Date()) {
       continue;
     } else if (days < -s.graceDays) {
       // Grace is over: remove the tenant from the space.
-      if (await endLease(lease.id, "Not renewed by the end of the grace period")) {
+      if (await endLease(lease.id, NON_PAYMENT_END)) {
         out.removed++;
         await notify("EXPIRING_CONTRACTS", {
           recipients: [lease.tenant.userId],

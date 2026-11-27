@@ -22,6 +22,9 @@ export type LeaseSettingsData = {
 };
 export const DEFAULT_LEASE_SETTINGS: LeaseSettingsData = { reminderDays: [7, 1], graceDays: 7, finalWarningDays: 1, billDaysBefore: 10 };
 
+/** Written on a lease the daily sweep ends because rent was never paid. */
+export const NON_PAYMENT_END = "Not renewed by the end of the grace period";
+
 /** Window the Renewals page calls "upcoming". */
 export const UPCOMING_WINDOW_DAYS = 30;
 

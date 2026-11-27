@@ -11,6 +11,7 @@ import { reserveSlotAction } from "@/app/actions/space-slot";
 import { toast } from "sonner";
 import { announceSlotChange } from "@/lib/slot-live";
 import { ReservationStepper } from "@/components/reservation-stepper";
+import { RentalTerms } from "@/components/rental-terms";
 import {
   PERMIT_FOLDER,
   PERMIT_MAX_BYTES,
@@ -46,6 +47,7 @@ export default function SpaceDetailModal({
   // Confirmation step before the reservation is actually submitted
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [agreed, setAgreed] = useState(false);
+  const [termsAgreed, setTermsAgreed] = useState(false);
   const [confirmError, setConfirmError] = useState<string | null>(null);
   // Business permit (required) and the "in process" screen after submitting
   const [permit, setPermit] = useState<Permit | null>(null);
@@ -102,6 +104,7 @@ export default function SpaceDetailModal({
       return;
     }
     setAgreed(false);
+    setTermsAgreed(false);
     setConfirmError(null);
     setPermit(null);
     setSubmitted(false);
@@ -139,11 +142,11 @@ export default function SpaceDetailModal({
 
   // Step 2: the customer confirmed → submit
   const submitReservation = async () => {
-    if (!user || !agreed || !permit) return;
+    if (!user || !agreed || !termsAgreed || !permit) return;
     setIsReserving(true);
     setConfirmError(null);
     try {
-      const res: any = await reserveSlotAction(slot.unit_id, user.id, user.name || "Customer", permit);
+      const res: any = await reserveSlotAction(slot.unit_id, user.id, user.name || "Customer", permit, termsAgreed);
       if (res.success) {
         setStatus("RESERVED");
         // Update this tab's lists right away (other tabs get it via realtime)
@@ -394,6 +397,8 @@ export default function SpaceDetailModal({
                   )}
                 </div>
 
+                <RentalTerms agreed={termsAgreed} onAgreedChange={setTermsAgreed} />
+
                 <Checkbox
                   label={`I understand and want to reserve Unit ${slot.unit_id}.`}
                   checked={agreed}
@@ -413,7 +418,7 @@ export default function SpaceDetailModal({
                   <Button
                     variant="primary"
                     loading={isReserving}
-                    disabled={!agreed || !permit || uploadingPermit || isReserving || status !== "AVAILABLE"}
+                    disabled={!agreed || !termsAgreed || !permit || uploadingPermit || isReserving || status !== "AVAILABLE"}
                     onClick={submitReservation}
                   >
                     Confirm reservation

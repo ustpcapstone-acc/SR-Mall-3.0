@@ -2,6 +2,7 @@ import { formatPHDate } from "@/lib/ph-date";
 import type { ReportStatus } from "@/lib/leasing";
 import { NO_METHOD, sumAmounts, totalsByMethod, type CollectionReport } from "@/lib/collections";
 import { phDayStart } from "@/lib/ph-date";
+import { periodLabel, periodStatus, periodTotals, sortPeriodRows, type PeriodReport } from "@/lib/period-report";
 
 /**
  * Helper to convert an image URL to a Base64 string.
@@ -568,6 +569,98 @@ export const generatePaymentHistoryPDF = async (
 };
 
 /** Money received on one day, with totals by method and places to sign. */
+/** Who paid and who didn't, for the bills due between two days. */
+export const generatePeriodReportPDF = async (report: PeriodReport) => {
+  if (typeof window === "undefined") return;
+
+  const { jsPDF } = await import("jspdf");
+  const { default: autoTable } = await import("jspdf-autotable");
+
+  const doc = new jsPDF("l", "mm", "a4");
+
+  try {
+    const logoBase64 = await getBase64ImageFromURL(LOGO_URL);
+    doc.addImage(logoBase64, "JPEG", 14, 10, 15, 15);
+  } catch (e) {
+    doc.setFillColor(190, 30, 45);
+    doc.rect(14, 10, 15, 15, "F");
+  }
+
+  doc.setTextColor(190, 30, 45);
+  doc.setFontSize(20);
+  doc.setFont("helvetica", "bold");
+  doc.text("SR-MANAGE", 32, 20);
+
+  doc.setTextColor(40, 40, 40);
+  doc.setFontSize(18);
+  doc.text("Collection Report by Due Date", 14, 37);
+
+  doc.setFontSize(10);
+  doc.setFont("helvetica", "normal");
+  doc.text(`Rent and bills due ${periodLabel(report)}`, 14, 45);
+  doc.text(`Generated on: ${formatPHDate(new Date())}`, 283, 45, { align: "right" });
+
+  const head = { fillColor: [190, 30, 45] as [number, number, number], textColor: [255, 255, 255] as [number, number, number], fontStyle: "bold" as const };
+  const t = periodTotals(report.rows);
+  autoTable(doc, {
+    startY: 51,
+    head: [["", "Bills", "Amount"]],
+    body: [
+      ["Due", String(t.due.count), pesos(t.due.amount)],
+      ["Paid", String(t.paid.count), pesos(t.paid.amount)],
+      ["Not paid", String(t.unpaid.count), pesos(t.unpaid.amount)],
+      ["Of which past due", String(t.pastDue.count), pesos(t.pastDue.amount)],
+    ],
+    headStyles: head,
+    styles: { fontSize: 9, cellPadding: 2.5 },
+    tableWidth: 140,
+  });
+
+  const after = () => (doc as any).lastAutoTable.finalY as number;
+  autoTable(doc, {
+    startY: after() + 8,
+    head: [["Shop", "Unit", "For", "Due date", "Status", "Amount"]],
+    body: report.rows.length
+      ? sortPeriodRows(report.rows).map((r) => [
+          r.shopName,
+          r.unitId || "-",
+          [r.rent ? "Rent" : "Other charges", r.invoiceNumber].filter(Boolean).join("\n"),
+          formatPHDate(r.dueDate),
+          [periodStatus(r), r.method].filter(Boolean).join("\n"),
+          pesos(r.amount),
+        ])
+      : [[{ content: "Nothing was due in these dates.", colSpan: 6 }]],
+    headStyles: head,
+    alternateRowStyles: { fillColor: [248, 248, 248] },
+    styles: { fontSize: 8, cellPadding: 2.5, valign: "middle" },
+    columnStyles: { 4: { cellWidth: 80 }, 5: { halign: "right", fontStyle: "bold" } },
+    // A bill is never cut across two pages.
+    rowPageBreak: "avoid",
+  });
+
+  if (report.notDue.length) {
+    autoTable(doc, {
+      startY: after() + 8,
+      head: [["No rent due in these dates", "Unit", "Lease paid through"]],
+      body: report.notDue.map((n) => [n.shopName, n.unitId, formatPHDate(n.paidThrough)]),
+      headStyles: { fillColor: [90, 90, 90], textColor: [255, 255, 255], fontStyle: "bold" },
+      styles: { fontSize: 8, cellPadding: 2.5 },
+      rowPageBreak: "avoid",
+    });
+  }
+
+  const pages = doc.getNumberOfPages();
+  for (let page = 1; page <= pages; page++) {
+    doc.setPage(page);
+    doc.setFontSize(8);
+    doc.setTextColor(150, 150, 150);
+    doc.text(`Page ${page} of ${pages}`, 14, 202);
+    doc.text("SR Mall Property Management", 283, 202, { align: "right" });
+  }
+
+  doc.save(`SR-Due-${report.from}-to-${report.to}.pdf`);
+};
+
 export const generateCollectionReportPDF = async (report: CollectionReport) => {
   if (typeof window === "undefined") return;
 

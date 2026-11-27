@@ -5,6 +5,8 @@ import { prisma } from "@srmall/database";
 import { emailBaseUrl } from "@/utils/get-base-url";
 import { revalidatePath } from "next/cache";
 import { notify } from "@/lib/notify";
+import { TERMS_ERROR } from "@/lib/terms";
+import { acceptanceData } from "@/lib/terms-server";
 import { MAX_UNIT_RENT, NO_HOLD, twinMessage, unitKey, unitLock } from "@/lib/unit-rules";
 import { unitHolds } from "@/lib/unit-holds";
 import { NOT_PLACED, UNIT_BOX } from "@/lib/floor-layout";
@@ -284,9 +286,11 @@ export async function reserveSlotAction(
   userId: string,
   userName: string,
   permit?: PermitUpload,
+  acceptedTerms?: boolean,
 ) {
   try {
     await requireSelf(userId);
+    if (acceptedTerms !== true) return { success: false, error: TERMS_ERROR };
     // The business permit is required (the admin checks it before approving).
     const permitOk =
       !!permit &&
@@ -363,6 +367,8 @@ export async function reserveSlotAction(
       };
     }
 
+    const agreement = await acceptanceData(reserver, "RESERVATION", unit_id);
+
     // 1. Claim the unit atomically: only succeeds while it is still AVAILABLE,
     // so two people clicking at the same time can't both reserve it.
     const claimed = await prisma.areaSlot.updateMany({
@@ -384,18 +390,22 @@ export async function reserveSlotAction(
       };
     }
 
-    // Keep the request + business permit for the admin's review.
-    await prisma.$executeRawUnsafe(
-      `INSERT INTO "SpaceReservation" ("id","unitId","userId","permitUrl","permitName","permitType","permitSize","permitKey","status","createdAt")
-       VALUES (gen_random_uuid()::text, $1, $2, $3, $4, $5, $6, $7, 'PENDING', NOW())`,
-      unit_id,
-      userId,
-      permit!.url,
-      String(permit!.name || "business-permit").slice(0, 200),
-      permit!.type,
-      Math.round(Number(permit!.size)),
-      permit!.key || null,
-    );
+    // Keep the request + business permit for the admin's review, and the proof
+    // that the terms were agreed to.
+    await prisma.$transaction([
+      prisma.$executeRawUnsafe(
+        `INSERT INTO "SpaceReservation" ("id","unitId","userId","permitUrl","permitName","permitType","permitSize","permitKey","status","createdAt")
+         VALUES (gen_random_uuid()::text, $1, $2, $3, $4, $5, $6, $7, 'PENDING', NOW())`,
+        unit_id,
+        userId,
+        permit!.url,
+        String(permit!.name || "business-permit").slice(0, 200),
+        permit!.type,
+        Math.round(Number(permit!.size)),
+        permit!.key || null,
+      ),
+      prisma.termsAcceptance.create({ data: { ...agreement, userId } }),
+    ]);
 
     // 2+3. Notify admins through notify() (preferences + channels honoured)
     await notify("SPACE_RESERVATION", {
@@ -777,6 +787,15 @@ export async function getReservedSlotsWithDetailsAction() {
     const requestOf = new Map(requests.map((r) => [`${r.unitId}::${r.userId}`, r]));
 
     const userIds = slots.map((s) => s.tenant_id).filter(Boolean) as string[];
+    const agreements = userIds.length
+      ? await prisma.termsAcceptance.findMany({
+          where: { context: "RESERVATION", userId: { in: userIds } },
+          orderBy: { acceptedAt: "asc" },
+          select: { userId: true, unitId: true, acceptedAt: true },
+        })
+      : [];
+    // Oldest first, so the latest agreement is the one kept.
+    const agreedAt = new Map(agreements.map((a) => [`${a.unitId}::${a.userId}`, a.acceptedAt]));
     const users = await prisma.user.findMany({
       where: { id: { in: userIds } },
       select: { id: true, name: true, email: true, avatarUrl: true },
@@ -798,6 +817,7 @@ export async function getReservedSlotsWithDetailsAction() {
         ...slot,
         reservingUser: slot.tenant_id ? userMap.get(slot.tenant_id) || null : null,
         reservedAt: reservedAt.toISOString(),
+        termsAgreedAt: agreedAt.get(`${slot.unit_id}::${slot.tenant_id}`)?.toISOString() ?? null,
         hoursRemaining,
         minutesRemaining,
         remainingFormatted:

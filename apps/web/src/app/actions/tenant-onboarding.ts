@@ -10,6 +10,8 @@ import bcrypt from "bcryptjs";
 import { after } from "next/server";
 import { startSession } from "@/lib/auth-server";
 import { SHOP_CATEGORIES } from "@/lib/shop-categories";
+import { TERMS_ERROR } from "@/lib/terms";
+import { acceptanceData } from "@/lib/terms-server";
 import {
   checkAccount,
   checkBusiness,
@@ -28,7 +30,7 @@ export async function checkTenantEmailAction(email: string): Promise<{ available
   return { available: !taken };
 }
 
-export async function registerTenantAction(input: TenantApplication): Promise<Result> {
+export async function registerTenantAction(input: TenantApplication, acceptedTerms?: boolean): Promise<Result> {
   try {
     const a: TenantApplication = {
       name: String(input?.name ?? "").trim(),
@@ -54,6 +56,8 @@ export async function registerTenantAction(input: TenantApplication): Promise<Re
       }
     }
 
+    if (acceptedTerms !== true) return { success: false, error: TERMS_ERROR, step: 3 };
+
     if (await prisma.user.findUnique({ where: { email: a.email }, select: { id: true } })) {
       return {
         success: false,
@@ -74,6 +78,9 @@ export async function registerTenantAction(input: TenantApplication): Promise<Re
         mime: d.mime,
         size: Number(d.size),
       }));
+
+    // Written with the account, so there is never one without the other.
+    const agreement = await acceptanceData({ name: a.name, email: a.email }, "REGISTRATION");
 
     const user = await prisma.$transaction(async (tx) => {
       const created = await tx.user.create({
@@ -100,6 +107,7 @@ export async function registerTenantAction(input: TenantApplication): Promise<Re
           isOpen: false,
         },
       });
+      await tx.termsAcceptance.create({ data: { ...agreement, userId: created.id } });
       return created;
     });
 

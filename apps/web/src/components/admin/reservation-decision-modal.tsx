@@ -7,6 +7,7 @@ import { AdminDialog, Person } from "@/components/admin/page-kit";
 import { approveReservationAction, getPermitLinkAction, rejectReservationAction } from "@/app/actions/space-slot";
 import { useAuth } from "@/app/providers";
 import { useFloors } from "@/lib/use-floors";
+import { formatPHDateTime } from "@/lib/ph-date";
 import { useDraft } from "@/lib/drafts/use-draft";
 import { DraftNote } from "@/components/drafts/draft-note";
 import { ReservationStepper } from "@/components/reservation-stepper";
@@ -17,6 +18,8 @@ export interface ReservationRow {
   base_rent?: number | null;
   floor?: string | null;
   reservedAt?: string | null;
+  /** When the applicant agreed to the Terms and Conditions for this unit. */
+  termsAgreedAt?: string | null;
   remainingFormatted?: string | null;
   isUrgent?: boolean;
   reservingUser?: { name?: string | null; email?: string | null; avatarUrl?: string | null } | null;
@@ -200,6 +203,9 @@ export function ReservationDecisionModal({
           <Fact label="Rent">₱{Number(r.base_rent || 0).toLocaleString()}</Fact>
         </dl>
         {r.reservedAt && <p className="text-sm text-kumo-subtle">Reserved {when(r.reservedAt)}</p>}
+        {r.termsAgreedAt && (
+          <p className="text-sm text-kumo-subtle">Agreed to the Terms and Conditions {formatPHDateTime(r.termsAgreedAt)}</p>
+        )}
 
         {/* Business permit */}
         <section className="space-y-2">

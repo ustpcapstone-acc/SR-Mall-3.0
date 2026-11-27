@@ -26,6 +26,8 @@ import { RegisterTenantModal } from "@/components/admin/register-tenant-modal";
 import { RecordCashPaymentModal } from "@/components/admin/record-cash-payment-modal";
 import { RecordPaymentGuide } from "@/components/admin/record-payment-guide";
 import { PaymentHistory } from "@/components/admin/payment-history";
+import { PeriodReportPanel } from "@/components/admin/period-report";
+import { TermsAgreedList } from "@/components/admin/terms-agreed";
 import { useTabParam } from "@/lib/use-tab-param";
 import { useDraft } from "@/lib/drafts/use-draft";
 import { DraftNote } from "@/components/drafts/draft-note";
@@ -1521,6 +1523,8 @@ export default function TenantMonitoring() {
             </>
           )}
         </Panel>
+
+        <PeriodReportPanel version={allInvoices} />
           </>
         )}
       </AdminPage>
@@ -1651,6 +1655,7 @@ export default function TenantMonitoring() {
                   <Fact label="Reviews">{selectedTenant.metrics?.inquiries || 0}</Fact>
                   {!!selectedTenant.violations && <Fact label="Violations">{selectedTenant.violations}</Fact>}
                 </dl>
+                {selectedTenant.user?.id && <TermsAgreedList key={selectedTenant.user.id} userId={selectedTenant.user.id} />}
               </div>
             ) : (
               <div className="space-y-3">

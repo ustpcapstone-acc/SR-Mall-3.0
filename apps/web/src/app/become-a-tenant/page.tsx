@@ -10,6 +10,8 @@ import { Footer } from "@/components/footer";
 import { useAuth } from "@/app/providers";
 import { checkTenantEmailAction, registerTenantAction } from "@/app/actions/tenant-onboarding";
 import { SHOP_CATEGORIES } from "@/lib/shop-categories";
+import { RentalTerms } from "@/components/rental-terms";
+import { TERMS_ERROR } from "@/lib/terms";
 import {
   DOC_MAX_BYTES,
   DOC_TYPES,
@@ -183,6 +185,7 @@ export default function BecomeATenantPage() {
   const [banner, setBanner] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [agreed, setAgreed] = useState(false);
+  const [termsAgreed, setTermsAgreed] = useState(false);
   const [registered, setRegistered] = useState(false);
 
   // The password and business papers are never kept on this device.
@@ -283,9 +286,13 @@ export default function BecomeATenantPage() {
       setBanner("Please confirm the details are accurate.");
       return;
     }
+    if (!termsAgreed) {
+      setBanner(TERMS_ERROR);
+      return;
+    }
     setBusy(true);
     setBanner(null);
-    const res = await draft.send(() => registerTenantAction(form));
+    const res = await draft.send(() => registerTenantAction(form, termsAgreed));
     if (!res) {
       setBusy(false);
       return;
@@ -474,6 +481,7 @@ export default function BecomeATenantPage() {
                     checked={agreed}
                     onCheckedChange={(v) => setAgreed(v === true)}
                   />
+                  <RentalTerms agreed={termsAgreed} onAgreedChange={setTermsAgreed} />
                 </>
               )}
             </div>

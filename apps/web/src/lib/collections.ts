@@ -62,6 +62,9 @@ function cell(value: unknown) {
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
+/** Rows as CSV text. The byte order mark makes Excel read names with accents correctly. */
+export const toCsv = (lines: unknown[][]) => "\uFEFF" + lines.map((line) => line.map(cell).join(",")).join("\r\n");
+
 /** The report as a CSV file that Excel and Google Sheets open directly. */
 export function collectionCsv(report: CollectionReport) {
   const lines: unknown[][] = [
@@ -92,6 +95,5 @@ export function collectionCsv(report: CollectionReport) {
       ...report.voided.map((v) => [v.shopName, v.invoiceNumber, v.method ?? "", v.referenceNo ?? "", v.actorName ?? "", v.reason ?? "", v.amount]),
     );
   }
-  // The byte order mark makes Excel read names with accents correctly.
-  return "﻿" + lines.map((line) => line.map(cell).join(",")).join("\r\n");
+  return toCsv(lines);
 }

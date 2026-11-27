@@ -754,3 +754,19 @@ model ShopFavorite {
 
   @@id([userId, shopId])
 }
+
+/// Who agreed to the Terms and Conditions, when, and the wording they saw.
+/// Rows are only ever added; there is no link to User so the proof stays.
+model TermsAcceptance {
+  id         String   @id @default(uuid())
+  userId     String
+  userName   String?
+  userEmail  String?
+  /// RESERVATION or REGISTRATION
+  context    String
+  unitId     String?
+  terms      Json
+  acceptedAt DateTime @default(now())
+
+  @@index([userId, acceptedAt])
+}
