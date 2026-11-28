@@ -7,15 +7,16 @@ import { rejectSlipAction, voidPaymentAction } from "@/app/actions/finance";
 import { cancelRentBillAction } from "@/app/actions/rent-bills";
 import { peso } from "@/lib/leasing";
 import { PAYMENT_ACTION_LABEL, REASON_LIMITS, type PaymentLogEntry } from "@/lib/payments";
+import { REJECT_REASONS } from "@/lib/payment-proof";
 import { formatPHDate, formatPHDateTime } from "@/lib/ph-date";
 
 const REASON_TEXT = {
-  reject: { title: "Reject this deposit slip?", button: "Reject slip", action: rejectSlipAction },
+  reject: { title: "Reject this payment proof?", button: "Reject proof", action: rejectSlipAction },
   void: { title: "Void this payment?", button: "Void payment", action: voidPaymentAction },
   cancel: { title: "Cancel this rent bill?", button: "Cancel bill", action: cancelRentBillAction },
 } as const;
 
-/** Reject a deposit slip, void a payment, or cancel a rent bill. Each needs a reason. */
+/** Reject a payment proof, void a payment, or cancel a rent bill. Each needs a reason. */
 export function BillReasonDialog({
   invoice,
   mode,
@@ -78,9 +79,18 @@ export function BillReasonDialog({
             ? `The bill for ${peso(invoice.amount)} goes back to unpaid. The payment stays in its history.`
             : mode === "cancel"
               ? `The tenant no longer owes ${peso(invoice.amount)} on this bill. It returns to Bills to review, so you can correct and send it again.`
-              : "The bill goes back to unpaid and the tenant can upload a new slip."}
+              : "The bill goes back to unpaid and the tenant can send a new proof."}
           {mode === "void" && invoice.periodStart ? " For a rent bill, the lease goes back to the start of its period." : ""}
         </p>
+        {mode === "reject" && (
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Quick reasons">
+            {REJECT_REASONS.map((r) => (
+              <Button key={r} type="button" size="sm" variant="secondary" aria-pressed={reason === r} onClick={() => setReason(r)}>
+                {r.replace(/\.$/, "")}
+              </Button>
+            ))}
+          </div>
+        )}
         <InputArea
           label="Reason"
           description="The tenant will see this."
@@ -120,7 +130,7 @@ export function BillHistory({ entries }: { entries: PaymentLogEntry[] }) {
           {e.reason && <span className="block">Reason: {e.reason}</span>}
           {e.slipUrl && (
             <a href={e.slipUrl} target="_blank" rel="noopener noreferrer" className="font-medium text-kumo-link hover:underline">
-              View that slip
+              View that proof
             </a>
           )}
         </li>

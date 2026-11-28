@@ -283,7 +283,7 @@ export async function runRenewalSweep(now: Date = new Date()) {
       select: { invoiceNumber: true, periodStart: true },
     });
     const bill = bills.find((b) => sameDay(b.periodStart!, lease.endDate));
-    if (bill) notice.tenant[1] += ` Your bill ${bill.invoiceNumber} is under Payments, where you can also upload a deposit slip.`;
+    if (bill) notice.tenant[1] += ` Your bill ${bill.invoiceNumber} is under Payments, where you can also pay online and upload your proof.`;
     sent.add(notice.key);
     if (notice.key === "FINAL") sent.add("GRACE");
     await prisma.lease.update({ where: { id: lease.id }, data: { noticesSent: [...sent] } });

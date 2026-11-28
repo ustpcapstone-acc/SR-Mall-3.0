@@ -20,8 +20,8 @@ type Task = { mode: "record" | "approve" | "reject" | "cancel"; bill: PaymentRec
 
 const DONE = {
   record: "Payment recorded",
-  approve: "Deposit slip approved",
-  reject: "Deposit slip rejected",
+  approve: "Payment proof approved",
+  reject: "Payment proof rejected",
   cancel: "Bill cancelled",
 } as const;
 
@@ -40,6 +40,7 @@ const billOf = (r: PaymentRecord) => ({
   dueDate: r.dueDate,
   status: r.state,
   depositSlipUrl: r.slipUrl,
+  paymentMethod: r.method,
 });
 
 /** The accountant's home: what is waiting, what came in, and the daily report. */
@@ -62,7 +63,7 @@ export default function PaymentsPage() {
   return (
     <AdminPage
       title="Payments"
-      description="Deposit slips to check, overdue bills and the money collected."
+      description="Payment proofs to check, overdue bills and the money collected."
       actions={
         <>
           <RecordPaymentGuide />
@@ -93,7 +94,7 @@ export default function PaymentsPage() {
       ) : (
         <>
           <StatRow>
-            <Stat label="Slips to check" value={data.slips.count} hint={peso(data.slips.amount)} tone={data.slips.count ? "warning" : "default"} />
+            <Stat label="Proofs to check" value={data.slips.count} hint={peso(data.slips.amount)} tone={data.slips.count ? "warning" : "default"} />
             <Stat label="Overdue bills" value={data.overdue.count} hint={peso(data.overdue.amount)} tone={data.overdue.count ? "danger" : "default"} />
             <Stat label="Collected today" value={peso(data.today.amount)} hint={count(data.today.count, "payment")} />
             <Stat label="Collected this month" value={peso(data.month.amount)} hint={count(data.month.count, "payment")} />
@@ -104,13 +105,13 @@ export default function PaymentsPage() {
           <div className="grid items-start gap-6 xl:grid-cols-2">
             <Panel
               flush
-              title="Deposit slips to check"
+              title="Payment proofs to check"
               description={
                 data.slips.count > data.slips.rows.length ? `Showing the oldest ${data.slips.rows.length} of ${data.slips.count}` : "Oldest first"
               }
             >
               {data.slips.rows.length === 0 ? (
-                <EmptyNote title="No slips waiting">New deposit slips from tenants appear here.</EmptyNote>
+                <EmptyNote title="No proofs waiting">New payment proofs from tenants appear here.</EmptyNote>
               ) : (
                 <ul className="divide-y divide-kumo-line">
                   {data.slips.rows.map((r) => (
@@ -119,14 +120,14 @@ export default function PaymentsPage() {
                       <div className="flex flex-wrap items-center justify-end gap-2">
                         {r.slipUrl && (
                           <a href={r.slipUrl} target="_blank" rel="noopener noreferrer" className="mr-auto text-sm font-medium text-kumo-link hover:underline">
-                            View deposit slip
+                            View proof
                           </a>
                         )}
                         <Button size="sm" variant="secondary-destructive" onClick={() => setTask({ mode: "reject", bill: r })}>
                           Reject
                         </Button>
                         <Button size="sm" variant="primary" onClick={() => setTask({ mode: "approve", bill: r })}>
-                          Approve
+                          Check and approve
                         </Button>
                       </div>
                     </li>
@@ -179,6 +180,7 @@ export default function PaymentsPage() {
           tenantName={task.bill.shopName}
           onClose={() => setTask(null)}
           onRecorded={finish}
+          onReject={() => setTask({ mode: "reject", bill: task.bill })}
         />
       )}
       {task && (task.mode === "reject" || task.mode === "cancel") && (

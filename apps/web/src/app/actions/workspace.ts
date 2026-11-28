@@ -138,7 +138,7 @@ export type PaymentRow = {
   status: EInvoiceStatus;
   paidAt: string | null;
   method: string | null;
-  /** A deposit slip was uploaded and the mall office hasn't confirmed it yet. */
+  /** A payment proof was uploaded and the mall office hasn't confirmed it yet. */
   checking: boolean;
   unitId: string | null;
   referenceNo: string | null;
@@ -157,7 +157,7 @@ export type BillToPay = {
   amount: number;
   overdue: boolean;
   checking: boolean;
-  /** Why the office rejected the last slip or voided the payment. */
+  /** Why the office rejected the last proof or voided the payment. */
   officeNote: string | null;
 };
 
@@ -234,7 +234,7 @@ export async function getSpacePaymentsAction(query: {
     const officeNote = (invoiceId: string) => {
       const last = logs.find((l) => l.invoiceId === invoiceId);
       if (!last?.reason) return null;
-      return last.action === "VOIDED" ? `Your payment was voided: ${last.reason}` : `Your last slip was rejected: ${last.reason}`;
+      return last.action === "VOIDED" ? `Your payment was voided: ${last.reason}` : `Your last proof was rejected: ${last.reason}`;
     };
 
     const bills: BillToPay[] = rows

@@ -21,7 +21,7 @@ interface TypeInfo {
 
 const T: Record<string, TypeInfo> = {
   // Money & legal
-  DEPOSIT_SLIP_SUBMITTED: { label: "Deposit slip", group: "MONEY", icon: "money", tone: "text-amber-500", route: { ADMIN: "/admindashboard/tenant-monitoring", DEFAULT: "/tenantdashboard/payments" } },
+  DEPOSIT_SLIP_SUBMITTED: { label: "Payment proof", group: "MONEY", icon: "money", tone: "text-amber-500", route: { ADMIN: "/admindashboard/tenant-monitoring", DEFAULT: "/tenantdashboard/payments" } },
   INVOICE_STATUS_CHANGED: { label: "Invoice", group: "MONEY", icon: "money", tone: "text-blue-500", route: { ADMIN: "/admindashboard/tenant-monitoring", DEFAULT: "/tenantdashboard/payments" } },
   PAYMENT_CONFIRMED: { label: "Payment", group: "MONEY", icon: "check", tone: "text-emerald-500", route: { ADMIN: "/admindashboard/tenant-monitoring", DEFAULT: "/tenantdashboard/payments" } },
   OVERDUE_RENT_PAYMENTS: { label: "Overdue rent", group: "MONEY", icon: "alert", tone: "text-red-500", route: { ADMIN: "/admindashboard/tenant-monitoring", DEFAULT: "/tenantdashboard/payments" } },

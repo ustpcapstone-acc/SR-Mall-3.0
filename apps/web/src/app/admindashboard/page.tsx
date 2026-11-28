@@ -400,7 +400,7 @@ function AttentionList({ attention }: { attention: AdminDashboardData["attention
     {
       key: "slips",
       count: attention.depositSlips,
-      label: "Deposit slips to verify",
+      label: "Payment proofs to check",
       detail: "Tenants uploaded proof of payment",
       href: "/admindashboard/tenant-monitoring?payment=verifying",
     },

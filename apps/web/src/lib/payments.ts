@@ -6,14 +6,21 @@ import { PAYMENT_METHODS, peso } from "@/lib/leasing";
 import { phDayStart } from "@/lib/ph-date";
 
 /** What staff enter when they accept a payment. */
-export type ReceiptForm = { amount: number; paidOn: string; method: string; referenceNo: string };
+export type ReceiptForm = {
+  amount: number;
+  paidOn: string;
+  method: string;
+  referenceNo: string;
+  /** Accept a reference that is already on another paid bill. */
+  allowRepeat?: boolean;
+};
 
 export type PaymentAction = "RECORDED" | "SLIP_APPROVED" | "SLIP_REJECTED" | "VOIDED" | "BILL_SENT" | "BILL_CANCELLED";
 
 export const PAYMENT_ACTION_LABEL: Record<PaymentAction, string> = {
   RECORDED: "Payment recorded",
-  SLIP_APPROVED: "Deposit slip approved",
-  SLIP_REJECTED: "Deposit slip rejected",
+  SLIP_APPROVED: "Payment proof approved",
+  SLIP_REJECTED: "Payment proof rejected",
   VOIDED: "Payment voided",
   BILL_SENT: "Bill sent",
   BILL_CANCELLED: "Bill cancelled",

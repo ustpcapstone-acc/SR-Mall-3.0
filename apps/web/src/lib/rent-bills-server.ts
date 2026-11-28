@@ -5,6 +5,7 @@
 import { prisma, type Prisma } from "@srmall/database";
 import { addDays, addMonths, daysUntil, type LeaseSettingsData } from "@/lib/leasing";
 import { OPEN_BILL, isRentBill, sameDay, type BillPeriod } from "@/lib/rent-bills";
+import { RESEND_DAYS } from "@/lib/payment-proof";
 
 type Tx = Prisma.TransactionClient;
 
@@ -101,13 +102,21 @@ export async function ensureRentDrafts(settings: LeaseSettingsData, now: Date = 
 }
 
 /**
- * Why a lease past its grace period must not be ended yet: a deposit slip is
- * waiting to be checked, or a payment was just voided and may be re-entered.
+ * Why a lease past its grace period must not be ended yet: a payment proof is
+ * waiting to be checked or was just rejected and can be sent again, or a
+ * payment was just voided and may be re-entered.
  */
 export async function removalHold(leaseId: string, settings: LeaseSettingsData, now: Date = new Date()) {
   const invoices = await prisma.invoice.findMany({ where: { leaseId }, select: { id: true, status: true } });
-  if (invoices.some((i) => i.status === "REVIEWING")) return "a deposit slip is waiting to be checked";
+  if (invoices.some((i) => i.status === "REVIEWING")) return "a payment proof is waiting to be checked";
   if (!invoices.length) return null;
+  const unpaid = invoices.filter((i) => OPEN_BILL.includes(i.status)).map((i) => i.id);
+  const rejected = unpaid.length
+    ? await prisma.paymentLog.count({
+        where: { invoiceId: { in: unpaid }, action: "SLIP_REJECTED", createdAt: { gte: addDays(now, -RESEND_DAYS) } },
+      })
+    : 0;
+  if (rejected) return "a payment proof was just rejected and the tenant can send it again";
   const voided = await prisma.paymentLog.count({
     where: {
       invoiceId: { in: invoices.map((i) => i.id) },

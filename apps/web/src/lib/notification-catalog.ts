@@ -59,7 +59,7 @@ export const NOTIFICATION_CATALOG: NotificationTypeMeta[] = [
   // ── 💰 Money & Legal ───────────────────────────────────────────────────────
   {
     type: "DEPOSIT_SLIP_SUBMITTED",
-    label: "Deposit Slip Awaiting Review",
+    label: "Payment Proof to Check",
     description: "A tenant uploaded proof of payment that needs verification.",
     group: "MONEY",
     audience: ["ADMIN"],
@@ -70,7 +70,7 @@ export const NOTIFICATION_CATALOG: NotificationTypeMeta[] = [
   {
     type: "INVOICE_STATUS_CHANGED",
     label: "Invoice Approved or Rejected",
-    description: "The result of a submitted invoice or deposit slip review.",
+    description: "The result of a submitted invoice or payment proof review.",
     group: "MONEY",
     audience: ["TENANT"],
     defaultEnabled: true,

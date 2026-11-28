@@ -54,7 +54,10 @@ import {
   generateInvoice,
   getPaymentLogAction,
 } from "@/app/actions/finance";
-import { BillHistory, BillReasonDialog } from "@/components/admin/bill-controls";
+import { BillReasonDialog } from "@/components/admin/bill-controls";
+import { ProofDialog } from "@/components/admin/proof-viewer";
+import { QrPaymentsButton } from "@/components/admin/qr-payments-dialog";
+import { TenantBills, type BillTaskMode } from "@/components/admin/tenant-bills";
 import { getMyStaffAccessAction } from "@/app/actions/staff";
 import type { PaymentLogEntry } from "@/lib/payments";
 import type { StaffAccess } from "@/lib/permissions";
@@ -216,8 +219,8 @@ export default function TenantMonitoring() {
   const [saving, setSaving] = useState(false);
   const loadInFlightRef = useRef(false);
   const [selectedTenant, setSelectedTenant] = useState<Tenant | null>(null);
-  // Which tab of the tenant window is open. A tenant with a deposit slip
-  // waiting opens on Payments, where the slip is checked.
+  // Which tab of the tenant window is open. A tenant with a payment proof
+  // waiting opens on Payments, where the proof is checked.
   const [tabChoice, setTabChoice] = useState<{ id: string; tab: "details" | "payments" } | null>(null);
   const detailTab =
     tabChoice && tabChoice.id === selectedTenant?.id
@@ -710,8 +713,8 @@ export default function TenantMonitoring() {
   };
 
   // Record Cash Payment modal (components/admin/record-cash-payment-modal)
-  /** The bill being paid, approved, rejected or voided. */
-  const [billTask, setBillTask] = useState<{ mode: "record" | "approve" | "reject" | "void" | "cancel"; invoice: any } | null>(null);
+  /** The bill being paid, approved, rejected or voided, or whose proof is shown. */
+  const [billTask, setBillTask] = useState<{ mode: BillTaskMode; invoice: any } | null>(null);
 
   const handleSubmitBill = async () => {
     if (!selectedTenant) return;
@@ -984,13 +987,13 @@ export default function TenantMonitoring() {
 
   const BILL_DONE = {
     record: "Payment recorded",
-    approve: "Deposit slip approved",
-    reject: "Deposit slip rejected",
+    approve: "Payment proof approved",
+    reject: "Payment proof rejected",
     void: "Payment voided",
     cancel: "Bill cancelled",
   } as const;
   const finishBillTask = (note?: string) => {
-    if (!billTask) return;
+    if (!billTask || billTask.mode === "view") return;
     setToast({ msg: note ? `${BILL_DONE[billTask.mode]}. ${note}` : BILL_DONE[billTask.mode], type: "success" });
     setBillTask(null);
     loadTenants();
@@ -1223,6 +1226,7 @@ export default function TenantMonitoring() {
           tenantName={selectedTenant?.shopName}
           onClose={() => setBillTask(null)}
           onRecorded={finishBillTask}
+          onReject={() => setBillTask({ mode: "reject", invoice: billTask.invoice })}
         />
       )}
 
@@ -1239,6 +1243,7 @@ export default function TenantMonitoring() {
                 setPaymentFilter(onlyVerifying ? VERIFYING : "all");
               }}
             />
+            {holdsAny("payments") && <QrPaymentsButton />}
             <Button variant="secondary" icon={<CalendarBlank />} onClick={() => openSchedule()}>
               Payment schedule
             </Button>
@@ -1693,55 +1698,26 @@ export default function TenantMonitoring() {
                 {tenantBills.length === 0 ? (
                   <p className="rounded-lg border border-kumo-line p-4 text-center text-sm text-kumo-subtle">No bills yet.</p>
                 ) : (
-                  <ul className="divide-y divide-kumo-line rounded-lg border border-kumo-line">
-                    {tenantBills.map((inv: any) => (
-                      <li key={inv.id} className="space-y-2 p-3">
-                        <BillLine invoice={inv} />
-                        <div className="flex flex-wrap justify-end gap-2">
-                          {inv.status === "REVIEWING" && (
-                            <>
-                              {inv.depositSlipUrl && <SlipLink url={inv.depositSlipUrl} />}
-                              <Button size="sm" variant="secondary-destructive" onClick={() => setBillTask({ mode: "reject", invoice: inv })}>
-                                Reject
-                              </Button>
-                              <Button size="sm" variant="primary" onClick={() => setBillTask({ mode: "approve", invoice: inv })}>
-                                Approve
-                              </Button>
-                            </>
-                          )}
-                          {["PENDING", "OVERDUE", "REJECTED"].includes(inv.status) && (
-                            <>
-                              {inv.leaseId && inv.periodStart && (
-                                <Button size="sm" variant="secondary" onClick={() => setBillTask({ mode: "cancel", invoice: inv })}>
-                                  Cancel bill
-                                </Button>
-                              )}
-                              <Button size="sm" variant="primary" onClick={() => setBillTask({ mode: "record", invoice: inv })}>
-                                Record payment
-                              </Button>
-                            </>
-                          )}
-                          {inv.status === "PAID" && (
-                            <Button size="sm" variant="secondary" onClick={() => setBillTask({ mode: "void", invoice: inv })}>
-                              Void payment
-                            </Button>
-                          )}
-                        </div>
-                        {inv.status === "PAID" && inv.referenceNo && (
-                          <p className="text-xs text-kumo-subtle">
-                            {[inv.paymentMethod, `Reference ${inv.referenceNo}`].filter(Boolean).join(", ")}
-                          </p>
-                        )}
-                        <BillHistory entries={paymentLog.filter((e) => e.invoiceId === inv.id)} />
-                      </li>
-                    ))}
-                  </ul>
+                  <TenantBills
+                    key={selectedTenant.id}
+                    bills={tenantBills}
+                    log={paymentLog}
+                    onTask={(mode, invoice) => setBillTask({ mode, invoice })}
+                  />
                 )}
               </div>
             )}
           </div>
         )}
       </AdminDialog>
+
+      {billTask?.mode === "view" && billTask.invoice.depositSlipUrl && (
+        <ProofDialog
+          url={billTask.invoice.depositSlipUrl}
+          description={`${billTask.invoice.invoiceNumber}, ${billTask.invoice.month}`}
+          onClose={() => setBillTask(null)}
+        />
+      )}
 
       {billTask && (billTask.mode === "reject" || billTask.mode === "void" || billTask.mode === "cancel") && (
         <BillReasonDialog
@@ -2035,7 +2011,7 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
 
 function BillLine({ invoice: inv }: { invoice: any }) {
   const status =
-    inv.status === "REVIEWING" ? "Checking slip" : inv.status === "VOID" ? "Cancelled" : inv.status.charAt(0) + inv.status.slice(1).toLowerCase();
+    inv.status === "REVIEWING" ? "Proof to check" : inv.status === "VOID" ? "Cancelled" : inv.status.charAt(0) + inv.status.slice(1).toLowerCase();
   return (
     <div className="flex items-start justify-between gap-3">
       <div className="min-w-0">
@@ -2068,7 +2044,7 @@ function BillLine({ invoice: inv }: { invoice: any }) {
 function SlipLink({ url }: { url: string }) {
   return (
     <a href={url} target="_blank" rel="noopener noreferrer" className="self-center text-sm font-medium text-kumo-link hover:underline">
-      View deposit slip
+      View proof
     </a>
   );
 }

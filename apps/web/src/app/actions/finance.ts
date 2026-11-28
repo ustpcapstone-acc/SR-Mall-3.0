@@ -4,6 +4,7 @@ import { billsInWorkspace } from "@/lib/workspace-server";
 import { requireStaffAny, requireStore, requireTenantRecord } from "@/lib/action-guard";
 import { AccessDenied } from "@/lib/auth-server";
 import { REASON_LIMITS, checkReceipt, type PaymentAction, type PaymentLogEntry, type ReceiptForm } from "@/lib/payments";
+import { PROOF_FOLDER, QR_METHODS, RESEND_DAYS, isOwnUpload } from "@/lib/payment-proof";
 import { PAYMENT_STAFF, logPayment, staffActor } from "@/lib/payments-server";
 import { peso } from "@/lib/leasing";
 import { RentBillError, applyRentPayment, reverseRentPayment } from "@/lib/rent-bills-server";
@@ -31,10 +32,13 @@ export async function getTenantInvoices(tenantId: string) {
   }
 }
 
+/** A tenant's picture of their payment (deposit slip or screenshot) for one bill. */
 export async function submitDepositSlip(
   invoiceId: string,
   url: string,
   storageKey?: string,
+  /** The QR code they paid with, when they used one. */
+  method?: string,
 ) {
   try {
     const owner = await (prisma as any).invoice.findUnique({ where: { id: invoiceId }, select: { tenantId: true, leaseId: true } });
@@ -42,12 +46,19 @@ export async function submitDepositSlip(
     if (account.tenantStaff && owner?.leaseId && owner.leaseId !== account.tenantStaff.leaseId) {
       return { success: false, error: "You don't have access to this." };
     }
-    // A paid bill, or one already being checked, can't be changed by a new slip.
+    // Only a picture uploaded here counts, never a link from somewhere else.
+    const cloudName = process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME || process.env.CLOUDINARY_CLOUD_NAME;
+    if (!isOwnUpload(url, storageKey, PROOF_FOLDER, cloudName)) {
+      return { success: false, error: "Upload the picture of your proof again." };
+    }
+    // A paid bill, or one already being checked, can't be changed by a new proof.
     const sent = await prisma.invoice.updateMany({
       where: { id: invoiceId, status: { in: UNPAID } },
       data: {
         depositSlipUrl: url,
         storageKey: storageKey || null,
+        paymentMethod: QR_METHODS.find((m) => m === method) ?? null,
+        referenceNo: null,
         status: "REVIEWING",
       },
     });
@@ -63,18 +74,19 @@ export async function submitDepositSlip(
 
     // 💰 Tell every admin a proof of payment is waiting for verification.
     await notify("DEPOSIT_SLIP_SUBMITTED", {
-      title: "Deposit Slip Awaiting Review",
+      title: "Payment proof to check",
       message: `${invoice.invoiceNumber}: ₱${invoice.amount} for ${
         invoice.tenant?.shopName || "a shop"
       } (Unit ${invoice.tenant?.unitId || "n/a"}) was uploaded and is now awaiting verification.`,
-      link: "/admindashboard/tenant-monitoring",
+      // Opens this tenant, on the Payments tab.
+      link: `/admindashboard/tenant-monitoring?tenant=${invoice.tenantId}`,
     });
 
     revalidatePath("/tenantdashboard/payments");
     revalidatePath("/admindashboard/tenant-monitoring");
     return { success: true, invoice };
   } catch (error: any) {
-    console.error("Failed to submit deposit slip:", error);
+    console.error("Failed to submit payment proof:", error);
     return { success: false, error: error.message };
   }
 }
@@ -103,12 +115,13 @@ export async function getAllInvoices() {
 
 // ─── Accepting, rejecting and voiding payments ───────────────────────────────
 
-/** Unpaid and not waiting on a slip. */
+/** Unpaid and not waiting on a proof. */
 const UNPAID = ["PENDING", "OVERDUE", "REJECTED"];
 
 class PaymentError extends Error {}
 
-type Result = { success: true; note?: string } | { success: false; error: string };
+/** `repeated`: the reference is already on another paid bill; staff may confirm it. */
+type Result = { success: true; note?: string } | { success: false; error: string; repeated?: boolean };
 
 const BILL = {
   id: true,
@@ -175,6 +188,26 @@ function failed(e: unknown, fallback: string): Result {
   return { success: false, error: fallback };
 }
 
+/**
+ * A warning when this reference is already on another paid bill: the same proof
+ * may have been used twice. One transfer covering two bills is possible, so
+ * staff can accept it after reading the warning.
+ */
+async function repeatedReference(billId: string, method: string, referenceNo: string): Promise<Result | null> {
+  // Cash receipt numbers are the office's own, not proof of a transfer.
+  if (method === "Cash") return null;
+  const other = await prisma.invoice.findFirst({
+    where: { id: { not: billId }, status: "PAID", referenceNo: { equals: referenceNo, mode: "insensitive" } },
+    select: { invoiceNumber: true, tenant: { select: { shopName: true } } },
+  });
+  if (!other) return null;
+  return {
+    success: false,
+    repeated: true,
+    error: `Reference ${referenceNo} is already on paid bill ${other.invoiceNumber} (${other.tenant?.shopName || "a shop"}). Check that this is not the same payment.`,
+  };
+}
+
 function reasonOf(value: string) {
   const reason = String(value ?? "").trim().slice(0, REASON_LIMITS.max);
   if (reason.length < REASON_LIMITS.min) throw new PaymentError("Write the reason.");
@@ -207,10 +240,14 @@ export async function recordPaymentAction(invoiceId: string, form: ReceiptForm):
     const staff = await requireStaffAny(...PAYMENT_STAFF, "dashboard");
     const bill = await findBill(invoiceId);
     if (bill.status === "PAID") return { success: false, error: "This bill is already paid." };
-    if (bill.status === "REVIEWING") return { success: false, error: "A deposit slip is waiting for this bill. Approve or reject it instead." };
+    if (bill.status === "REVIEWING") return { success: false, error: "A payment proof is waiting for this bill. Approve or reject it instead." };
     const receipt = checkReceipt(form, bill.amount);
     if (typeof receipt === "string") return { success: false, error: receipt };
     const { method, referenceNo, paidAt } = receipt;
+    if (!form.allowRepeat) {
+      const warning = await repeatedReference(bill.id, method, referenceNo);
+      if (warning) return warning;
+    }
 
     const note = await changeBill(bill, UNPAID, { status: "PAID", paymentMethod: method, referenceNo, paidAt }, staff.id, {
       action: "RECORDED",
@@ -255,15 +292,19 @@ export async function recordPaymentAction(invoiceId: string, form: ReceiptForm):
   }
 }
 
-/** The deposit slip matches the bank record: the bill is paid. */
+/** The payment proof matches the money received: the bill is paid. */
 export async function approveSlipAction(invoiceId: string, form: ReceiptForm): Promise<Result> {
   try {
     const staff = await requireStaffAny(...PAYMENT_STAFF);
     const bill = await findBill(invoiceId);
-    if (bill.status !== "REVIEWING") return { success: false, error: "There is no deposit slip waiting for this bill." };
+    if (bill.status !== "REVIEWING") return { success: false, error: "There is no payment proof waiting for this bill." };
     const receipt = checkReceipt(form, bill.amount);
     if (typeof receipt === "string") return { success: false, error: receipt };
     const { method, referenceNo, paidAt } = receipt;
+    if (!form.allowRepeat) {
+      const warning = await repeatedReference(bill.id, method, referenceNo);
+      if (warning) return warning;
+    }
 
     const note = await changeBill(bill, ["REVIEWING"], { status: "PAID", paymentMethod: method, referenceNo, paidAt }, staff.id, {
       action: "SLIP_APPROVED",
@@ -280,33 +321,36 @@ export async function approveSlipAction(invoiceId: string, form: ReceiptForm): P
     refresh();
     return { success: true, note };
   } catch (e) {
-    return failed(e, "Couldn't approve the deposit slip.");
+    return failed(e, "Couldn't approve the payment proof.");
   }
 }
 
-/** The slip is wrong or unreadable: the bill goes back to unpaid, with the reason. */
+/** The proof is wrong or unreadable: the bill goes back to unpaid, with the reason. */
 export async function rejectSlipAction(invoiceId: string, why: string): Promise<Result> {
   try {
     const staff = await requireStaffAny(...PAYMENT_STAFF);
     const reason = reasonOf(why);
     const bill = await findBill(invoiceId);
-    if (bill.status !== "REVIEWING") return { success: false, error: "There is no deposit slip waiting for this bill." };
+    if (bill.status !== "REVIEWING") return { success: false, error: "There is no payment proof waiting for this bill." };
 
-    await changeBill(bill, ["REVIEWING"], { status: "PENDING", depositSlipUrl: null, storageKey: null }, staff.id, {
+    await changeBill(bill, ["REVIEWING"], { status: "PENDING", depositSlipUrl: null, storageKey: null, paymentMethod: null }, staff.id, {
       action: "SLIP_REJECTED",
+      method: bill.paymentMethod,
       reason,
       // The picture stays on record here.
       slipUrl: bill.depositSlipUrl,
     });
     await tellTenant(
       bill,
-      "Deposit slip rejected",
-      `Your slip for ${bill.invoiceNumber} (${bill.month}) was not accepted: ${reason} Please upload it again or pay at the office.`,
+      "Payment proof rejected",
+      `Your proof for ${bill.invoiceNumber} (${bill.month}) was not accepted: ${reason} Please send it again or pay at the office.${
+        bill.periodStart && bill.leaseId ? ` If your rent is already late, send it within ${RESEND_DAYS} days to keep your space.` : ""
+      }`,
     );
     refresh();
     return { success: true };
   } catch (e) {
-    return failed(e, "Couldn't reject the deposit slip.");
+    return failed(e, "Couldn't reject the payment proof.");
   }
 }
 

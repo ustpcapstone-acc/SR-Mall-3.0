@@ -212,7 +212,7 @@ export async function cancelRentBillAction(invoiceId: string, why: string): Prom
     if (!unpaid.includes(bill.status)) {
       return {
         success: false,
-        error: bill.status === "REVIEWING" ? "Approve or reject the deposit slip first." : "Only an unpaid bill can be cancelled.",
+        error: bill.status === "REVIEWING" ? "Approve or reject the payment proof first." : "Only an unpaid bill can be cancelled.",
       };
     }
     const by = await staffActor(staff.id);

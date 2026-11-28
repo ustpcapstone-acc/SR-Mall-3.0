@@ -34,8 +34,8 @@ const CHOICES = [
   },
   {
     key: "slip",
-    title: "A tenant sent a bank deposit slip",
-    how: "On Tenant Monitoring, open a tenant marked Verifying. On the Payments tab, view the slip, then Approve or Reject it.",
+    title: "A tenant sent a payment proof",
+    how: "On Tenant Monitoring, open a tenant marked Verifying. On the Payments tab, press Check and approve, then approve or reject the proof.",
     href: "/admindashboard/tenant-monitoring?payment=verifying",
   },
 ] as const;

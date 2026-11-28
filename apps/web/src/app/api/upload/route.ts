@@ -3,6 +3,8 @@ import { validateImageFile } from "@/lib/cloud-storage";
 import { currentAccount, type Account } from "@/lib/auth-server";
 import { PERMIT_FOLDER, PERMIT_MAX_BYTES, PERMIT_TYPES } from "@/lib/reservation-window";
 import { TENANT_DOC_FOLDER } from "@/lib/tenant-onboarding";
+import { QR_FOLDER } from "@/lib/payment-proof";
+import { holds } from "@/lib/action-guard";
 import type { SpacePermission } from "@/lib/tenant-permissions";
 import { destroyFile, storeFile } from "@/lib/upload-server";
 
@@ -24,6 +26,8 @@ const FOLDERS: Record<string, (account: Account | null) => boolean> = {
   storefront: tenant("storefront"),
   "tenant-promos": tenant("ads"),
   receipts: tenant("payments"),
+  // The QR codes tenants send money to: only staff who handle payments.
+  [QR_FOLDER]: (account) => !!account && holds(account, "payments"),
   // Staff portal.
   ads: staff,
   "web-cms": staff,

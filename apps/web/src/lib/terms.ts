@@ -6,6 +6,7 @@
  * Safe to import from client and server code.
  */
 import type { LeaseSettingsData } from "@/lib/leasing";
+import { RESEND_DAYS } from "@/lib/payment-proof";
 
 export type RentRules = Pick<LeaseSettingsData, "reminderDays" | "graceDays" | "finalWarningDays">;
 
@@ -47,7 +48,7 @@ export function rentTerms({ reminderDays, graceDays, finalWarningDays }: RentRul
     {
       title: "If you cannot pay by the due date",
       text: graceDays
-        ? `You have a grace period of ${days(graceDays)} after the due date to pay in full, at the management office or by uploading a deposit slip for your bill.${finalWarningDays ? " A final notice is sent before the grace period ends." : ""}`
+        ? `You have a grace period of ${days(graceDays)} after the due date to pay in full, at the management office or by uploading a payment proof for your bill.${finalWarningDays ? " A final notice is sent before the grace period ends." : ""}`
         : "There is no grace period. Rent must be paid in full on the due date.",
     },
     {
@@ -56,7 +57,7 @@ export function rentTerms({ reminderDays, graceDays, finalWarningDays }: RentRul
     },
     {
       title: "Payments being checked",
-      text: "The lease is not ended while a deposit slip you uploaded is waiting to be checked, or just after a payment on your lease was corrected by staff. If a slip is rejected, the bill is unpaid again.",
+      text: `The lease is not ended while a payment proof you uploaded is waiting to be checked, or just after a payment on your lease was corrected by staff. If a proof is rejected, the bill is unpaid again and you have ${days(RESEND_DAYS)} to send it again before the lease can end.`,
     },
     {
       title: "Amounts you owe",

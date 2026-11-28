@@ -107,26 +107,32 @@ export function PaymentFields({
           required
         />
       )}
-      <Input
-        label="Amount received (PHP)"
-        type="number"
-        min={0}
-        step="0.01"
-        value={value.amount}
-        description={
-          oneBill
-            ? "Must match the bill."
-            : months > 0
-              ? `${months} x ${peso(monthlyRent)}${extra ? ` + ${peso(extra)} other charges` : ""} = ${peso(months * monthlyRent + extra)}`
-              : undefined
-        }
-        onChange={(e) => {
-          setAmountEdited(true);
-          set({ amount: e.target.value });
-        }}
-        required
-      />
-      <Input label="Payment date" type="date" max={todayPH()} value={value.paidOn} onChange={(e) => set({ paidOn: e.target.value })} required />
+      {/* The wrappers keep each box inside its column in narrow windows. */}
+      <div className="grid min-w-0">
+        <Input
+          label="Amount received (PHP)"
+          className="w-full min-w-0"
+          type="number"
+          min={0}
+          step="0.01"
+          value={value.amount}
+          description={
+            oneBill
+              ? "Must match the bill."
+              : months > 0
+                ? `${months} x ${peso(monthlyRent)}${extra ? ` + ${peso(extra)} other charges` : ""} = ${peso(months * monthlyRent + extra)}`
+                : undefined
+          }
+          onChange={(e) => {
+            setAmountEdited(true);
+            set({ amount: e.target.value });
+          }}
+          required
+        />
+      </div>
+      <div className="grid min-w-0">
+        <Input label="Payment date" className="w-full min-w-0" type="date" max={todayPH()} value={value.paidOn} onChange={(e) => set({ paidOn: e.target.value })} required />
+      </div>
       <Select
         label="Payment method"
         value={value.method}
