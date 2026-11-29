@@ -58,6 +58,10 @@ export function toLogEntry(r: Omit<PaymentLogEntry, "action" | "paidOn" | "creat
   };
 }
 
+/** What the office last said about an unpaid bill, worded for the tenant. */
+export const officeNote = (last?: { action: string; reason: string | null }) =>
+  !last?.reason ? null : last.action === "VOIDED" ? `Your payment was voided: ${last.reason}` : `Your last proof was rejected: ${last.reason}`;
+
 export const REASON_LIMITS = { min: 3, max: 500 };
 
 const cents = (value: number) => Math.round(value * 100);

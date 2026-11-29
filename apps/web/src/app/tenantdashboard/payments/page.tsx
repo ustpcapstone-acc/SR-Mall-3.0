@@ -13,6 +13,7 @@ import { InvoiceButton, StatusText } from "@/components/leasing/shared";
 import { ViewInvoiceButton } from "@/components/leasing/invoice-view";
 import { BillsToPay } from "@/components/payments/bills-to-pay";
 import { MyScheduleButton } from "@/components/payments/my-schedule-dialog";
+import { ContractButton } from "@/components/leasing/contract-dialog";
 import { PayAdvanceButton } from "@/components/payments/pay-advance";
 import { useAuth } from "@/app/providers";
 
@@ -112,6 +113,8 @@ export default function PaymentsPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           {space && !space.advanceBlocker && <PayAdvanceButton space={space} onSent={() => setVersion((v) => v + 1)} />}
+          {/* Contracts are for the shop owner, not store staff. */}
+          {space && user?.role !== "TENANT_STAFF" && <ContractButton leaseId={space.leaseId} label="My contract" size="base" />}
           <MyScheduleButton userId={user?.id} />
         </div>
       </header>

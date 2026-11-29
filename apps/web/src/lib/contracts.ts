@@ -80,6 +80,10 @@ export function checkContract(form: ContractForm, existing: Dated[], now: Date =
   return { startDate, endDate, months, monthlyRent, deposit };
 }
 
+/** The page of one contract, with its payment schedule. */
+export const contractHref = (id: string, tenantView: boolean) =>
+  `${tenantView ? "/tenantdashboard/payments" : "/admindashboard/tenant-monitoring"}/contracts/${id}`;
+
 /** "Jan 1, 2027 to Dec 31, 2027" */
 export const periodText = (startDate: Date | string, endDate: Date | string) =>
   `${formatPHDate(startDate)} to ${formatPHDate(addDays(endDate, -1))}`;

@@ -12,6 +12,7 @@ import { graceEndDate, invoiceStatus, renewalStage, type EInvoiceStatus, type Re
 import { getLeaseSettings } from "@/lib/leasing-server";
 import { OPEN_BILL, advanceBlocker, isAdvanceBill } from "@/lib/rent-bills";
 import { contractedUntil } from "@/lib/contracts";
+import { officeNote } from "@/lib/payments";
 import {
   rememberWorkspace,
   requireTenant,
@@ -243,11 +244,6 @@ export async function getSpacePaymentsAction(query: {
       orderBy: { createdAt: "desc" },
       select: { invoiceId: true, action: true, reason: true },
     });
-    const officeNote = (invoiceId: string) => {
-      const last = logs.find((l) => l.invoiceId === invoiceId);
-      if (!last?.reason) return null;
-      return last.action === "VOIDED" ? `Your payment was voided: ${last.reason}` : `Your last proof was rejected: ${last.reason}`;
-    };
 
     const bills: BillToPay[] = rows
       .map((r) => ({ r, state: invoiceStatus(r.status, r.dueDate, now) }))
@@ -262,7 +258,7 @@ export async function getSpacePaymentsAction(query: {
         amount: Number(r.amount) || 0,
         overdue: state === "OVERDUE",
         checking: r.status === "REVIEWING",
-        officeNote: r.status === "REVIEWING" ? null : officeNote(r.id),
+        officeNote: r.status === "REVIEWING" ? null : officeNote(logs.find((l) => l.invoiceId === r.id)),
         advance: isAdvanceBill(r),
       }));
 

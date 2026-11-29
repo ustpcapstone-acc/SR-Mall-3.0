@@ -28,6 +28,7 @@ import { RegisterTenantModal } from "@/components/admin/register-tenant-modal";
 import { RecordCashPaymentModal } from "@/components/admin/record-cash-payment-modal";
 import { RecordPaymentGuide } from "@/components/admin/record-payment-guide";
 import { PaymentHistory } from "@/components/admin/payment-history";
+import { ContractsList } from "@/components/leasing/contracts-list";
 import { PeriodReportPanel } from "@/components/admin/period-report";
 import { TermsAgreedList } from "@/components/admin/terms-agreed";
 import { useTabParam } from "@/lib/use-tab-param";
@@ -203,10 +204,10 @@ const getTimeframeDetails = (tf: Timeframe) => {
   }
 };
 
-const VIEWS = [{ key: "tenants" }, { key: "history" }] as const;
+const VIEWS = [{ key: "tenants" }, { key: "history" }, { key: "contracts" }] as const;
 
 export default function TenantMonitoring() {
-  const [view, setView] = useState<"tenants" | "history">("tenants");
+  const [view, setView] = useState<(typeof VIEWS)[number]["key"]>("tenants");
   useTabParam(VIEWS, setView);
   const { user: adminUser } = useAuth();
   const [ledgerOpen, setLedgerOpen] = useState(false);
@@ -1188,14 +1189,17 @@ export default function TenantMonitoring() {
 
         <PageTabs
           value={view}
-          onValueChange={(v) => setView(v as "tenants" | "history")}
+          onValueChange={(v) => setView(v as (typeof VIEWS)[number]["key"])}
           tabs={[
             { value: "tenants", label: "Tenants" },
             { value: "history", label: "Payment history" },
+            { value: "contracts", label: "Contracts" },
           ]}
         />
 
         {view === "history" && <PaymentHistory />}
+
+        {view === "contracts" && <ContractsList />}
 
         {view === "tenants" && (
           <>

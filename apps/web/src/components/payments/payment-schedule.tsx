@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Badge, Button } from "@cloudflare/kumo";
 import { CaretDown, Check, Eye, EyeSlash, Warning } from "@phosphor-icons/react";
-import type { ScheduleEntry, ScheduleStatus } from "@/app/actions/payment-schedule";
+import { isSettled, type TimelineEntry, type TimelineStatus } from "@/lib/contract-schedule";
 
 const peso = (n: number) =>
   `₱${n.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -11,17 +11,19 @@ const peso = (n: number) =>
 const day = (iso: string) =>
   new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "Asia/Manila" });
 
-const BADGE: Record<ScheduleStatus, { label: string; variant: "success" | "neutral" | "error" | "warning" }> = {
+const BADGE: Record<TimelineStatus, { label: string; variant: "success" | "neutral" | "secondary" | "error" | "warning" }> = {
   PAID: { label: "Paid", variant: "success" },
   DUE: { label: "Due", variant: "neutral" },
   OVERDUE: { label: "Overdue", variant: "error" },
   VERIFYING: { label: "Verifying", variant: "warning" },
   REJECTED: { label: "Rejected", variant: "error" },
+  UPCOMING: { label: "Not billed yet", variant: "secondary" },
+  COVERED: { label: "Paid, no bill on record", variant: "success" },
 };
 
 /** Circle marker on the timeline. */
-function Marker({ status }: { status: ScheduleStatus }) {
-  if (status === "PAID") {
+function Marker({ status }: { status: TimelineStatus }) {
+  if (isSettled(status)) {
     return (
       <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-kumo-success-tint text-kumo-success">
         <Check size={14} weight="bold" />
@@ -38,7 +40,7 @@ function Marker({ status }: { status: ScheduleStatus }) {
   return <span className="size-7 shrink-0 rounded-full border-2 border-kumo-line bg-kumo-base" />;
 }
 
-function Row({ entry, last }: { entry: ScheduleEntry; last: boolean }) {
+function Row({ entry, last }: { entry: TimelineEntry; last: boolean }) {
   const [open, setOpen] = useState(false);
   const badge = BADGE[entry.status];
   const panelId = `sched-${entry.id}`;
@@ -80,20 +82,29 @@ function Row({ entry, last }: { entry: ScheduleEntry; last: boolean }) {
             id={panelId}
             className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-lg bg-kumo-recessed p-3 text-sm"
           >
-            <dt className="text-kumo-subtle">Invoice</dt>
-            <dd className="text-kumo-default">{entry.invoiceNumber}</dd>
-            <dt className="text-kumo-subtle">Billing month</dt>
+            {entry.invoiceNumber && (
+              <>
+                <dt className="text-kumo-subtle">Invoice</dt>
+                <dd className="text-kumo-default">{entry.invoiceNumber}</dd>
+              </>
+            )}
+            <dt className="text-kumo-subtle">{entry.monthName ?? "Billing month"}</dt>
             <dd className="text-kumo-default">{entry.month}</dd>
             <dt className="text-kumo-subtle">Due date</dt>
             <dd className="text-kumo-default">{day(entry.dueDate)}</dd>
-            <dt className="text-kumo-subtle">Paid on</dt>
-            <dd className="text-kumo-default">{entry.paidAt ? day(entry.paidAt) : "Not paid yet"}</dd>
+            {entry.status !== "COVERED" && (
+              <>
+                <dt className="text-kumo-subtle">Paid on</dt>
+                <dd className="text-kumo-default">{entry.paidAt ? day(entry.paidAt) : "Not paid yet"}</dd>
+              </>
+            )}
             {entry.referenceNo && (
               <>
                 <dt className="text-kumo-subtle">Reference</dt>
                 <dd className="break-all text-kumo-default">{entry.referenceNo}</dd>
               </>
             )}
+            {entry.note && <dd className="col-span-2 text-kumo-subtle">{entry.note}</dd>}
           </dl>
         )}
       </div>
@@ -105,15 +116,35 @@ function Row({ entry, last }: { entry: ScheduleEntry; last: boolean }) {
  * A tenant's payment schedule as a timeline: instalments to pay first, then
  * paid ones (which can be hidden). Works on phone and desktop widths.
  */
-export function PaymentSchedule({ entries, emptyText = "No bills yet." }: { entries: ScheduleEntry[]; emptyText?: string }) {
+export function PaymentSchedule({
+  entries,
+  emptyText = "No bills yet.",
+  plain,
+}: {
+  entries: TimelineEntry[];
+  emptyText?: string;
+  /** Only the list: no totals and no "To pay" and "Paid" parts. */
+  plain?: boolean;
+}) {
   const [hidePaid, setHidePaid] = useState(false);
-  const unpaid = entries.filter((e) => e.status !== "PAID");
-  const paid = entries.filter((e) => e.status === "PAID").reverse(); // newest paid first
-  const paidTotal = paid.reduce((s, e) => s + e.amount, 0);
+  const unpaid = entries.filter((e) => !isSettled(e.status));
+  const paid = entries.filter((e) => isSettled(e.status)).reverse(); // newest paid first
+  // Months with no bill have no amount that was received.
+  const paidTotal = paid.reduce((s, e) => s + (e.status === "PAID" ? e.amount : 0), 0);
   const dueTotal = unpaid.reduce((s, e) => s + e.amount, 0);
 
   if (entries.length === 0) {
     return <p className="py-10 text-center text-sm text-kumo-subtle">{emptyText}</p>;
+  }
+
+  if (plain) {
+    return (
+      <ol>
+        {entries.map((e, i) => (
+          <Row key={e.id} entry={e} last={i === entries.length - 1} />
+        ))}
+      </ol>
+    );
   }
 
   return (

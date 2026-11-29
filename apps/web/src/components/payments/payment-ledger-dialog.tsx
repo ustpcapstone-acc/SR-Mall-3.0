@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { Badge, Button, Dialog, Input, Loader } from "@cloudflare/kumo";
 import { ArrowLeft, CaretLeft, CaretRight, MagnifyingGlass, Storefront, Wallet, X } from "@phosphor-icons/react";
 import { getPaymentLedgerAction, type LedgerTenant, type ScheduleEntry } from "@/app/actions/payment-schedule";
 import { PaymentSchedule } from "./payment-schedule";
+import { contractHref, periodText } from "@/lib/contracts";
 
 const peso = (n: number) =>
   `₱${n.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -276,6 +278,17 @@ export function PaymentLedger({
               </p>
             </div>
           </div>
+          {selected.contracts.length > 0 && (
+            <ul className="space-y-1 text-sm">
+              {selected.contracts.map((c) => (
+                <li key={c.id}>
+                  <Link href={contractHref(c.id, false)} className="font-medium text-kumo-link hover:underline">
+                    Open contract for Unit {c.unitId}, {periodText(c.startDate, c.endDate)}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
           <PaymentSchedule entries={selected.entries} emptyText="No bills issued to this tenant yet." />
         </div>
       ) : q ? (

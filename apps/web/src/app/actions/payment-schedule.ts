@@ -43,6 +43,8 @@ export interface LedgerTenant {
   ownerName: string | null;
   ownerEmail: string | null;
   entries: ScheduleEntry[];
+  /** Contracts that were not cancelled, newest first. */
+  contracts: { id: string; unitId: string; startDate: string; endDate: string }[];
 }
 
 type Row = {
@@ -96,12 +98,17 @@ export async function getPaymentLedgerAction(_adminUserId?: string) {
   try {
     await requireStaffAny(...PAYMENT_STAFF);
 
-    const [rows, tenants] = await Promise.all([
+    const [rows, tenants, contracts] = await Promise.all([
       prisma.$queryRawUnsafe<Row[]>(ROW_SQL),
       prisma.tenant.findMany({
         where: { status: { in: ["ACTIVE", "INACTIVE", "SUSPENDED", "PAST"] } },
         select: { id: true, shopName: true, unitId: true, logoUrl: true, user: { select: { name: true, email: true } } },
         orderBy: { shopName: "asc" },
+      }),
+      prisma.contract.findMany({
+        where: { cancelledAt: null },
+        select: { id: true, unitId: true, startDate: true, endDate: true, lease: { select: { tenantId: true } } },
+        orderBy: { startDate: "desc" },
       }),
     ]);
     const now = new Date();
@@ -119,6 +126,9 @@ export async function getPaymentLedgerAction(_adminUserId?: string) {
       ownerName: t.user?.name ?? null,
       ownerEmail: t.user?.email ?? null,
       entries: toEntries(byTenant.get(t.id) || [], now),
+      contracts: contracts
+        .filter((c) => c.lease.tenantId === t.id)
+        .map((c) => ({ id: c.id, unitId: c.unitId, startDate: c.startDate.toISOString(), endDate: c.endDate.toISOString() })),
     }));
     return { success: true as const, data };
   } catch (error) {

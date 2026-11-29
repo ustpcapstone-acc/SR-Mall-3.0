@@ -5,10 +5,11 @@
  * staff who handle payments or tenants can read them, and so can the shop owner
  * for their own space.
  */
-import { prisma } from "@srmall/database";
+import { prisma, type Prisma } from "@srmall/database";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
-import { holds } from "@/lib/action-guard";
+import type { BillToPay } from "@/app/actions/workspace";
+import { holds, requireStaffAny } from "@/lib/action-guard";
 import { auditFacts } from "@/lib/audit";
 import { auditor } from "@/lib/audit-server";
 import { AccessDenied, currentAccount, requireStaff } from "@/lib/auth-server";
@@ -22,12 +23,15 @@ import {
   type ContractForm,
   type ContractStatus,
 } from "@/lib/contracts";
+import { contractSchedule, type TimelineEntry } from "@/lib/contract-schedule";
 import { createContract } from "@/lib/contracts-server";
-import { peso } from "@/lib/leasing";
+import { invoiceStatus, peso } from "@/lib/leasing";
 import { getLeaseSettings } from "@/lib/leasing-server";
 import { notify } from "@/lib/notify";
-import { staffActor } from "@/lib/payments-server";
+import { PAYMENT_ACTION_LABEL, officeNote, toLogEntry } from "@/lib/payments";
+import { PAYMENT_STAFF, staffActor } from "@/lib/payments-server";
 import { phDayStart, toPHDateInput } from "@/lib/ph-date";
+import { isAdvanceBill } from "@/lib/rent-bills";
 import { privateFileUrl } from "@/lib/upload-server";
 
 type Fail = { success: false; error: string };
@@ -56,6 +60,8 @@ export type ContractList = {
   canManage: boolean;
   /** The shop owner is looking, not staff. */
   tenantView: boolean;
+  /** May open a contract's payment schedule page. */
+  canViewSchedule: boolean;
   /** Where the next contract would start (YYYY-MM-DD). */
   nextStart: string;
 };
@@ -86,6 +92,26 @@ async function requireReader(ownerUserId: string | undefined) {
   throw new AccessDenied();
 }
 
+type SavedContract = Prisma.ContractGetPayload<object>;
+
+function toRow(c: SavedContract, leaseActive: boolean): ContractRow {
+  return {
+    id: c.id,
+    contractNumber: c.contractNumber,
+    unitId: c.unitId,
+    startDate: c.startDate.toISOString(),
+    endDate: c.endDate.toISOString(),
+    months: c.months,
+    monthlyRent: c.monthlyRent,
+    deposit: c.deposit,
+    status: contractStatus({ ...c, signed: !!c.signedFileUrl }, leaseActive),
+    details: c.details as unknown as ContractDetails,
+    signedOn: c.signedOn?.toISOString() ?? null,
+    cancelReason: c.cancelReason,
+    createdAt: c.createdAt.toISOString(),
+  };
+}
+
 export async function listContractsAction(leaseId: string): Promise<{ success: true; data: ContractList } | Fail> {
   try {
     const lease = await prisma.lease.findUnique({
@@ -109,6 +135,7 @@ export async function listContractsAction(leaseId: string): Promise<{ success: t
       data: {
         canManage: account.type === "ADMIN" && holds(account, "leasing"),
         tenantView: account.type === "TENANT",
+        canViewSchedule: account.type === "TENANT" || holds(account, ...PAYMENT_STAFF),
         nextStart: toPHDateInput(contractedUntil(lease.contracts) ?? lease.startDate),
         lease: {
           id: lease.id,
@@ -117,23 +144,217 @@ export async function listContractsAction(leaseId: string): Promise<{ success: t
           active,
           monthlyRent: lease.monthlyRent,
         },
-        rows: lease.contracts.map((c) => ({
-          id: c.id,
-          contractNumber: c.contractNumber,
-          unitId: c.unitId,
-          startDate: c.startDate.toISOString(),
-          endDate: c.endDate.toISOString(),
-          months: c.months,
-          monthlyRent: c.monthlyRent,
-          deposit: c.deposit,
-          status: contractStatus({ ...c, signed: !!c.signedFileUrl }, active),
-          details: c.details as unknown as ContractDetails,
-          signedOn: c.signedOn?.toISOString() ?? null,
-          cancelReason: c.cancelReason,
-          createdAt: c.createdAt.toISOString(),
-        })),
+        rows: lease.contracts.map((c) => toRow(c, active)),
       },
     };
+  } catch (e) {
+    return failed(e, "Couldn't load the contracts.");
+  }
+}
+
+export type ContractEvent = { id: string; at: string; text: string; detail: string | null };
+
+export type ContractPage = {
+  contract: ContractRow;
+  lease: { id: string; unitId: string; shopName: string; active: boolean; monthlyRent: number; paidThrough: string };
+  canManage: boolean;
+  tenantView: boolean;
+  schedule: {
+    entries: TimelineEntry[];
+    /** Bills of the same time that are not one of its months. */
+    others: TimelineEntry[];
+    paidMonths: number;
+    next: { date: string; amount: number; status: string } | null;
+    offDay: boolean;
+  };
+  /** The tenant's unpaid bills among those shown, to pay from this page. */
+  toPay: BillToPay[];
+  /** What happened to the contract and its bills, newest first. */
+  history: ContractEvent[];
+  /** Earlier and later contracts of the same lease. */
+  related: { id: string; contractNumber: string; startDate: string; endDate: string; status: ContractStatus }[];
+};
+
+/** One contract with its payment schedule, for payment staff or the shop owner. */
+export async function getContractPageAction(contractId: string): Promise<{ success: true; data: ContractPage } | Fail> {
+  try {
+    const contract = await prisma.contract.findUnique({
+      where: { id: String(contractId) },
+      include: {
+        lease: {
+          include: {
+            shop: { select: { shopName: true } },
+            tenant: { select: { userId: true, shopName: true } },
+            contracts: { orderBy: [{ startDate: "desc" }, { createdAt: "desc" }] },
+          },
+        },
+      },
+    });
+    const account = await requireReader(contract?.lease.tenant.userId);
+    // The page shows payments, so staff need to be able to see those.
+    if (account.type === "ADMIN" && !holds(account, ...PAYMENT_STAFF)) throw new AccessDenied();
+    if (!contract) return fail("This contract no longer exists.");
+    const lease = contract.lease;
+    const tenantView = account.type === "TENANT";
+    const active = lease.status === "ACTIVE";
+
+    const bills = await prisma.invoice.findMany({
+      where: { tenantId: lease.tenantId, OR: [{ leaseId: lease.id }, { leaseId: null, unitId: contract.unitId }] },
+    });
+    const schedule = contractSchedule({
+      contract: { ...contract, cancelled: !!contract.cancelledAt },
+      lease: { active, paidThrough: lease.endDate },
+      bills,
+    });
+
+    // Its bills for the history, including voided ones of the same time.
+    const shown = new Set(schedule.billIds);
+    const related = bills.filter((b) => {
+      const day = b.periodStart ?? b.dueDate;
+      return shown.has(b.id) || (b.status === "VOID" && day >= contract.startDate && day < contract.endDate);
+    });
+    const logs = (
+      await prisma.paymentLog.findMany({
+        where: { invoiceId: { in: related.map((b) => b.id) } },
+        orderBy: { createdAt: "desc" },
+      })
+    ).map(toLogEntry);
+
+    // Staff names and staff-only notes stay with staff.
+    const by = (name: string | null) => (tenantView || !name ? "" : ` by ${name}`);
+    const history: ContractEvent[] = [
+      { id: "made", at: contract.createdAt.toISOString(), text: `Contract made${by(contract.createdByName)}`, detail: null },
+    ];
+    if (contract.signedOn) {
+      history.push({ id: "signed", at: contract.signedOn.toISOString(), text: `Contract signed, copy uploaded${by(contract.uploadedByName)}`, detail: null });
+    }
+    if (contract.cancelledAt) {
+      history.push({ id: "cancelled", at: contract.cancelledAt.toISOString(), text: "Contract cancelled", detail: contract.cancelReason });
+    }
+    for (const b of related) {
+      if (logs.some((l) => l.invoiceId === b.id && l.action === "BILL_SENT")) continue;
+      history.push({ id: `bill-${b.id}`, at: b.createdAt.toISOString(), text: `Bill ${b.invoiceNumber} made, ${peso(b.amount)}`, detail: null });
+    }
+    for (const l of logs) {
+      const bill = related.find((b) => b.id === l.invoiceId);
+      history.push({
+        id: l.id,
+        at: l.createdAt,
+        text: `${PAYMENT_ACTION_LABEL[l.action] ?? l.action}: ${bill?.invoiceNumber ?? "bill"}, ${peso(l.amount)}${by(l.actorName)}`,
+        // The tenant is told why a proof was rejected; other reasons are office notes.
+        detail: tenantView && l.action !== "SLIP_REJECTED" ? null : l.reason,
+      });
+    }
+    history.sort((a, b) => b.at.localeCompare(a.at));
+
+    const now = new Date();
+    const toPay: BillToPay[] = !tenantView
+      ? []
+      : bills
+          .filter((b) => shown.has(b.id) && ["DUE", "OVERDUE"].includes(invoiceStatus(b.status, b.dueDate, now)))
+          .sort((a, b) => a.dueDate.getTime() - b.dueDate.getTime())
+          .map((b) => ({
+            id: b.id,
+            invoiceNumber: b.invoiceNumber,
+            description: b.description || `Rent, ${b.month}`,
+            unitId: b.unitId,
+            dueDate: b.dueDate.toISOString(),
+            amount: Number(b.amount) || 0,
+            overdue: invoiceStatus(b.status, b.dueDate, now) === "OVERDUE",
+            checking: b.status === "REVIEWING",
+            officeNote: b.status === "REVIEWING" ? null : officeNote(logs.find((l) => l.invoiceId === b.id)),
+            advance: isAdvanceBill(b),
+          }));
+
+    return {
+      success: true,
+      data: {
+        contract: toRow(contract, active),
+        lease: {
+          id: lease.id,
+          unitId: lease.unitId,
+          shopName: lease.shop?.shopName || lease.tenant.shopName || "New shop",
+          active,
+          monthlyRent: lease.monthlyRent,
+          paidThrough: lease.endDate.toISOString(),
+        },
+        canManage: account.type === "ADMIN" && holds(account, "leasing"),
+        tenantView,
+        schedule,
+        toPay,
+        history,
+        related: lease.contracts
+          .filter((c) => c.id !== contract.id)
+          .map((c) => {
+            const row = toRow(c, active);
+            return { id: row.id, contractNumber: row.contractNumber, startDate: row.startDate, endDate: row.endDate, status: row.status };
+          }),
+      },
+    };
+  } catch (e) {
+    return failed(e, "Couldn't load the contract.");
+  }
+}
+
+export type ContractOverviewRow = {
+  key: string;
+  /** Null for a rented space that has no current contract. */
+  contractId: string | null;
+  contractNumber: string | null;
+  leaseId: string;
+  shopName: string;
+  unitId: string;
+  startDate: string | null;
+  endDate: string | null;
+  monthlyRent: number;
+  status: ContractStatus | "NONE";
+};
+
+/** Tenant Monitoring: every contract, and the rented spaces still without one. */
+export async function getContractOverviewAction(): Promise<{ success: true; data: ContractOverviewRow[] } | Fail> {
+  try {
+    await requireStaffAny(...PAYMENT_STAFF);
+    const leases = await prisma.lease.findMany({
+      where: { OR: [{ status: "ACTIVE" }, { contracts: { some: {} } }] },
+      include: { shop: { select: { shopName: true } }, tenant: { select: { shopName: true } }, contracts: { orderBy: { startDate: "desc" } } },
+    });
+    const now = new Date();
+    const rows: ContractOverviewRow[] = [];
+    for (const lease of leases) {
+      const active = lease.status === "ACTIVE";
+      const shopName = lease.shop?.shopName || lease.tenant.shopName || "New shop";
+      if (active && !lease.contracts.some((c) => !c.cancelledAt && c.endDate > now)) {
+        rows.push({
+          key: `lease-${lease.id}`,
+          contractId: null,
+          contractNumber: null,
+          leaseId: lease.id,
+          shopName,
+          unitId: lease.unitId,
+          startDate: null,
+          endDate: null,
+          monthlyRent: lease.monthlyRent,
+          status: "NONE",
+        });
+      }
+      for (const c of lease.contracts) {
+        const row = toRow(c, active);
+        rows.push({
+          key: c.id,
+          contractId: c.id,
+          contractNumber: c.contractNumber,
+          leaseId: lease.id,
+          shopName,
+          unitId: c.unitId,
+          startDate: row.startDate,
+          endDate: row.endDate,
+          monthlyRent: c.monthlyRent,
+          status: row.status,
+        });
+      }
+    }
+    rows.sort((a, b) => a.shopName.localeCompare(b.shopName) || (b.startDate ?? "9").localeCompare(a.startDate ?? "9"));
+    return { success: true, data: rows };
   } catch (e) {
     return failed(e, "Couldn't load the contracts.");
   }

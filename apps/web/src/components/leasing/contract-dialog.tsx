@@ -5,8 +5,9 @@
  * also make them, upload the signed copy and cancel a wrong one.
  */
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Banner, Button, Input, InputArea, Loader, Select } from "@cloudflare/kumo";
-import { DownloadSimple, Eye, FileText, UploadSimple } from "@phosphor-icons/react";
+import { CalendarCheck, DownloadSimple, Eye, FileText, UploadSimple } from "@phosphor-icons/react";
 import { toast } from "sonner";
 import { AdminDialog } from "@/components/admin/page-kit";
 import { StatusText, todayPH } from "@/components/leasing/shared";
@@ -19,7 +20,7 @@ import {
   type ContractList,
   type ContractRow,
 } from "@/app/actions/contracts";
-import { CONTRACT_FOLDER, CONTRACT_STATUS_LABEL, periodText, type ContractStatus } from "@/lib/contracts";
+import { CONTRACT_FOLDER, CONTRACT_STATUS_LABEL, contractHref, periodText, type ContractStatus } from "@/lib/contracts";
 import { downloadContractPdf } from "@/lib/contract-pdf";
 import { TERM_CHOICES, addMonths, peso } from "@/lib/leasing";
 import { formatPHDate, phDayStart } from "@/lib/ph-date";
@@ -172,6 +173,7 @@ function ContractDialog({ leaseId, onClose, onChanged }: { leaseId: string; onCl
                   key={contract.id}
                   contract={contract}
                   canManage={data.canManage}
+                  scheduleHref={data.canViewSchedule ? contractHref(contract.id, data.tenantView) : undefined}
                   onUpload={() => setStep({ kind: "upload", contract })}
                   onCancel={() => setStep({ kind: "cancel", contract })}
                 />
@@ -191,18 +193,22 @@ function ContractDialog({ leaseId, onClose, onChanged }: { leaseId: string; onCl
   );
 }
 
-function ContractCard({
+export function ContractCard({
   contract: c,
   canManage,
+  scheduleHref,
   onUpload,
   onCancel,
 }: {
   contract: ContractRow;
   canManage: boolean;
+  /** Left out on the contract's own page. */
+  scheduleHref?: string;
   onUpload: () => void;
   onCancel: () => void;
 }) {
   const [busy, setBusy] = useState<"pdf" | "signed" | null>(null);
+  const router = useRouter();
   const cancelled = c.status === "CANCELLED";
 
   const download = async () => {
@@ -268,6 +274,11 @@ function ContractCard({
         {canManage && !cancelled && (
           <Button size="sm" variant="secondary-destructive" className="mr-auto" onClick={onCancel}>
             Cancel contract
+          </Button>
+        )}
+        {scheduleHref && (
+          <Button size="sm" variant="secondary" icon={<CalendarCheck />} onClick={() => router.push(scheduleHref)}>
+            View schedule
           </Button>
         )}
         <Button size="sm" variant="secondary" icon={<DownloadSimple />} loading={busy === "pdf"} onClick={download}>
@@ -366,7 +377,7 @@ function NewContractForm({ data, onBack, onDone }: StepProps & { data: ContractL
   );
 }
 
-function UploadForm({ contract, onBack, onDone }: StepProps & { contract: ContractRow }) {
+export function UploadForm({ contract, onBack, onDone }: StepProps & { contract: ContractRow }) {
   const [file, setFile] = useState<File | null>(null);
   const [signedOn, setSignedOn] = useState(todayPH());
   const { error, setError, saving, send } = useSend(onDone);
@@ -421,7 +432,7 @@ function UploadForm({ contract, onBack, onDone }: StepProps & { contract: Contra
   );
 }
 
-function CancelForm({ contract, onBack, onDone }: StepProps & { contract: ContractRow }) {
+export function CancelForm({ contract, onBack, onDone }: StepProps & { contract: ContractRow }) {
   const [reason, setReason] = useState("");
   const { error, saving, send } = useSend(onDone);
   return (
