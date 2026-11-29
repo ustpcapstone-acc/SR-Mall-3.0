@@ -2,23 +2,23 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { Button, Input, InputArea, Loader, Select, cn } from "@cloudflare/kumo";
-import { ArrowClockwise, CaretDown, CaretUp, PencilSimple, Plus, Trash, UploadSimple } from "@phosphor-icons/react";
+import { CaretDown, CaretUp, PencilSimple, Plus, Trash, UploadSimple } from "@phosphor-icons/react";
 import { AdminDialog, AdminPage, EmptyNote, Panel, Stat, StatRow, PageTabs } from "@/components/admin/page-kit";
 import {
   createMallAd,
-  getPendingPromos,
+  getAdSchedulerAction,
   updatePromoStatus,
   deleteMallAd,
   updateMallAd,
-  getAllMallAds,
-  getLivePromosAction,
-  getPromoHistoryAction,
 } from "@/app/actions/ads";
 import { formatPHDate, phDayEnd, phDayStart, toPHDateInput } from "@/lib/ph-date";
 import { ChatConfirmModal } from "@/components/chat/chat-ui";
 import { useAuth } from "@/app/providers";
 import { useDraft } from "@/lib/drafts/use-draft";
+import { useServerData } from "@/lib/use-server-page";
+import { toast as notify } from "sonner";
 import { DraftNote } from "@/components/drafts/draft-note";
+import { ShopSalesPanel } from "@/components/admin/shop-sales-panel";
 
 const PRIORITY_ITEMS: Record<string, string> = { HIGH: "High", MEDIUM: "Medium", LOW: "Low" };
 
@@ -67,10 +67,6 @@ const adForm = (ad: any) => ({
 
 export default function AdScheduler() {
   const { user } = useAuth();
-  const [mallAds, setMallAds] = useState<any[]>([]);
-  const [pendingPromos, setPendingPromos] = useState<any[]>([]);
-  const [livePromos, setLivePromos] = useState<any[]>([]);
-  const [promoHistory, setPromoHistory] = useState<any[]>([]);
   const [promoTab, setPromoTab] = useState<"pending" | "live" | "history">("pending");
   const [showAdHistory, setShowAdHistory] = useState(false);
   /** Reject a pending promo or take down a live one (with an optional reason). */
@@ -79,7 +75,6 @@ export default function AdScheduler() {
   const [promoBusy, setPromoBusy] = useState(false);
   const [deleteAdTarget, setDeleteAdTarget] = useState<any>(null);
   const [deletingAd, setDeletingAd] = useState(false);
-  const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<{
     msg: string;
     type: "success" | "error";
@@ -123,34 +118,20 @@ export default function AdScheduler() {
     setTimeout(() => setToast(null), 4000);
   };
 
+  const { data, error, loading, reload: fetchData } = useServerData(null, getAdSchedulerAction, null, { live: true });
+  const mallAds: any[] = data?.mallAds ?? [];
+  const pendingPromos: any[] = data?.pending ?? [];
+  const livePromos: any[] = data?.live ?? [];
+  const promoHistory: any[] = data?.history ?? [];
+
   // Active/scheduled banners stay in the main carousel; ended ones move to
   // the read-only history drawer so the working view stays uncluttered.
   const activeMallAds = mallAds.filter((ad) => adStatus(ad) !== "EXPIRED");
   const expiredMallAds = mallAds.filter((ad) => adStatus(ad) === "EXPIRED");
 
   useEffect(() => {
-    fetchData();
-  }, []);
-
-  const fetchData = async () => {
-    setLoading(true);
-    try {
-      const [globalAds, approvals, live, history] = await Promise.all([
-        getAllMallAds(),
-        getPendingPromos(),
-        getLivePromosAction(),
-        getPromoHistoryAction(),
-      ]);
-      setMallAds(globalAds);
-      setPendingPromos(approvals);
-      setLivePromos(live);
-      setPromoHistory(history);
-    } catch (error) {
-      showToast("Failed to fetch ad data", "error");
-    } finally {
-      setLoading(false);
-    }
-  };
+    if (error) notify.error("Failed to fetch ad data");
+  }, [error]);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -508,12 +489,9 @@ export default function AdScheduler() {
 
       <AdminPage
         title="Ad Scheduler"
-        description="Publish mall-wide banners and approve tenant promotional submissions."
+        description="Publish mall-wide banners, approve tenant promos and monitor shop sales."
         actions={
           <>
-            <Button variant="secondary" icon={<ArrowClockwise />} loading={loading} onClick={fetchData}>
-              Refresh
-            </Button>
             <Button variant="primary" icon={<Plus />} onClick={openCreate}>
               Create Mall-Wide Ad
             </Button>
@@ -723,6 +701,8 @@ export default function AdScheduler() {
             </div>
           )}
         </Panel>
+
+        <ShopSalesPanel />
       </AdminPage>
 
       {deleteAdTarget && (

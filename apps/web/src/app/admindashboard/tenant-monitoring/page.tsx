@@ -21,7 +21,9 @@ import { AdminDialog, AdminPage, EmptyNote, Panel, Person, SearchField, Stat, St
 import { useAuth } from "@/app/providers";
 import { CheckCircle, Edit, RefreshCw, X, AlertTriangle } from "lucide-react";
 import { formatPHDate } from "@/lib/ph-date";
+import { paidInPeriod, sumAmounts } from "@/lib/collections";
 import { rentOf, type RentLease } from "@/lib/tenant-rent";
+import { ContractButton } from "@/components/leasing/contract-dialog";
 import { RegisterTenantModal } from "@/components/admin/register-tenant-modal";
 import { RecordCashPaymentModal } from "@/components/admin/record-cash-payment-modal";
 import { RecordPaymentGuide } from "@/components/admin/record-payment-guide";
@@ -46,7 +48,8 @@ import {
   generateTenantPDF,
   generatePaymentHistoryPDF,
 } from "@/utils/report-generator";
-import { reportStatus } from "@/lib/leasing";
+import { isOverdueBill, reportStatus } from "@/lib/leasing";
+import { MONTH_NAMES, type ReportFilter } from "@/lib/tenant-report";
 // Dynamic import used in handler to prevent SSR issues
 import { getAreaSlots } from "@/app/actions/space-slot";
 import {
@@ -135,7 +138,7 @@ const PAYMENT_FILTERS: Record<string, string> = {
   [OVERDUE]: "Overdue",
   PENDING: "Bill pending",
 };
-const PERIODS: Record<string, string> = { daily: "Today", weekly: "Last 7 days", monthly: "Last 30 days", yearly: "This year" };
+const PERIODS: Record<string, string> = { daily: "Today", weekly: "Last 7 days", monthly: "This month", yearly: "This year" };
 const PAGE_SIZES: Record<string, string> = { "8": "8", "12": "12", "24": "24", "48": "48" };
 const YEARS: Record<string, string> = Object.fromEntries([2024, 2025, 2026, 2027, 2028].map((y) => [String(y), String(y)]));
 
@@ -178,7 +181,7 @@ const getTimeframeDetails = (tf: Timeframe) => {
       };
     case "monthly":
       return {
-        label: "Monthly (30 Days)",
+        label: "Monthly",
         shortLabel: "Monthly",
         periodBadge: "This Month",
         rentColumnTitle: "Monthly Rent",
@@ -271,7 +274,6 @@ export default function TenantMonitoring() {
     overdue: 0,
     paidTenants: 0,
     totalRevenue: 0,
-    collectedRevenue: 0,
     pendingRevenue: 0,
   });
   const [isExporting, setIsExporting] = useState(false);
@@ -349,12 +351,7 @@ export default function TenantMonitoring() {
             const hasSlipToVerify = tenantInvoices.some((inv: any) => inv.status === "REVIEWING");
             let paymentStatus: any = "🟢 Cleared";
             if (tenantInvoices.length > 0) {
-              const hasOverdue = tenantInvoices.some(
-                (inv: any) =>
-                  inv.status === "OVERDUE" ||
-                  (inv.status === "PENDING" &&
-                    new Date(inv.dueDate) < new Date()),
-              );
+              const hasOverdue = tenantInvoices.some((inv: any) => isOverdueBill(inv.status, inv.dueDate));
               const hasReviewing = tenantInvoices.some(
                 (inv: any) => inv.status === "REVIEWING",
               );
@@ -431,9 +428,6 @@ export default function TenantMonitoring() {
             (sum: number, tenant: Tenant) => sum + (tenant.rentCost || 0),
             0,
           ),
-          collectedRevenue: invoicesResult
-            .filter((inv: any) => inv.status === "PAID")
-            .reduce((sum: number, inv: any) => sum + inv.amount, 0),
           pendingRevenue: invoicesResult
             .filter(
               (inv: any) =>
@@ -616,7 +610,7 @@ export default function TenantMonitoring() {
         startDate: formatPHDate(lease.startDate),
         endDate: formatPHDate(lease.endDate),
       });
-      setToast({ msg: "✓ Lease agreement voucher downloaded", type: "success" });
+      setToast({ msg: "✓ Voucher downloaded", type: "success" });
     } catch (e: any) {
       console.error("Voucher download error:", e);
       setToast({ msg: "Could not generate voucher PDF", type: "error" });
@@ -674,22 +668,9 @@ export default function TenantMonitoring() {
   const handleDownloadTenantSummary = async (tenant: Tenant) => {
     try {
       setGeneratingDoc("summary");
-      await generateTenantPDF([
-        {
-          shopName: tenant.shopName,
-          tenantOwner: tenant.user?.name || tenant.user?.email || "N/A",
-          category: tenant.category || "Other",
-          unitId: tenant.units.join(", ") || tenant.unitId,
-          monthlyRent: tenant.rentCost || 0,
-          balance: allInvoices
-            .filter((i: any) => i.tenantId === tenant.id && i.status !== "PAID" && i.status !== "VOID")
-            .reduce((sum: number, i: any) => sum + i.amount, 0),
-          status: tenant.status,
-          nextDueDate: tenant.nextDueAt,
-          leaseExpiryDate: tenant.leases.length ? tenant.contractEnd : null,
-          sqmSize: tenant.sqm,
-        },
-      ]);
+      const result = await getTenantReportDataAction({ tenantId: tenant.id });
+      if (!result.success) throw new Error(result.error);
+      await generateTenantPDF(result.data);
       setToast({ msg: "✓ Tenant report downloaded", type: "success" });
     } catch (e: any) {
       console.error("Report download error:", e);
@@ -763,108 +744,20 @@ export default function TenantMonitoring() {
     }
   };
 
-  const MONTH_NAMES = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-  ];
-
-  const handleExportMonthlyReport = async () => {
+  /** Build one of the tenant reports and download it as a PDF. */
+  const exportReport = async (filter: ReportFilter, name: string) => {
     setIsExporting(true);
     try {
-      const { generateTenantPDF } = await import("@/utils/report-generator");
-      const result = await getTenantReportDataAction({
-        month: reportMonth,
-        year: reportYear,
-      });
-      if (result.success && result.data) {
-        const monthLabel = MONTH_NAMES[reportMonth];
-        await generateTenantPDF(
-          result.data,
-          `Tenant Summary Report, ${monthLabel} ${reportYear}`,
-          `Tenant_Report_${monthLabel}_${reportYear}.pdf`,
-        );
-        setToast({
-          msg: `Monthly report for ${monthLabel} ${reportYear} downloaded!`,
-          type: "success",
-        });
+      const result = await getTenantReportDataAction(filter);
+      if (result.success) {
+        await generateTenantPDF(result.data);
+        setToast({ msg: `${name} downloaded.`, type: "success" });
       } else {
-        setToast({
-          msg: result.error || "Failed to generate monthly report",
-          type: "error",
-        });
+        setToast({ msg: result.error, type: "error" });
       }
     } catch (error) {
       console.error("Export error:", error);
-      setToast({ msg: "Error generating monthly report", type: "error" });
-    } finally {
-      setIsExporting(false);
-      setIsReportOpen(false);
-    }
-  };
-
-  const handleExportYearlyReport = async () => {
-    setIsExporting(true);
-    try {
-      const { generateTenantPDF } = await import("@/utils/report-generator");
-      const result = await getTenantReportDataAction({
-        year: reportYearFilter,
-      });
-      if (result.success && result.data) {
-        await generateTenantPDF(
-          result.data,
-          `Annual Tenant Summary Report, ${reportYearFilter}`,
-          `Tenant_Report_Annual_${reportYearFilter}.pdf`,
-        );
-        setToast({
-          msg: `Annual report for ${reportYearFilter} downloaded!`,
-          type: "success",
-        });
-      } else {
-        setToast({
-          msg: result.error || "Failed to generate yearly report",
-          type: "error",
-        });
-      }
-    } catch (error) {
-      console.error("Export error:", error);
-      setToast({ msg: "Error generating yearly report", type: "error" });
-    } finally {
-      setIsExporting(false);
-      setIsReportOpen(false);
-    }
-  };
-
-  const handleExportReport = async () => {
-    setIsExporting(true);
-    try {
-      const { generateTenantPDF } = await import("@/utils/report-generator");
-      const result = await getTenantReportDataAction();
-      if (result.success && result.data) {
-        await generateTenantPDF(
-          result.data,
-          "All-Time Tenant Summary Report",
-          `Tenant_Report_Overall_${new Date().toISOString().split("T")[0]}.pdf`,
-        );
-        setToast({ msg: "Report generated successfully!", type: "success" });
-      } else {
-        setToast({
-          msg: result.error || "Failed to generate report",
-          type: "error",
-        });
-      }
-    } catch (error) {
-      console.error("Export error:", error);
-      setToast({ msg: "Error generating report", type: "error" });
+      setToast({ msg: `Couldn't create the ${name.toLowerCase()}.`, type: "error" });
     } finally {
       setIsExporting(false);
       setIsReportOpen(false);
@@ -937,6 +830,9 @@ export default function TenantMonitoring() {
 
   const multiplier = getTimeframeMultiplier(timeframe);
   const tfDetails = getTimeframeDetails(timeframe);
+  // Money by payment date, Philippine time.
+  const paidToday = paidInPeriod<any>(allInvoices, "daily");
+  const paidThisPeriod = paidInPeriod<any>(allInvoices, timeframe);
 
   const toggleSort = (field: "name" | "status" | "rent") => {
     if (sortBy === field) {
@@ -1302,9 +1198,15 @@ export default function TenantMonitoring() {
             onClick={() => openSchedule()}
           />
           <Stat
-            label={`Collected, ${tfDetails.periodBadge.toLowerCase()}`}
-            value={money(stats.collectedRevenue * multiplier)}
-            hint={`Pending ${money(stats.pendingRevenue * multiplier)}`}
+            label="Collected today"
+            value={money(sumAmounts(paidToday))}
+            hint={paidToday.length ? `${paidToday.length} payment${paidToday.length === 1 ? "" : "s"}` : "No payments yet"}
+            tone="success"
+          />
+          <Stat
+            label={`Collected, ${timeframe === "weekly" ? "last 7 days" : tfDetails.periodBadge.toLowerCase()}`}
+            value={money(sumAmounts(paidThisPeriod))}
+            hint={`Pending ${money(stats.pendingRevenue)}`}
             tone="success"
           />
           <Stat label="Paid tenants" value={stats.paidTenants} hint="Settled accounts" />
@@ -1548,7 +1450,7 @@ export default function TenantMonitoring() {
               <Choice label="Month" value={String(reportMonth)} items={monthItems} onChange={(v) => setReportMonth(Number(v))} className="w-full" />
               <Choice label="Year" value={String(reportYear)} items={YEARS} onChange={(v) => setReportYear(Number(v))} className="w-full" />
             </div>
-            <Button variant="primary" icon={<DownloadSimple />} loading={isExporting} onClick={handleExportMonthlyReport}>
+            <Button variant="primary" icon={<DownloadSimple />} loading={isExporting} onClick={() => exportReport({ month: reportMonth, year: reportYear }, "Monthly report")}>
               Download {MONTH_NAMES[reportMonth]} {reportYear}
             </Button>
           </section>
@@ -1561,11 +1463,11 @@ export default function TenantMonitoring() {
               onChange={(v) => setReportYearFilter(Number(v))}
               className="w-full"
             />
-            <Button variant="primary" icon={<DownloadSimple />} loading={isExporting} onClick={handleExportYearlyReport}>
+            <Button variant="primary" icon={<DownloadSimple />} loading={isExporting} onClick={() => exportReport({ year: reportYearFilter }, "Yearly report")}>
               Download {reportYearFilter}
             </Button>
           </section>
-          <Button variant="secondary" icon={<FileText />} disabled={isExporting} onClick={handleExportReport}>
+          <Button variant="secondary" icon={<FileText />} disabled={isExporting} onClick={() => exportReport({}, "All-time report")}>
             Download all-time report
           </Button>
         </div>
@@ -1796,19 +1698,22 @@ export default function TenantMonitoring() {
         {selectedTenant && (
           <div className="space-y-6">
             <section className="space-y-3">
-              <h3 className="text-sm font-semibold text-kumo-default">Lease agreement and voucher</h3>
+              <h3 className="text-sm font-semibold text-kumo-default">Contract and voucher</h3>
               <LeaseList
                 tenant={selectedTenant}
                 action={(lease) => (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    icon={<DownloadSimple />}
-                    loading={generatingDoc === `voucher-${lease.unitId}`}
-                    onClick={() => handleDownloadVoucher(selectedTenant, lease)}
-                  >
-                    Download Lease PDF
-                  </Button>
+                  <div className="flex flex-wrap gap-2">
+                    <ContractButton leaseId={lease.id} />
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      icon={<DownloadSimple />}
+                      loading={generatingDoc === `voucher-${lease.unitId}`}
+                      onClick={() => handleDownloadVoucher(selectedTenant, lease)}
+                    >
+                      Download voucher
+                    </Button>
+                  </div>
                 )}
               />
             </section>

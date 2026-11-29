@@ -10,8 +10,10 @@ import { getSpacePaymentsAction, type PaymentStatusFilter } from "@/app/actions/
 import { STAGE_LABEL, peso } from "@/lib/leasing";
 import { formatPHDate } from "@/lib/ph-date";
 import { InvoiceButton, StatusText } from "@/components/leasing/shared";
+import { ViewInvoiceButton } from "@/components/leasing/invoice-view";
 import { BillsToPay } from "@/components/payments/bills-to-pay";
 import { MyScheduleButton } from "@/components/payments/my-schedule-dialog";
+import { PayAdvanceButton } from "@/components/payments/pay-advance";
 import { useAuth } from "@/app/providers";
 
 type Result = Awaited<ReturnType<typeof getSpacePaymentsAction>>;
@@ -108,7 +110,10 @@ export default function PaymentsPage() {
             {space ? `Unit ${space.unitId}. ` : ""}See what you owe, how to pay it, and your receipts.
           </p>
         </div>
-        <MyScheduleButton userId={user?.id} />
+        <div className="flex flex-wrap gap-2">
+          {space && !space.advanceBlocker && <PayAdvanceButton space={space} onSent={() => setVersion((v) => v + 1)} />}
+          <MyScheduleButton userId={user?.id} />
+        </div>
       </header>
 
       {space && late && (
@@ -132,7 +137,7 @@ export default function PaymentsPage() {
           <div className="rounded-xl border border-kumo-line bg-kumo-base p-5">
             <p className="text-sm text-kumo-subtle">Next amount due</p>
             <p className="mt-1 text-xl font-semibold text-kumo-default">{peso(space.monthlyRent)}</p>
-            <p className="mt-1 text-sm text-kumo-subtle">One month of rent, paid at the management office</p>
+            <p className="mt-1 text-sm text-kumo-subtle">One month of rent, paid online or at the management office</p>
           </div>
           <div className="rounded-xl border border-kumo-line bg-kumo-base p-5">
             <p className="text-sm text-kumo-subtle">Lease</p>
@@ -188,7 +193,41 @@ export default function PaymentsPage() {
           </div>
         </div>
 
-        <div className={`overflow-x-auto rounded-xl border border-kumo-line bg-kumo-base ${loading ? "opacity-60" : ""}`}>
+        {/* Phones: one card per invoice, nothing scrolls sideways. */}
+        <ul className={`divide-y divide-kumo-line rounded-xl border border-kumo-line bg-kumo-base md:hidden ${loading ? "opacity-60" : ""}`}>
+          {d.rows.length === 0 ? (
+            <li className="p-6 text-center text-sm text-kumo-subtle">No invoices{status === "ALL" ? " yet" : " with this status"}.</li>
+          ) : (
+            d.rows.map((r) => (
+              <li key={r.id} className="space-y-3 p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-kumo-default wrap-anywhere">{r.description}</p>
+                    <p className="text-sm text-kumo-subtle">
+                      {formatPHDate(r.date)}, {r.invoiceNumber}
+                    </p>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <p className="text-base font-semibold tabular-nums text-kumo-default">{peso(r.amount)}</p>
+                    {r.checking ? <StatusText status="PENDING" label="Being checked" /> : <StatusText status={r.status} />}
+                  </div>
+                </div>
+                {r.paidAt && (
+                  <p className="text-sm text-kumo-subtle">
+                    Paid {formatPHDate(r.paidAt)}
+                    {r.method ? ` by ${r.method}` : ""}
+                  </p>
+                )}
+                <div className="flex gap-2">
+                  <ViewInvoiceButton invoiceId={r.id} className="h-10 flex-1 justify-center" />
+                  <InvoiceButton invoiceId={r.id} label="Download PDF" className="h-10 flex-1 justify-center" />
+                </div>
+              </li>
+            ))
+          )}
+        </ul>
+
+        <div className={`hidden overflow-x-auto rounded-xl border border-kumo-line bg-kumo-base md:block ${loading ? "opacity-60" : ""}`}>
           <Table>
             <Table.Header>
               <Table.Row>
@@ -197,7 +236,7 @@ export default function PaymentsPage() {
                 <Table.Head>Description</Table.Head>
                 <Table.Head className="text-right">Amount</Table.Head>
                 <Table.Head>Status</Table.Head>
-                <Table.Head className="text-right">Receipt</Table.Head>
+                <Table.Head className="text-right">E-invoice</Table.Head>
               </Table.Row>
             </Table.Header>
             <Table.Body>
@@ -225,8 +264,11 @@ export default function PaymentsPage() {
                     <Table.Cell>
                       {r.checking ? <StatusText status="PENDING" label="Being checked" /> : <StatusText status={r.status} />}
                     </Table.Cell>
-                    <Table.Cell className="text-right">
-                      <InvoiceButton invoiceId={r.id} />
+                    <Table.Cell>
+                      <div className="flex justify-end gap-2">
+                        <ViewInvoiceButton invoiceId={r.id} />
+                        <InvoiceButton invoiceId={r.id} />
+                      </div>
                     </Table.Cell>
                   </Table.Row>
                 ))

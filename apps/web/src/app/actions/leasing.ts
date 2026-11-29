@@ -5,6 +5,8 @@
  * site (which creates the lease and a paid e-invoice), staff record renewals,
  * and both sides read e-invoices. Every action checks the signed-in account.
  */
+import { auditChanges, auditFacts } from "@/lib/audit";
+import { auditEntry, auditedIfChanged, auditor } from "@/lib/audit-server";
 import { previousShopOfUnit, shopNames } from "@/lib/shops";
 import { after } from "next/server";
 import { revalidatePath } from "next/cache";
@@ -19,7 +21,9 @@ import {
   MAX_MONTHS,
   PAYMENT_METHODS,
   TERM_CHOICES,
+  addDays,
   addMonths,
+  daysUntil,
   cleanSettings,
   graceEndDate,
   invoiceStatus,
@@ -39,9 +43,13 @@ import {
   syncTenantUnit,
 } from "@/lib/leasing-server";
 import { logPayment, staffActor } from "@/lib/payments-server";
-import { OPEN_BILL, monthsCovered, sameDay } from "@/lib/rent-bills";
+import { OPEN_BILL, checkLeaseEdit, monthsCovered, sameDay, paidThroughAfter, type LeaseEdit } from "@/lib/rent-bills";
+import { removalHold } from "@/lib/rent-bills-server";
 import { requireStaffAny } from "@/lib/action-guard";
 import { requireTenantOwner } from "@/lib/workspace-server";
+import { privateFileUrl } from "@/lib/upload-server";
+import { checkContract, contractStatus, contractedUntil, periodText, type ContractStatus } from "@/lib/contracts";
+import { createContract } from "@/lib/contracts-server";
 
 type Fail = { success: false; error: string };
 const fail = (error: string): Fail => ({ success: false, error });
@@ -483,30 +491,6 @@ export async function getTenantDocumentLinkAction(tenantId: string, type: string
   }
 }
 
-/** Cloudinary keeps documents private: sign a download link valid for 5 minutes. */
-async function privateFileUrl(url: string, key?: string | null) {
-  if (!key?.startsWith("cloudinary:")) return url;
-  const [, resourceType, ...rest] = key.split(":");
-  const cloud = process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME || process.env.CLOUDINARY_CLOUD_NAME;
-  const apiKey = process.env.CLOUDINARY_API_KEY;
-  const secret = process.env.CLOUDINARY_API_SECRET;
-  if (!cloud || !apiKey || !secret) return url;
-  const now = Math.floor(Date.now() / 1000);
-  const params: Record<string, string> = {
-    public_id: rest.join(":"),
-    timestamp: String(now),
-    expires_at: String(now + 300),
-    type: "upload",
-  };
-  const toSign = Object.keys(params).sort().map((k) => `${k}=${params[k]}`).join("&");
-  const { createHash } = await import("crypto");
-  const signature = createHash("sha1").update(toSign + secret).digest("hex");
-  return (
-    `https://api.cloudinary.com/v1_1/${cloud}/${resourceType}/download?` +
-    new URLSearchParams({ ...params, api_key: apiKey, signature }).toString()
-  );
-}
-
 export type PaymentForm = {
   months: number;
   amount: number;
@@ -534,7 +518,7 @@ function checkPayment(p: PaymentForm) {
 
 export async function approveRentRequestAction(
   requestId: string,
-  form: PaymentForm & { startOn: string; monthlyRent: number; comment?: string },
+  form: PaymentForm & { startOn: string; monthlyRent: number; contractMonths: number; deposit: number; comment?: string },
 ) {
   try {
     const staff = await requireStaff("leasing");
@@ -543,8 +527,16 @@ export async function approveRentRequestAction(
     if (!Number.isFinite(monthlyRent) || monthlyRent <= 0) return fail("Enter the monthly rent.");
     if (!YMD.test(String(form?.startOn ?? ""))) return fail("Enter the lease start date.");
     const start = phDayStart(form.startOn);
+    const contract = checkContract(
+      { startOn: form.startOn, months: form.contractMonths, monthlyRent, deposit: form.deposit },
+      [],
+    );
+    if (typeof contract === "string") return fail(contract);
+    if (pay.months > contract.months) return fail("The payment covers more months than the contract. Choose a longer contract.");
+    const { graceDays } = await getLeaseSettings();
     const comment = String(form?.comment ?? "").trim().slice(0, 1000) || null;
     const by = await staffActor(staff.id);
+    const audit = await auditor(staff.id);
 
     const result = await prisma.$transaction(async (tx) => {
       const req = await tx.rentRequest.findUnique({
@@ -573,6 +565,7 @@ export async function approveRentRequestAction(
           monthlyRent,
         },
       });
+      const made = await createContract(tx, { ...contract, leaseId: lease.id, graceDays, createdByName: by.name });
       const invoice = await createPaidInvoice(tx, {
         ...pay,
         tenantId: req.tenant.id,
@@ -596,16 +589,32 @@ export async function approveRentRequestAction(
         data: { status: "REJECTED", adminComment: "This space was rented to another tenant.", decidedById: staff.id, decidedAt: new Date() },
       });
       await syncTenantUnit(tx, req.tenant.id);
-      return { req, lease, invoice, others: others.map((o) => o.tenant.userId) };
+      await tx.auditLog.create({
+        data: audit({
+          area: "LEASES",
+          action: "CREATED",
+          targetId: lease.id,
+          summary: `Started a lease for ${req.tenant.shopName || "New shop"}, Unit ${req.unitId}`,
+          changes: auditFacts("after", [
+            ["Monthly rent", peso(monthlyRent)],
+            ["Starts", formatPHDate(lease.startDate)],
+            ["Paid through", formatPHDate(lease.endDate)],
+            ["Contract", `${made.contractNumber}, ${periodText(made.startDate, made.endDate)}`],
+            ["Security deposit", peso(contract.deposit)],
+          ]),
+          reason: comment,
+        }),
+      });
+      return { req, lease, invoice, contract: made, others: others.map((o) => o.tenant.userId) };
     });
 
-    const { req, lease, invoice } = result;
+    const { req, lease, invoice, contract: signing } = result;
     after(async () => {
       await notify("MERCHANT_APPLICATION_UPDATE", {
         recipients: [req.tenant.userId],
         unitId: req.unitId,
         title: `Rent request approved: Unit ${req.unitId}`,
-        message: `Unit ${req.unitId} is yours from ${formatPHDate(lease.startDate)}, paid through ${formatPHDate(lease.endDate)}.${comment ? ` Note from the office: ${comment}` : ""}`,
+        message: `Unit ${req.unitId} is yours from ${formatPHDate(lease.startDate)}, paid through ${formatPHDate(lease.endDate)}. Please sign contract ${signing.contractNumber} (under Rent a Space) at the mall office.${comment ? ` Note from the office: ${comment}` : ""}`,
         link: "/tenantdashboard/rent-a-space",
         email: false,
       });
@@ -621,7 +630,7 @@ export async function approveRentRequestAction(
       }
     });
     revalidateLeasing();
-    return { success: true as const, invoiceId: invoice.id };
+    return { success: true as const, invoiceId: invoice.id, leaseId: lease.id };
   } catch (e) {
     if ((e as { code?: string })?.code === "P2002") return fail("This space already has an active lease.");
     return errorOf(e, "Couldn't approve the request.");
@@ -635,12 +644,23 @@ export async function rejectRentRequestAction(requestId: string, reason: string)
     if (why.length < 3) return fail("Write the reason. The tenant will see it.");
     const req = await prisma.rentRequest.findUnique({
       where: { id: String(requestId) },
-      select: { status: true, unitId: true, tenant: { select: { userId: true } } },
+      select: { status: true, unitId: true, tenant: { select: { userId: true, shopName: true } } },
     });
-    const done = await prisma.rentRequest.updateMany({
-      where: { id: String(requestId), status: "PENDING" },
-      data: { status: "REJECTED", adminComment: why, decidedById: staff.id, decidedAt: new Date() },
-    });
+    const done = await auditedIfChanged(
+      staff.id,
+      {
+        area: "LEASES",
+        action: "REJECTED",
+        targetId: String(requestId),
+        summary: `Rejected the rent request of ${req?.tenant.shopName || "New shop"} for Unit ${req?.unitId ?? "-"}`,
+        reason: why,
+      },
+      (tx) =>
+        tx.rentRequest.updateMany({
+          where: { id: String(requestId), status: "PENDING" },
+          data: { status: "REJECTED", adminComment: why, decidedById: staff.id, decidedAt: new Date() },
+        }),
+    );
     if (!done.count || !req) return fail("This request was already decided.");
     after(() =>
       notify("MERCHANT_APPLICATION_UPDATE", {
@@ -679,7 +699,11 @@ export type RenewalRow = {
   endedAt: string | null;
   lastInvoiceId: string | null;
   /** A rent bill sent for the coming period and not yet paid. */
-  openBill: { invoiceNumber: string; amount: number; months: number; checking: boolean } | null;
+  openBill: { invoiceNumber: string; amount: number; months: number; checking: boolean; periodEnd: string } | null;
+  /** Why an overdue lease is not being removed yet. */
+  hold: string | null;
+  /** The newest contract that isn't cancelled. */
+  contract: { status: ContractStatus; endDate: string } | null;
 };
 
 /** The unpaid rent bill that starts on a lease's paid-through day. */
@@ -696,12 +720,22 @@ function openBillOf(lease: {
         amount: bill.amount,
         months: monthsCovered(bill.periodStart!, bill.periodEnd!),
         checking: bill.status === "REVIEWING",
+        periodEnd: bill.periodEnd!.toISOString(),
       }
     : null;
 }
 
 export async function listRenewalsAction(): Promise<
-  { success: true; data: { leases: RenewalRow[]; settings: LeaseSettingsData } } | Fail
+  | {
+      success: true;
+      data: {
+        leases: RenewalRow[];
+        settings: LeaseSettingsData;
+        /** Occupied units with no lease: nobody is reminded about them. */
+        unleased: string[];
+      };
+    }
+  | Fail
 > {
   try {
     await requireStaffAny("leasing", "payments");
@@ -717,6 +751,12 @@ export async function listRenewalsAction(): Promise<
           orderBy: { createdAt: "desc" },
           select: { id: true, invoiceNumber: true, amount: true, status: true, periodStart: true, periodEnd: true },
         },
+        contracts: {
+          where: { cancelledAt: null },
+          orderBy: { endDate: "desc" },
+          take: 1,
+          select: { startDate: true, endDate: true, signedFileUrl: true },
+        },
       },
     });
     const floors = new Map(
@@ -727,10 +767,21 @@ export async function listRenewalsAction(): Promise<
         })
       ).map((s) => [s.unit_id, s.floor]),
     );
+    // The daily job leaves an overdue lease alone while one of these holds.
+    const holds = new Map(
+      await Promise.all(
+        leases
+          .filter((l) => l.status === "ACTIVE" && renewalStage(l.endDate, settings) === "OVERDUE")
+          .map(async (l) => [l.id, await removalHold(l.id, settings)] as const),
+      ),
+    );
+    const leased = new Set(leases.filter((l) => l.status === "ACTIVE").map((l) => l.unitId));
+    const occupied = await prisma.areaSlot.findMany({ where: { status: "OCCUPIED" }, select: { unit_id: true }, orderBy: { unit_id: "asc" } });
     return {
       success: true,
       data: {
         settings,
+        unleased: occupied.map((s) => s.unit_id).filter((id) => !leased.has(id)),
         leases: leases.map((l) => ({
           id: l.id,
           unitId: l.unitId,
@@ -748,6 +799,13 @@ export async function listRenewalsAction(): Promise<
           endedAt: l.endedAt?.toISOString() ?? null,
           lastInvoiceId: l.invoices.find((i) => i.status === "PAID")?.id ?? null,
           openBill: openBillOf(l),
+          hold: holds.get(l.id) ?? null,
+          contract: l.contracts[0]
+            ? {
+                status: contractStatus({ ...l.contracts[0], signed: !!l.contracts[0].signedFileUrl }, l.status === "ACTIVE"),
+                endDate: l.contracts[0].endDate.toISOString(),
+              }
+            : null,
         })),
       },
     };
@@ -761,10 +819,14 @@ export async function recordRenewalAction(leaseId: string, form: PaymentForm) {
     const staff = await requireStaffAny("leasing", "payments");
     const pay = checkPayment(form);
     const by = await staffActor(staff.id);
+    const audit = await auditor(staff.id);
     const out = await prisma.$transaction(async (tx) => {
       const lease = await tx.lease.findUnique({
         where: { id: String(leaseId) },
-        include: { tenant: { select: { userId: true } } },
+        include: {
+          tenant: { select: { userId: true, shopName: true } },
+          contracts: { where: { cancelledAt: null }, select: { startDate: true, endDate: true } },
+        },
       });
       if (!lease || lease.status !== "ACTIVE") {
         throw new UserError("This lease has ended. The tenant needs to send a new rent request.");
@@ -788,12 +850,32 @@ export async function recordRenewalAction(leaseId: string, form: PaymentForm) {
         if (rest === 0 && restAmount !== 0) throw new UserError(`The amount must match the open ${exact}.`);
         if (rest > 0 && restAmount <= 0) throw new UserError(`The amount must cover the open ${exact}, plus the extra months.`);
       }
-      const newEnd = open ? (rest ? addMonths(open.periodEnd!, rest) : open.periodEnd!) : addMonths(lease.endDate, pay.months);
+      const newEnd = paidThroughAfter(lease.endDate, pay.months, open ? { months: covered, periodEnd: open.periodEnd! } : null);
+      // Several months can't run past the contract. One month at a time still can,
+      // so a tenant waiting for a new contract isn't removed for being unable to pay.
+      const until = contractedUntil(lease.contracts);
+      if (until && pay.months > 1 && daysUntil(newEnd, until) > 0) {
+        throw new UserError(
+          `This goes past the contract, which covers up to ${formatPHDate(addDays(until, -1))}. Make the new contract first, or record 1 month at a time.`,
+        );
+      }
       const moved = await tx.lease.updateMany({
         where: { id: lease.id, status: "ACTIVE", endDate: lease.endDate },
         data: { endDate: newEnd, noticesSent: [] },
       });
       if (!moved.count) throw new UserError("Someone just updated this lease. Reload and try again.");
+      await tx.auditLog.create({
+        data: audit({
+          area: "LEASES",
+          action: "CHANGED",
+          targetId: lease.id,
+          summary: `Renewed the lease of ${lease.tenant.shopName || "New shop"}, Unit ${lease.unitId}`,
+          changes: [
+            ...auditChanges([["Paid through", formatPHDate(lease.endDate), formatPHDate(newEnd)]]),
+            ...auditFacts("after", [["Amount received", peso(pay.amount)]]),
+          ],
+        }),
+      });
       if (open) {
         const settled = await tx.invoice.updateMany({
           where: { id: open.id, status: open.status },
@@ -838,23 +920,103 @@ export async function recordRenewalAction(leaseId: string, form: PaymentForm) {
       await sendInvoiceNotice(out.lease.tenant.userId, out.invoice, out.lease.unitId);
     });
     revalidateLeasing();
-    return { success: true as const, invoiceId: out.invoice.id };
+    return { success: true as const, invoiceId: out.invoice.id, paidThrough: out.newEnd.toISOString() };
   } catch (e) {
     return errorOf(e, "Couldn't record the renewal.");
+  }
+}
+
+/** Staff correct a mistake on an active lease: the paid-through date or the monthly rent. */
+export async function editLeaseAction(leaseId: string, form: LeaseEdit) {
+  try {
+    const staff = await requireStaff("leasing");
+    const lease = await prisma.lease.findUnique({
+      where: { id: String(leaseId) },
+      select: {
+        id: true,
+        unitId: true,
+        status: true,
+        startDate: true,
+        endDate: true,
+        monthlyRent: true,
+        tenant: { select: { userId: true, shopName: true } },
+        invoices: { where: { status: { in: OPEN_BILL }, periodStart: { not: null } }, select: { invoiceNumber: true, periodStart: true } },
+      },
+    });
+    if (!lease || lease.status !== "ACTIVE") return fail("This lease has ended.");
+    const open = lease.invoices.find((i) => sameDay(i.periodStart!, lease.endDate));
+    const edit = checkLeaseEdit(lease, form, open?.invoiceNumber ?? null);
+    if (typeof edit === "string") return fail(edit);
+
+    const saved = await auditedIfChanged(
+      staff.id,
+      {
+        area: "LEASES",
+        action: "CHANGED",
+        targetId: lease.id,
+        summary: `Corrected the lease of ${lease.tenant.shopName || "New shop"}, Unit ${lease.unitId}`,
+        changes: auditChanges([
+          ["Paid through", formatPHDate(lease.endDate), formatPHDate(edit.endDate)],
+          ["Monthly rent", peso(lease.monthlyRent), peso(edit.monthlyRent)],
+        ]),
+        reason: edit.reason,
+      },
+      (tx) =>
+        tx.lease.updateMany({
+          // Only if nobody paid or changed it since it was read.
+          where: { id: lease.id, status: "ACTIVE", endDate: lease.endDate, monthlyRent: lease.monthlyRent },
+          data: {
+            endDate: edit.endDate,
+            monthlyRent: edit.monthlyRent,
+            // A new date starts its reminders again.
+            ...(edit.dateChanged && { noticesSent: [] }),
+          },
+        }),
+    );
+    if (!saved.count) return fail("Someone just updated this lease. Reload and try again.");
+    // A bill not sent yet is made again from the new figures.
+    await prisma.rentDraft.deleteMany({ where: { leaseId: lease.id, status: "PENDING" } });
+    // A skipped one stays skipped, but never comes back with the old rent.
+    await prisma.rentDraft.updateMany({ where: { leaseId: lease.id, status: "SKIPPED" }, data: { amount: edit.monthlyRent } });
+    after(() =>
+      notify("EXPIRING_CONTRACTS", {
+        recipients: [lease.tenant.userId],
+        unitId: lease.unitId,
+        title: `Lease updated: Unit ${lease.unitId}`,
+        message: `The mall office corrected your lease. It is paid through ${formatPHDate(edit.endDate)} and the monthly rent is ${peso(edit.monthlyRent)}.`,
+        link: "/tenantdashboard/rent-a-space",
+      }),
+    );
+    revalidateLeasing();
+    return { success: true as const };
+  } catch (e) {
+    return errorOf(e, "Couldn't save the lease.");
   }
 }
 
 /** Staff ends a lease by hand (tenant moves out). */
 export async function endLeaseAction(leaseId: string, reason: string) {
   try {
-    await requireStaff("leasing");
+    const staff = await requireStaff("leasing");
     const why = String(reason ?? "").trim().slice(0, 500);
     if (why.length < 3) return fail("Write the reason.");
     const lease = await prisma.lease.findUnique({
       where: { id: String(leaseId) },
-      select: { unitId: true, tenant: { select: { userId: true } } },
+      select: { unitId: true, monthlyRent: true, endDate: true, tenant: { select: { userId: true, shopName: true } } },
     });
-    if (!lease || !(await endLease(String(leaseId), why))) return fail("This lease already ended.");
+    if (!lease) return fail("This lease already ended.");
+    const entry = await auditEntry(staff.id, {
+      area: "LEASES",
+      action: "ENDED",
+      targetId: String(leaseId),
+      summary: `Ended the lease of ${lease.tenant.shopName || "New shop"}, Unit ${lease.unitId}`,
+      changes: auditFacts("before", [
+        ["Monthly rent", peso(lease.monthlyRent)],
+        ["Paid through", formatPHDate(lease.endDate)],
+      ]),
+      reason: why,
+    });
+    if (!(await endLease(String(leaseId), why, entry))) return fail("This lease already ended.");
     after(() =>
       notify("EXPIRING_CONTRACTS", {
         recipients: [lease.tenant.userId],
@@ -872,10 +1034,21 @@ export async function endLeaseAction(leaseId: string, reason: string) {
 
 export async function saveLeaseSettingsAction(input: LeaseSettingsData) {
   try {
-    await requireStaff("leasing");
+    const staff = await requireStaff("leasing");
     const clean = cleanSettings(input);
     if (typeof clean === "string") return fail(clean);
-    await prisma.leaseSettings.upsert({ where: { id: "singleton" }, create: { id: "singleton", ...clean }, update: clean });
+    const before = await getLeaseSettings();
+    const changes = auditChanges([
+      ["Reminder days before the due date", before.reminderDays.join(", "), clean.reminderDays.join(", ")],
+      ["Grace period in days", before.graceDays, clean.graceDays],
+      ["Final warning in days", before.finalWarningDays, clean.finalWarningDays],
+      ["Days before the due date a bill is prepared", before.billDaysBefore, clean.billDaysBefore],
+    ]);
+    const entry = await auditEntry(staff.id, { area: "LEASES", action: "CHANGED", summary: "Changed the lease settings", changes });
+    await prisma.$transaction([
+      prisma.leaseSettings.upsert({ where: { id: "singleton" }, create: { id: "singleton", ...clean }, update: clean }),
+      ...(changes.length ? [prisma.auditLog.create({ data: entry })] : []),
+    ]);
     revalidatePath("/admindashboard/renewals");
     return { success: true as const, settings: clean };
   } catch (e) {

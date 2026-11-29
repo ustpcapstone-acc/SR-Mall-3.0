@@ -1,5 +1,7 @@
 "use server";
 
+import { auditChanges } from "@/lib/audit";
+import { audited } from "@/lib/audit-server";
 import { prisma } from "@srmall/database";
 import { revalidatePath } from "next/cache";
 import { requireStaff } from "@/lib/auth-server";
@@ -55,13 +57,18 @@ export async function updateSiteConfig(data: {
 }) {
   try {
     // Changes the public site (including maintenance mode): CMS staff only.
-    await requireStaff("cms");
+    const staff = await requireStaff("cms");
     const current = await prisma.siteConfig.findUnique({
       where: { id: "singleton" },
-      select: { isMaintenance: true },
     });
 
-    const config = await prisma.siteConfig.upsert({
+    const saved = (current ?? {}) as Record<string, unknown>;
+    const changes = auditChanges(
+      Object.entries(data)
+        .filter(([, value]) => value !== undefined)
+        .map(([key, value]): [string, string, string] => [key, String(saved[key] ?? ""), String(value)]),
+    );
+    const save = prisma.siteConfig.upsert({
       where: { id: "singleton" },
       update: data,
       create: {
@@ -71,6 +78,9 @@ export async function updateSiteConfig(data: {
         ...data,
       },
     });
+    const config = changes.length
+      ? await audited(staff.id, { area: "WEBSITE", action: "CHANGED", summary: "Changed the site settings", changes }, save)
+      : await save;
 
     // 🛡️ Public storefront went offline (or came back) → tell everyone.
     if (

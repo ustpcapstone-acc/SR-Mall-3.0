@@ -1,8 +1,10 @@
 "use server";
 
+import { auditChanges, auditFacts } from "@/lib/audit";
+import { auditEntry, auditedIfChanged, systemEntry } from "@/lib/audit-server";
+import { peso } from "@/lib/leasing";
 import { requireSelf, requireStaffAny } from "@/lib/action-guard";
 import { prisma } from "@srmall/database";
-import { emailBaseUrl } from "@/utils/get-base-url";
 import { revalidatePath } from "next/cache";
 import { notify } from "@/lib/notify";
 import { TERMS_ERROR } from "@/lib/terms";
@@ -19,11 +21,9 @@ import {
   RESERVATION_URGENT_MS,
   RESERVATION_WARNING_MS,
 } from "@/lib/reservation-window";
+import { cleanCategory } from "@/lib/shop-categories";
 
 /** Text from the admin / applicant going into an HTML email. */
-const escapeHtml = (v: string) =>
-  v.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-
 /** Close the open (PENDING) reservation request for a unit with the admin's decision. */
 async function closeReservationRequest(
   unitId: string,
@@ -154,7 +154,8 @@ export async function upsertAreaSlot(data: {
   category?: string;
 }) {
   try {
-    await requireStaffAny("bookings", "spaces");
+    if (data.category !== undefined) data = { ...data, category: cleanCategory(data.category, "others") };
+    const staff = await requireStaffAny("bookings", "spaces");
     const unitId = String(data.unit_id ?? "").trim();
     if (!unitId) return { success: false, error: "Unit ID is required." };
     if (!(Number.isFinite(data.sqm_size) && data.sqm_size > 0)) {
@@ -166,7 +167,18 @@ export async function upsertAreaSlot(data: {
     const current = data.id
       ? await prisma.areaSlot.findUnique({
           where: { id: data.id },
-          select: { unit_id: true, status: true, tenant_id: true, floor: true, updatedAt: true },
+          select: {
+            unit_id: true,
+            status: true,
+            tenant_id: true,
+            floor: true,
+            updatedAt: true,
+            sqm_size: true,
+            base_rent: true,
+            category: true,
+            space_images: true,
+            features: true,
+          },
         })
       : null;
     if (data.id && !current) return { success: false, error: "This space no longer exists." };
@@ -189,9 +201,30 @@ export async function upsertAreaSlot(data: {
       // A unit may stay where it is, but can't be moved to a floor that doesn't exist.
       if (!known && current?.floor !== data.floor) return { success: false, error: "Choose an existing floor." };
     }
+    const floorName = async (id: string) => (await prisma.floor.findUnique({ where: { id }, select: { name: true } }))?.name ?? id;
     if (data.id && current) {
+      const floor = data.floor ?? current.floor;
+      const changes = auditChanges([
+        ["Unit ID", current.unit_id, unitId],
+        ["Monthly rent", peso(current.base_rent), peso(data.base_rent)],
+        ["Size in sqm", current.sqm_size, data.sqm_size],
+        ["Status", current.status, data.status],
+        ["Floor", await floorName(current.floor), await floorName(floor)],
+        ["Category", current.category, data.category ?? current.category],
+        ["Features", current.features, data.features ?? current.features],
+        ["Photos", current.space_images.join() === data.space_images.join() ? "same" : `${current.space_images.length} before`, current.space_images.join() === data.space_images.join() ? "same" : `${data.space_images.length} now`],
+      ]);
+      const rentChanged = current.base_rent !== data.base_rent;
+      const entry = await auditEntry(staff.id, {
+        area: "SPACES",
+        action: "CHANGED",
+        targetId: data.id,
+        summary: rentChanged ? `Changed the rent of Unit ${unitId}` : `Changed Unit ${unitId}`,
+        changes,
+      });
       // Only if nobody reserved, rented or renamed it since it was read.
-      const saved = await (prisma.areaSlot.updateMany as any)({
+      const saved = await prisma.$transaction(async (tx) => {
+        const done = await (tx.areaSlot.updateMany as any)({
         where: { id: data.id, unit_id: current.unit_id, status: current.status, tenant_id: current.tenant_id },
         data: {
           unit_id: unitId,
@@ -209,12 +242,26 @@ export async function upsertAreaSlot(data: {
           // A unit moved to another floor has to be placed on that floor's map.
           ...(data.floor !== undefined && data.floor !== current.floor && { x: NOT_PLACED, y: NOT_PLACED }),
         },
+        });
+        if (done.count && changes.length) await tx.auditLog.create({ data: entry });
+        return done as { count: number };
       });
       if (!saved.count) {
         return { success: false, error: "This unit just changed. Close the window and open it again." };
       }
     } else {
-      await (prisma.areaSlot.create as any)({
+      const entry = await auditEntry(staff.id, {
+        area: "SPACES",
+        action: "CREATED",
+        summary: `Added Unit ${unitId}`,
+        changes: auditFacts("after", [
+          ["Monthly rent", peso(data.base_rent)],
+          ["Size in sqm", data.sqm_size],
+          ["Status", data.status],
+          ["Floor", await floorName(data.floor || "ground")],
+        ]),
+      });
+      const create = (prisma.areaSlot.create as any)({
         data: {
           unit_id: unitId,
           status: data.status,
@@ -230,6 +277,7 @@ export async function upsertAreaSlot(data: {
           height: UNIT_BOX.height,
         },
       });
+      await prisma.$transaction([create, prisma.auditLog.create({ data: entry })]);
     }
     revalidatePath("/admindashboard/space-manager");
     revalidatePath("/");
@@ -432,21 +480,14 @@ export async function reserveSlotAction(
 
     if (user && user.email) {
       try {
-        const { sendGmail } = await import("@/lib/gmail");
-        await sendGmail({
-          to: user.email,
-          subject: `Confirmation: Your Reservation for Unit ${unit_id}`,
-          html: `
-            <div style="font-family: sans-serif; padding: 20px; border: 1px solid #eee; border-radius: 10px;">
-              <h2 style="color: #be1e2d;">Space Interest Registered</h2>
-              <p>Hello ${user.name || "Valued Merchant"},</p>
-              <p>Thank you for your interest in SR Mall. We have successfully registered your reservation request for <strong>Unit ${unit_id}</strong>.</p>
-              <hr />
-              <p><strong>Status: In process.</strong> Your business permit was submitted and the admin is reviewing your documents. This usually takes up to ${RESERVATION_HOLD_LABEL}. You'll get an email and a notification with the decision.</p>
-              <p>You can monitor your communications via the mall messenger.</p>
-              <a href="${emailBaseUrl()}/?recipient=admin" style="display: inline-block; padding: 10px 20px; background-color: #be1e2d; color: white; text-decoration: none; border-radius: 5px;">Open Messenger</a>
-            </div>
-          `,
+        const { sendMallEmail } = await import("@/lib/mall-email");
+        await sendMallEmail(user.email, `We received your reservation for Unit ${unit_id}`, {
+          eyebrow: "Space reservation",
+          title: "Your reservation is being reviewed",
+          message: `Hello ${user.name || "there"}, your business permit was submitted and the unit is held for you while the mall office checks your documents. This takes up to ${RESERVATION_HOLD_LABEL}. We will tell you the decision.`,
+          details: [["Unit", unit_id]],
+          link: "/available-spaces",
+          ctaLabel: "View my reservation",
         });
       } catch (err) {
         console.error("Failed to send User Gmail notification for space reservation:", err);
@@ -472,10 +513,11 @@ export async function approveReservationAction(unit_id: string, comment?: string
     });
 
     // 2. RESERVED → OCCUPIED, only if it is still reserved (not expired / already handled)
-    const approved = await prisma.areaSlot.updateMany({
-      where: { unit_id, status: "RESERVED" },
-      data: { status: "OCCUPIED" },
-    });
+    const approved = await auditedIfChanged(
+      decidedBy,
+      { area: "BOOKINGS", action: "APPROVED", summary: `Approved the reservation of Unit ${unit_id}`, reason: comment?.trim() },
+      (tx) => tx.areaSlot.updateMany({ where: { unit_id, status: "RESERVED" }, data: { status: "OCCUPIED" } }),
+    );
     if (approved.count === 0) {
       return { success: false, error: `Unit ${unit_id} is no longer reserved. It may have expired or been handled already.` };
     }
@@ -501,22 +543,15 @@ export async function approveReservationAction(unit_id: string, comment?: string
 
       if (user && user.email) {
         try {
-          const { sendGmail } = await import("@/lib/gmail");
-          await sendGmail({
-            to: user.email,
-            subject: `Hooray! Your Reservation for Unit ${unit_id} is Approved!`,
-            html: `
-              <div style="font-family: sans-serif; padding: 20px; border: 1px solid #eee; border-radius: 10px;">
-                <h2 style="color: #10b981;">Reservation Approved</h2>
-                <p>Hello ${user.name || "Valued Merchant"},</p>
-                <p>We are pleased to inform you that your strategic reservation for <strong>Unit ${unit_id}</strong> has been <strong>APPROVED</strong> by the mall administration.</p>
-                ${note ? `<div style="background: #ecfdf5; padding: 15px; border-radius: 8px; margin: 15px 0; border-left: 4px solid #10b981;"><strong>Admin Note:</strong> ${escapeHtml(note)}</div>` : ""}
-                <hr />
-                <p>Next Steps: Our leasing representative will reach out to you within 24 hours to schedule a site visit and begin the contract initialization process.</p>
-                <p>You can now view more details about the mall's merchant guidelines in your dashboard.</p>
-                <a href="${emailBaseUrl()}/" style="display: inline-block; padding: 10px 20px; background-color: #10b981; color: white; text-decoration: none; border-radius: 5px;">Return to Portal</a>
-              </div>
-            `,
+          const { sendMallEmail } = await import("@/lib/mall-email");
+          await sendMallEmail(user.email, `Your reservation for Unit ${unit_id} was approved`, {
+            eyebrow: "Space reservation",
+            title: "Your reservation was approved",
+            message: `Hello ${user.name || "there"}, the leasing team will contact you within 24 hours to arrange a site visit and the contract.`,
+            details: [["Unit", unit_id]],
+            note: { label: "Note from the mall office", text: note },
+            link: "/account",
+            ctaLabel: "Open my account",
           });
         } catch (err) {
           console.error("Failed to send space approval email:", err);
@@ -547,13 +582,11 @@ export async function rejectReservationAction(unit_id: string, feedback?: string
     });
 
     // 2. RESERVED → AVAILABLE, only if it is still reserved
-    const released = await prisma.areaSlot.updateMany({
-      where: { unit_id, status: "RESERVED" },
-      data: {
-        status: "AVAILABLE",
-        tenant_id: null,
-      },
-    });
+    const released = await auditedIfChanged(
+      decidedBy,
+      { area: "BOOKINGS", action: "REJECTED", summary: `Rejected the reservation of Unit ${unit_id}`, reason: feedback },
+      (tx) => tx.areaSlot.updateMany({ where: { unit_id, status: "RESERVED" }, data: { status: "AVAILABLE", tenant_id: null } }),
+    );
     if (released.count === 0) {
       return { success: false, error: `Unit ${unit_id} is no longer reserved. It may have expired or been handled already.` };
     }
@@ -593,21 +626,15 @@ export async function rejectReservationAction(unit_id: string, feedback?: string
 
       if (user && user.email) {
         try {
-          const { sendGmail } = await import("@/lib/gmail");
-          await sendGmail({
-            to: user.email,
-            subject: `Update on your SR Mall Reservation: Unit ${unit_id}`,
-            html: `
-              <div style="font-family: sans-serif; padding: 20px; border: 1px solid #eee; border-radius: 10px;">
-                <h2 style="color: #be1e2d;">Reservation Released</h2>
-                <p>Hello ${user.name || "Valued Merchant"},</p>
-                <p>Regarding your reservation for <strong>Unit ${unit_id}</strong>, we wish to inform you that the reservation has been released and the unit is now available for other applicants.</p>
-                ${feedback ? `<div style="background: #fef2f2; padding: 15px; border-radius: 8px; margin: 15px 0; border-left: 4px solid #be1e2d;"><strong>Admin Note:</strong> ${escapeHtml(feedback)}</div>` : ""}
-                <hr />
-                <p>If you have questions or wish to explore other units, please feel free to browse our available spaces or contact us via messenger.</p>
-                <a href="${emailBaseUrl()}/" style="display: inline-block; padding: 10px 20px; background-color: #334155; color: white; text-decoration: none; border-radius: 5px;">Browse Other Spaces</a>
-              </div>
-            `,
+          const { sendMallEmail } = await import("@/lib/mall-email");
+          await sendMallEmail(user.email, `Your reservation for Unit ${unit_id} was declined`, {
+            eyebrow: "Space reservation",
+            title: "Your reservation was declined",
+            message: `Hello ${user.name || "there"}, the unit is available again. You can reserve another space at any time.`,
+            details: [["Unit", unit_id]],
+            note: { label: "Reason", text: feedback },
+            link: "/available-spaces",
+            ctaLabel: "See available spaces",
           });
         } catch (err) {
           console.error("Failed to send space rejection email:", err);
@@ -626,9 +653,9 @@ export async function rejectReservationAction(unit_id: string, feedback?: string
 
 export async function deleteAreaSlot(id: string) {
   try {
-    await requireStaffAny("spaces");
+    const staff = await requireStaffAny("spaces");
     // A space someone is in (or has on hold) can't be deleted out from under them.
-    const slot = await prisma.areaSlot.findUnique({ where: { id }, select: { status: true, unit_id: true } });
+    const slot = await prisma.areaSlot.findUnique({ where: { id }, select: { status: true, unit_id: true, base_rent: true, sqm_size: true } });
     if (!slot) return { success: false, error: "This space no longer exists." };
     if (slot.status === "OCCUPIED" || slot.status === "RESERVED") {
       return {
@@ -645,7 +672,17 @@ export async function deleteAreaSlot(id: string) {
         error: `${unitLock(slot, hold).note} It can't be deleted while a tenant is on it.`,
       };
     }
-    await prisma.areaSlot.delete({ where: { id } });
+    const entry = await auditEntry(staff.id, {
+      area: "SPACES",
+      action: "DELETED",
+      targetId: id,
+      summary: `Deleted Unit ${slot.unit_id}`,
+      changes: auditFacts("before", [
+        ["Monthly rent", peso(slot.base_rent)],
+        ["Size in sqm", slot.sqm_size],
+      ]),
+    });
+    await prisma.$transaction([prisma.areaSlot.delete({ where: { id } }), prisma.auditLog.create({ data: entry })]);
     revalidatePath("/admindashboard/space-manager");
     revalidatePath("/");
     return { success: true };
@@ -676,10 +713,17 @@ export async function processExpiredReservationsAction() {
 
       // 1. Check if expired (past the hold window) -> Auto-Reject
       if (ageMs >= twentyFourHoursMs) {
-        await prisma.areaSlot.update({
-          where: { unit_id: slot.unit_id },
-          data: { status: "AVAILABLE", tenant_id: null },
-        });
+        await prisma.$transaction([
+          prisma.areaSlot.update({ where: { unit_id: slot.unit_id }, data: { status: "AVAILABLE", tenant_id: null } }),
+          prisma.auditLog.create({
+            data: systemEntry({
+              area: "BOOKINGS",
+              action: "REJECTED",
+              summary: `Released the reservation of Unit ${slot.unit_id} automatically`,
+              reason: `Not reviewed within ${RESERVATION_HOLD_LABEL}`,
+            }),
+          }),
+        ]);
         await closeReservationRequest(slot.unit_id, slot.tenant_id, "EXPIRED", "Not reviewed within the review window.");
 
         // 🚨 Notify the reserver, in-app + email, gated by their own prefs

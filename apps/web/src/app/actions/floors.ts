@@ -1,5 +1,7 @@
 "use server";
 
+import { auditChanges } from "@/lib/audit";
+import { auditEntry, audited } from "@/lib/audit-server";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@srmall/database";
 import { AccessDenied } from "@/lib/auth-server";
@@ -75,20 +77,27 @@ export async function saveFloorLayoutAction(
   input: { arranged: boolean; planUrl: string | null; units: ({ id: string } & Box)[] },
 ): Promise<Result> {
   try {
-    await requireStaffAny("spaces");
+    const staff = await requireStaffAny("spaces");
     const arranged = Boolean(input?.arranged);
     const planUrl = input?.planUrl ?? null;
     if (!isPlanUrl(planUrl)) return fail("Upload the floor plan picture again.");
     const units = arranged && Array.isArray(input.units) ? input.units.slice(0, 500) : [];
     if (units.some((u) => ![u.x, u.y, u.width, u.height].every(Number.isFinite))) return fail("A unit has an invalid position.");
 
-    const floor = await prisma.floor.findUnique({ where: { id: String(floorId) }, select: { id: true } });
+    const floor = await prisma.floor.findUnique({ where: { id: String(floorId) }, select: { id: true, name: true } });
     if (!floor) return fail("This floor no longer exists.");
     // Only units that are still on this floor.
     const onFloor = await prisma.areaSlot.findMany({ where: { floor: floor.id }, select: { id: true, updatedAt: true } });
     const wanted = new Map(units.map((u) => [u.id, u]));
 
+    const entry = await auditEntry(staff.id, {
+      area: "SPACES",
+      action: "CHANGED",
+      targetId: floor.id,
+      summary: `Saved the map layout of the floor ${floor.name}`,
+    });
     await prisma.$transaction([
+      prisma.auditLog.create({ data: entry }),
       prisma.floor.update({ where: { id: floor.id }, data: { arranged, planUrl } }),
       ...onFloor
         .filter((slot) => wanted.has(slot.id))
@@ -111,7 +120,7 @@ export async function saveFloorLayoutAction(
 /** Add one floor, or several in a row (e.g. the 3rd to the 10th). */
 export async function addFloorsAction(input: { level: number; count?: number; name?: string }): Promise<Result> {
   try {
-    await requireStaffAny("spaces");
+    const staff = await requireStaffAny("spaces");
     const level = Number(input?.level);
     const count = Number(input?.count ?? 1);
     if (!Number.isInteger(count) || count < 1 || count > FLOOR_LIMITS.perAdd) {
@@ -135,7 +144,11 @@ export async function addFloorsAction(input: { level: number; count?: number; na
       if (ids.has(id)) id = `floor-${at}-${Math.random().toString(36).slice(2, 6)}`;
       added.push({ id, name, level: at });
     }
-    await prisma.floor.createMany({ data: added });
+    await audited(
+      staff.id,
+      { area: "SPACES", action: "CREATED", summary: `Added ${added.length === 1 ? "the floor" : "the floors"} ${added.map((f) => f.name).join(", ")}` },
+      prisma.floor.createMany({ data: added }),
+    );
     changed();
     return { success: true, added };
   } catch (e) {
@@ -146,7 +159,7 @@ export async function addFloorsAction(input: { level: number; count?: number; na
 /** Rename a floor or move it to another floor number. Its units stay on it. */
 export async function updateFloorAction(id: string, input: { name: string; level: number }): Promise<Result> {
   try {
-    await requireStaffAny("spaces");
+    const staff = await requireStaffAny("spaces");
     const name = cleanName(input?.name);
     const level = Number(input?.level);
     if (!name) return fail("Enter a floor name.");
@@ -158,7 +171,18 @@ export async function updateFloorAction(id: string, input: { name: string; level
     const taken = others.find((f) => f.level === level);
     if (taken) return fail(`Floor number ${level} is already used by "${taken.name}".`);
     if (others.some((f) => sameName(f.name, name))) return fail(`A floor named "${name}" already exists.`);
-    await prisma.floor.update({ where: { id }, data: { name, level } });
+    const before = floors.find((f) => f.id === id)!;
+    const changes = auditChanges([
+      ["Name", before.name, name],
+      ["Floor number", before.level, level],
+    ]);
+    if (changes.length) {
+      await audited(
+        staff.id,
+        { area: "SPACES", action: "CHANGED", targetId: id, summary: `Changed the floor ${before.name}`, changes },
+        prisma.floor.update({ where: { id }, data: { name, level } }),
+      );
+    }
     changed();
     return { success: true };
   } catch (e) {
@@ -169,14 +193,20 @@ export async function updateFloorAction(id: string, input: { name: string; level
 /** Remove an empty floor. Units are never deleted or moved by this. */
 export async function deleteFloorAction(id: string): Promise<Result> {
   try {
-    await requireStaffAny("spaces");
+    const staff = await requireStaffAny("spaces");
     const [floors, units] = await Promise.all([listFloors(), prisma.areaSlot.count({ where: { floor: id } })]);
     if (!floors.some((f) => f.id === id)) return fail("This floor no longer exists.");
     if (units > 0) {
       return fail(`This floor still has ${units} unit${units === 1 ? "" : "s"}. Move or delete ${units === 1 ? "it" : "them"} first.`);
     }
     if (floors.length === 1) return fail("The mall needs at least one floor.");
-    await prisma.floor.delete({ where: { id } });
+    const entry = await auditEntry(staff.id, {
+      area: "SPACES",
+      action: "DELETED",
+      targetId: id,
+      summary: `Deleted the floor ${floors.find((f) => f.id === id)!.name}`,
+    });
+    await prisma.$transaction([prisma.floor.delete({ where: { id } }), prisma.auditLog.create({ data: entry })]);
     changed();
     return { success: true };
   } catch (e) {

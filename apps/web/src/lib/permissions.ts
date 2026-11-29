@@ -36,7 +36,7 @@ export const STAFF_SECTIONS: Section[] = [
   { key: "messages", label: "Messages", description: "Chats with tenants and customers.", paths: ["/admindashboard/messenger-hub", "/admindashboard/messages"] },
   { key: "complaints", label: "Complaints", description: "Tenant complaints and their replies.", paths: ["/admindashboard/complaints"] },
   { key: "tenant_monitoring", label: "Tenant Monitoring", description: "Tenants, leases and payments.", paths: ["/admindashboard/tenant-monitoring", "/admindashboard/merchant-requests"] },
-  { key: "ads", label: "Ad Scheduler", description: "Mall ads and tenant promos.", paths: ["/admindashboard/ad-scheduler"] },
+  { key: "ads", label: "Ad Scheduler", description: "Mall ads, tenant promos and shop sales.", paths: ["/admindashboard/ad-scheduler"] },
   { key: "users", label: "User Management", description: "Customer and tenant accounts, reviews.", paths: ["/admindashboard/user-management"] },
   { key: "cms", label: "Website Content", description: "Home page content and site settings.", paths: ["/admindashboard/public-view-cms", "/admindashboard/site-config", "/admindashboard/site-editor", "/admin"] },
   { key: "staff", label: "Roles & Staff", description: "Create roles and staff accounts.", paths: ["/admindashboard/roles-staff"] },

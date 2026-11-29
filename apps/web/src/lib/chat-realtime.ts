@@ -3,74 +3,35 @@
 /**
  * Supabase Realtime for SR-Mall chat.
  *
- * Guarantees this module enforces (see task "Chat Message Performance & Real-Time Fix"):
+ * The server broadcasts a small "this chat changed" signal after a message is
+ * sent or taken back (lib/chat-signal.ts), and the screen loads the messages
+ * again. Screens also check on a timer, so nothing depends on the signal alone.
+ *
+ * Guarantees:
  *  - ONE channel per conversation, no matter how many effects subscribe to it.
- *  - Subscribing again for the same conversation re-uses the open channel.
  *  - Unsubscribing the last listener disposes the channel (no leaked sockets).
  *  - Automatic reconnection with exponential backoff if the channel drops.
- *  - Duplicate events are dropped by database id before reaching listeners.
- *
- * Events consumed:
- *  - INSERT → new message for this conversation (filtered server-side by
- *    `conversationId=eq.<id>`).
- *  - DELETE → message removed elsewhere (unsend/delete). Not filtered because
- *    Postgres only replicates the primary key for deleted rows; listeners
- *    ignore ids they do not know.
  */
 
 import { supabase } from "@/utils/supabase";
+import { CHAT_INBOX_TOPIC, CHAT_SIGNAL_EVENT, chatTopic, type ChatSignal } from "@/lib/chat-topics";
 
-export type ChatRealtimeStatus = "connecting" | "subscribed" | "disconnected";
+export type { ChatSignal };
 
-/** Row shape delivered by `postgres_changes` for the existing Message table. */
-export interface ChatRealtimeRow {
-  id: string;
-  conversationId: string;
-  senderId: string;
-  content: string;
-  imageUrl?: string | null;
-  createdAt: string;
-}
-
-export interface ChatRealtimeHandlers {
-  onMessage: (row: ChatRealtimeRow) => void;
-  onDelete?: (messageId: string) => void;
-  onStatus?: (status: ChatRealtimeStatus) => void;
-}
+type Listener = (signal: ChatSignal) => void;
 
 interface ChannelEntry {
-  conversationId: string;
+  topic: string;
   channel: ReturnType<typeof supabase.channel> | null;
-  messageHandlers: Set<(row: ChatRealtimeRow) => void>;
-  deleteHandlers: Set<(messageId: string) => void>;
-  statusHandlers: Set<(status: ChatRealtimeStatus) => void>;
-  status: ChatRealtimeStatus;
+  listeners: Set<Listener>;
   retryTimer: ReturnType<typeof setTimeout> | null;
   attempts: number;
-  disposed: boolean;
 }
 
-/** conversationId → open channel (at most one). */
+/** topic → open channel (at most one). */
 const registry = new Map<string, ChannelEntry>();
-/** conversationId → recently delivered message ids (guards duplicate events). */
-const seen = new Map<string, Set<string>>();
 
-const MAX_SEEN_IDS = 400;
 const MAX_RETRY_DELAY_MS = 30_000;
-
-/**
- * `Message.createdAt` is a Postgres `timestamp without time zone` that Prisma
- * writes in UTC, but realtime payloads send it without an offset
- * ("2026-09-29T03:37:12.345"). Browsers parse that as *local* time, which put
- * live messages 8 hours in the past (PHT) and sorted them to the top of the
- * thread. Pin such values to UTC so they match rows fetched through Prisma.
- */
-function normalizeRow(row: ChatRealtimeRow | undefined): ChatRealtimeRow | undefined {
-  if (!row?.createdAt || typeof row.createdAt !== "string") return row;
-  const hasOffset = /(Z|[+-]\d{2}(:?\d{2})?)$/i.test(row.createdAt);
-  if (hasOffset) return row;
-  return { ...row, createdAt: `${row.createdAt.replace(" ", "T")}Z` };
-}
 
 /** Realtime is usable only when a real Supabase project is configured. */
 export function isChatRealtimeConfigured(): boolean {
@@ -87,277 +48,95 @@ export function isChatRealtimeConfigured(): boolean {
 }
 
 /**
- * Subscribe to message changes for one or more conversations.
+ * Calls `onSignal` when one of these conversations changes.
  * Returns an unsubscribe function, call it from the effect cleanup.
  */
-export function subscribeToConversation(
-  conversationIds: Array<string | null | undefined>,
-  handlers: ChatRealtimeHandlers,
-): () => void {
-  const ids = Array.from(
-    new Set(
-      conversationIds.filter((id): id is string => Boolean(id && id.trim())),
-    ),
-  );
-
-  if (ids.length === 0 || !isChatRealtimeConfigured()) {
-    handlers.onStatus?.("disconnected");
-    return () => {};
-  }
-
-  const detach = ids.map((id) => attach(id, handlers));
-
-  return () => {
-    detach.forEach((fn) => fn());
-  };
+export function subscribeToConversation(conversationIds: Array<string | null | undefined>, onSignal: Listener): () => void {
+  const ids = Array.from(new Set(conversationIds.filter((id): id is string => Boolean(id && id.trim()))));
+  const detach = ids.map((id) => listen(chatTopic(id), onSignal));
+  return () => detach.forEach((fn) => fn());
 }
 
-function attach(id: string, handlers: ChatRealtimeHandlers): () => void {
-  const entry = getOrCreate(id);
-
-  entry.messageHandlers.add(handlers.onMessage);
-  if (handlers.onDelete) entry.deleteHandlers.add(handlers.onDelete);
-  if (handlers.onStatus) {
-    entry.statusHandlers.add(handlers.onStatus);
-    // Report the current state immediately so callers can pick
-    // realtime vs. fallback polling without waiting for the socket.
-    handlers.onStatus(entry.status);
-  }
-
-  let active = true;
-  return () => {
-    if (!active) return;
-    active = false;
-
-    entry.messageHandlers.delete(handlers.onMessage);
-    if (handlers.onDelete) entry.deleteHandlers.delete(handlers.onDelete);
-    if (handlers.onStatus) entry.statusHandlers.delete(handlers.onStatus);
-
-    const idle =
-      entry.messageHandlers.size === 0 &&
-      entry.deleteHandlers.size === 0 &&
-      entry.statusHandlers.size === 0;
-    if (idle) dispose(id, entry);
-  };
+/**
+ * Calls `onSignal` when any chat changes, including ones not in a list yet
+ * (a customer opening a brand-new chat). Listeners typically refresh their list.
+ */
+export function subscribeToInbox(onSignal: Listener): () => void {
+  return listen(CHAT_INBOX_TOPIC, onSignal);
 }
 
-function getOrCreate(id: string): ChannelEntry {
-  const existing = registry.get(id);
-  if (existing && !existing.disposed) return existing;
+function listen(topic: string, listener: Listener): () => void {
+  if (!isChatRealtimeConfigured()) return () => {};
 
-  const entry: ChannelEntry = {
-    conversationId: id,
-    channel: null,
-    messageHandlers: new Set(),
-    deleteHandlers: new Set(),
-    statusHandlers: new Set(),
-    status: "connecting",
-    retryTimer: null,
-    attempts: 0,
-    disposed: false,
+  let entry = registry.get(topic);
+  if (!entry) {
+    entry = { topic, channel: null, listeners: new Set(), retryTimer: null, attempts: 0 };
+    registry.set(topic, entry);
+    openChannel(entry);
+  }
+  const current = entry;
+  // A wrapper, so the same function can subscribe twice and leave once.
+  const own: Listener = (signal) => listener(signal);
+  current.listeners.add(own);
+
+  return () => {
+    current.listeners.delete(own);
+    if (current.listeners.size === 0) dispose(current);
   };
-  registry.set(id, entry);
-  seen.set(id, new Set());
-  openChannel(entry);
-  return entry;
 }
 
 function openChannel(entry: ChannelEntry): void {
-  if (entry.disposed) return;
-
-  const channel = supabase.channel(`sr-mall-chat::${entry.conversationId}`);
-
-  channel
-    .on(
-      "postgres_changes",
-      {
-        event: "INSERT",
-        schema: "public",
-        table: "Message",
-        filter: `conversationId=eq.${entry.conversationId}`,
-      },
-      (payload: any) => emitMessage(entry.conversationId, normalizeRow(payload?.new)),
-    )
-    .on(
-      "postgres_changes",
-      { event: "DELETE", schema: "public", table: "Message" },
-      (payload: any) => emitDelete(entry.conversationId, payload?.old),
-    )
-    .subscribe((status: string) => onChannelStatus(entry.conversationId, status));
-
+  const channel = supabase.channel(entry.topic);
   entry.channel = channel;
-  setStatus(entry, "connecting");
-}
-
-function onChannelStatus(id: string, status: string): void {
-  const entry = registry.get(id);
-  if (!entry || entry.disposed) return;
-
-  switch (status) {
-    case "SUBSCRIBED":
-      entry.attempts = 0;
-      if (entry.retryTimer) {
-        clearTimeout(entry.retryTimer);
-        entry.retryTimer = null;
-      }
-      setStatus(entry, "subscribed");
-      break;
-    case "CHANNEL_ERROR":
-    case "TIMED_OUT":
-    case "CLOSED":
-      setStatus(entry, "disconnected");
-      scheduleReconnect(entry);
-      break;
-    default:
-      // "JOINING" / "TRANSPORT_CLOSED" …
-      setStatus(entry, "connecting");
-      break;
-  }
+  channel
+    .on("broadcast", { event: CHAT_SIGNAL_EVENT }, (message) => {
+      const signal = message?.payload as ChatSignal | undefined;
+      if (!signal?.id || !signal.conversationId) return;
+      entry.listeners.forEach((listener) => {
+        try {
+          listener(signal);
+        } catch (err) {
+          console.error("Chat signal handler failed:", err);
+        }
+      });
+    })
+    .subscribe((status: string) => {
+      // A channel that was replaced or closed on purpose reports too: ignore it.
+      if (entry.channel !== channel) return;
+      if (status === "SUBSCRIBED") entry.attempts = 0;
+      else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") reconnect(entry);
+    });
 }
 
 /** Exponential backoff (1s → 30s) until the channel comes back. */
-function scheduleReconnect(entry: ChannelEntry): void {
-  if (entry.disposed || entry.retryTimer) return;
-
-  const delay = Math.min(
-    MAX_RETRY_DELAY_MS,
-    1000 * 2 ** Math.min(entry.attempts, 5),
-  );
+function reconnect(entry: ChannelEntry): void {
+  if (entry.retryTimer || registry.get(entry.topic) !== entry) return;
+  const delay = Math.min(MAX_RETRY_DELAY_MS, 1000 * 2 ** Math.min(entry.attempts, 5));
   entry.attempts += 1;
-
   entry.retryTimer = setTimeout(() => {
     entry.retryTimer = null;
-    if (entry.disposed) return;
-
-    const previous = entry.channel;
-    entry.channel = null;
-    if (previous) {
-      try {
-        void supabase.removeChannel(previous);
-      } catch {
-        /* channel already gone */
-      }
-    }
+    if (registry.get(entry.topic) !== entry) return;
+    close(entry);
     openChannel(entry);
   }, delay);
 }
 
-function emitMessage(id: string, row: ChatRealtimeRow | undefined): void {
-  const entry = registry.get(id);
-  if (!entry || entry.disposed || !row?.id) return;
-
-  const delivered = seen.get(id) ?? new Set<string>();
-  if (delivered.has(row.id)) return; // duplicate realtime event
-  delivered.add(row.id);
-  if (delivered.size > MAX_SEEN_IDS) delivered.clear();
-  seen.set(id, delivered);
-
-  entry.messageHandlers.forEach((handler) => {
-    try {
-      handler(row);
-    } catch (err) {
-      console.error("Chat realtime handler failed:", err);
-    }
-  });
+function close(entry: ChannelEntry): void {
+  const channel = entry.channel;
+  entry.channel = null;
+  if (!channel) return;
+  try {
+    void supabase.removeChannel(channel);
+  } catch {
+    /* channel already gone */
+  }
 }
 
-function emitDelete(id: string, old: { id?: string } | undefined): void {
-  const entry = registry.get(id);
-  const deletedId = old?.id;
-  if (!entry || entry.disposed || !deletedId) return;
-
-  entry.deleteHandlers.forEach((handler) => {
-    try {
-      handler(deletedId);
-    } catch (err) {
-      console.error("Chat realtime delete handler failed:", err);
-    }
-  });
-}
-
-function setStatus(entry: ChannelEntry, status: ChatRealtimeStatus): void {
-  if (entry.status === status) return;
-  entry.status = status;
-  entry.statusHandlers.forEach((handler) => {
-    try {
-      handler(status);
-    } catch (err) {
-      console.error("Chat realtime status handler failed:", err);
-    }
-  });
-}
-
-function dispose(id: string, entry: ChannelEntry): void {
-  entry.disposed = true;
+function dispose(entry: ChannelEntry): void {
   if (entry.retryTimer) {
     clearTimeout(entry.retryTimer);
     entry.retryTimer = null;
   }
-  registry.delete(id);
-  seen.delete(id);
-
-  const channel = entry.channel;
-  entry.channel = null;
-  if (channel) {
-    try {
-      void supabase.removeChannel(channel);
-    } catch {
-      /* nothing to clean up */
-    }
-  }
-}
-
-// ─── Inbox ────────────────────────────────────────────────────────────────────
-// Conversation lists (messenger hub / customer messenger) need to know about
-// messages in conversations they are NOT subscribed to yet, e.g. a customer
-// opening a brand-new chat. One shared, unfiltered INSERT channel serves every
-// list on the page; listeners typically debounce a list refresh.
-
-const inboxListeners = new Set<(row: ChatRealtimeRow) => void>();
-let inboxChannel: ReturnType<typeof supabase.channel> | null = null;
-
-export function subscribeToInbox(
-  onMessage: (row: ChatRealtimeRow) => void,
-): () => void {
-  if (!isChatRealtimeConfigured()) return () => {};
-
-  inboxListeners.add(onMessage);
-  if (!inboxChannel) {
-    inboxChannel = supabase
-      .channel("sr-mall-chat-inbox")
-      .on(
-        "postgres_changes",
-        { event: "INSERT", schema: "public", table: "Message" },
-        (payload: any) => {
-          const row = normalizeRow(payload?.new as ChatRealtimeRow | undefined);
-          if (!row?.id) return;
-          inboxListeners.forEach((listener) => {
-            try {
-              listener(row);
-            } catch (err) {
-              console.error("Chat inbox handler failed:", err);
-            }
-          });
-        },
-      )
-      .subscribe();
-  }
-
-  return () => {
-    inboxListeners.delete(onMessage);
-    if (inboxListeners.size === 0 && inboxChannel) {
-      const channel = inboxChannel;
-      inboxChannel = null;
-      try {
-        void supabase.removeChannel(channel);
-      } catch {
-        /* channel already gone */
-      }
-    }
-  };
-}
-
-/** Diagnostic helper, how many chat sockets are open right now. */
-export function openChatRealtimeChannels(): number {
-  return registry.size;
+  if (registry.get(entry.topic) === entry) registry.delete(entry.topic);
+  close(entry);
 }

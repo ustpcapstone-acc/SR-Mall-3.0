@@ -12,7 +12,7 @@
  */
 import { useEffect, useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { subscribeToInbox, type ChatRealtimeRow } from "@/lib/chat-realtime";
+import { subscribeToInbox, type ChatSignal } from "@/lib/chat-realtime";
 import type { UnreadChat } from "@/app/actions/chat-queries";
 
 export interface ChatUnreadState {
@@ -82,9 +82,10 @@ export function refreshChatUnread(delay = 0) {
   refreshTimer = setTimeout(() => void load(), delay);
 }
 
-function onLiveMessage(row: ChatRealtimeRow) {
-  if (!currentUser || row.senderId === currentUser) return;
-  if (!viewing.has(row.conversationId)) pendingToasts.add(row.id);
+function onLiveMessage(signal: ChatSignal) {
+  if (!currentUser) return;
+  // Only chats with something unread get a toast, so my own messages never do.
+  if (!signal.removed && !viewing.has(signal.conversationId)) pendingToasts.add(signal.id);
   // Give an open messenger time to mark the chat read first.
   refreshChatUnread(700);
 }

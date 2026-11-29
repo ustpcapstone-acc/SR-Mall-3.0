@@ -1,10 +1,12 @@
 "use server";
 
+import { auditChanges, auditFacts } from "@/lib/audit";
+import { auditEntry, audited, recordAudit } from "@/lib/audit-server";
+import { peso } from "@/lib/leasing";
 import { requireSelf, requireStaffAny, requireStore } from "@/lib/action-guard";
 import { isListed } from "@/lib/products";
 import { prisma } from "@srmall/database";
-import { emailBaseUrl } from "@/utils/get-base-url";
-import { SHOP_CATEGORIES } from "@/lib/shop-categories";
+import { cleanCategory } from "@/lib/shop-categories";
 import bcrypt from "bcryptjs";
 import { safeUserSelect } from "@/lib/user-select";
 import { DigitalStorefront } from "@/types/storefront";
@@ -13,7 +15,7 @@ import { occupySlot } from "./space-slot";
 import { recordTenantExit } from "@/lib/tenant-history";
 import { listFloors } from "@/lib/floors-server";
 import { PAGE_SIZE, clampPage, likeText } from "@/lib/paging";
-import { rentOf } from "@/lib/tenant-rent";
+import { buildTenantReport, type ReportFilter } from "@/lib/tenant-report";
 import { findShop, listPublicShops, ownShop, shopKey, shopOfLease, type Shop } from "@/lib/shops";
 import { resolveWorkspace } from "@/lib/workspace-server";
 import type { Account } from "@/lib/auth-server";
@@ -76,12 +78,15 @@ export async function updateStorefrontAction(
           const n = p?.stock === "" || p?.stock == null ? null : Math.floor(Number(p.stock));
           return {
             ...p,
+            category: p?.category ? cleanCategory(p.category, "Others") : "",
             stock: n !== null && Number.isFinite(n) && n >= 0 ? Math.min(n, 1_000_000) : null,
             status: ["AVAILABLE", "OUT_OF_STOCK", "HIDDEN"].includes(p?.status) ? p.status : "AVAILABLE",
           };
         }),
       };
     }
+
+    if (profile.category !== undefined) profile = { ...profile, category: cleanCategory(profile.category, "Others") };
 
     // Save to the shop the page loaded (profile.id), not whatever the workspace
     // menu says now: another tab may have switched spaces meanwhile.
@@ -163,6 +168,45 @@ export async function updateStorefrontAction(
       success: false,
       error: error.message || "Failed to update storefront profile",
     };
+  }
+}
+
+/**
+ * Open or closed, saved the moment the switch is pressed. Nothing else on the
+ * storefront form is touched, so unsaved edits stay unsaved.
+ */
+export async function setShopOpenAction(userId: string, shopId: string, open: boolean) {
+  try {
+    const account = await requireStore(userId, { sections: ["storefront"], staff: ["tenant_monitoring"] });
+    const tenant = await prisma.tenant.findUnique({ where: { userId }, select: { id: true } });
+    const shop = tenant && (await ownShop(tenant.id, shopId || tenant.id));
+    if (!shop) return { success: false as const, error: "That shop isn't linked to this account. Reload the page." };
+    if (account.tenantStaff) {
+      const lease = await prisma.lease.findUnique({ where: { id: account.tenantStaff.leaseId }, select: { shopId: true, status: true } });
+      if (lease?.status !== "ACTIVE" || lease.shopId !== shopKey(shop)) {
+        return { success: false as const, error: "You can only edit the shop of your own space." };
+      }
+    }
+    const where = { id: shop.id };
+    const data = { isOpen: Boolean(open) };
+    const save = shop.isMain
+      ? prisma.tenant.update({ where, data, select: { id: true } })
+      : prisma.unitShop.update({ where, data, select: { id: true } });
+    if (account.type === "ADMIN") {
+      await audited(
+        account.id,
+        { area: "TENANTS", action: "CHANGED", targetId: shop.id, summary: `Marked the shop ${shop.shopName || "New shop"} ${open ? "open" : "closed"}` },
+        save,
+      );
+    } else {
+      await save;
+    }
+    revalidatePath("/");
+    revalidatePath(`/shop/${shop.id}`);
+    return { success: true as const, open: Boolean(open) };
+  } catch (error) {
+    console.error("[SET_SHOP_OPEN_ERROR]:", error);
+    return { success: false as const, error: "Couldn't change it. Try again." };
   }
 }
 
@@ -435,7 +479,7 @@ export async function getAllTenantsAction() {
         },
         leases: {
           where: { status: "ACTIVE" },
-          select: { unitId: true, startDate: true, endDate: true, monthlyRent: true },
+          select: { id: true, unitId: true, startDate: true, endDate: true, monthlyRent: true },
         },
       },
     });
@@ -533,7 +577,7 @@ export async function registerTenantAction(data: {
   rentCost: number;
 }) {
   try {
-    await requireStaffAny("tenant_monitoring");
+    const staff = await requireStaffAny("tenant_monitoring");
     // New accounts must use a Gmail address.
     const email = (data.email || "").trim().toLowerCase();
     if (!/^[^\s@]+@gmail\.com$/.test(email)) {
@@ -571,7 +615,8 @@ export async function registerTenantAction(data: {
           shopName: data.shopName,
           unitId: data.unitId,
           status: "ACTIVE",
-          description: `${data.category} shop at SR Mall.`,
+          category: cleanCategory(data.category),
+          description: `${cleanCategory(data.category)} shop at SR Mall.`,
           galleryUrls: [],
           products: [],
         },
@@ -585,6 +630,16 @@ export async function registerTenantAction(data: {
 
     // Occupy the slot after successful registration
     await occupySlot(data.unitId);
+    await recordAudit(staff.id, {
+      area: "TENANTS",
+      action: "CREATED",
+      targetId: result.tenant.id,
+      summary: `Added the tenant ${data.shopName} (${email})`,
+      changes: auditFacts("after", [
+        ["Unit", data.unitId],
+        ["Category", data.category],
+      ]),
+    });
 
     return {
       success: true,
@@ -605,7 +660,7 @@ export async function registerTenantAction(data: {
 
 export async function approveTenantAction(tenantId: string, unitId?: string) {
   try {
-    await requireStaffAny("bookings", "tenant_monitoring");
+    const staff = await requireStaffAny("bookings", "tenant_monitoring");
     const tenant = await prisma.tenant.findUnique({
       where: { id: tenantId },
       include: { user: { select: safeUserSelect } },
@@ -613,7 +668,18 @@ export async function approveTenantAction(tenantId: string, unitId?: string) {
 
     if (!tenant) return { success: false, error: "Application not found" };
 
+    const entry = await auditEntry(staff.id, {
+      area: "TENANTS",
+      action: "APPROVED",
+      targetId: tenantId,
+      summary: `Approved the tenant ${tenant.shopName || "New shop"}`,
+      changes: auditChanges([
+        ["Status", tenant.status, "ACTIVE"],
+        ["Unit", tenant.unitId, unitId || tenant.unitId],
+      ]),
+    });
     await prisma.$transaction([
+      prisma.auditLog.create({ data: entry }),
       prisma.user.update({
         where: { id: tenant.userId },
         data: { role: "TENANT" },
@@ -647,24 +713,17 @@ export async function approveTenantAction(tenantId: string, unitId?: string) {
     // Gmail Notification to User
     if (tenant.user && tenant.user.email) {
       try {
-        const { sendGmail } = await import("@/lib/gmail");
-        await sendGmail({
-          to: tenant.user.email,
-          subject: "Welcome to SR Mall: Your Merchant Partnership is Approved!",
-          html: `
-            <div style="font-family: sans-serif; padding: 20px; border: 1px solid #eee; border-radius: 10px;">
-              <h2 style="color: #10b981;">Partnership Approved</h2>
-              <p>Hello ${tenant.user.name || "Merchant"},</p>
-              <p>We are thrilled to inform you that your application for a storefront partnership at SR Mall has been <strong>APPROVED</strong>.</p>
-              <hr />
-              <p><strong>Shop Name:</strong> ${tenant.shopName}</p>
-              ${unitId ? `<p><strong>Assigned Unit:</strong> ${unitId}</p>` : ""}
-              <hr />
-              <p>You can now access your Merchant Command Center to manage your digital storefront, upload products, and monitor your business analytics.</p>
-              <a href="${emailBaseUrl()}/tenantdashboard" style="display: inline-block; padding: 10px 20px; background-color: #10b981; color: white; text-decoration: none; border-radius: 5px;">Go to Dashboard</a>
-              <p style="margin-top: 20px; font-size: 12px; color: #666;">If you have any questions, our management team is here to support you.</p>
-            </div>
-          `,
+        const { sendMallEmail } = await import("@/lib/mall-email");
+        await sendMallEmail(tenant.user.email, "Your SR Mall tenant application was approved", {
+          eyebrow: "Tenant application",
+          title: "Your application was approved",
+          message: `Hello ${tenant.user.name || "there"}, your tenant dashboard is ready. Set up your storefront so customers can find your shop.`,
+          details: [
+            ["Shop", tenant.shopName],
+            ["Unit", unitId && unitId !== "PENDING_ASSIGNMENT" ? unitId : null],
+          ],
+          link: "/tenantdashboard",
+          ctaLabel: "Open my dashboard",
         });
       } catch (err) {
         console.error("Failed to send merchant approval email:", err);
@@ -709,8 +768,23 @@ export async function deleteTenantAction(tenantId: string, _adminUserId?: string
       }
     }
 
+    const bills = await prisma.invoice.count({ where: { tenantId } });
+    const entry = await auditEntry(actorId, {
+      area: "TENANTS",
+      action: "DELETED",
+      targetId: tenantId,
+      summary: `Deleted the tenant ${tenant.shopName || "New shop"}`,
+      changes: auditFacts("before", [
+        ["Owner", tenant.user ? `${tenant.user.name || ""} ${tenant.user.email}`.trim() : null],
+        ["Unit", tenant.unitId],
+        ["Status", tenant.status],
+        ["Bills deleted with it", bills],
+      ]),
+    });
+
     // Use a transaction to ensure both operations complete atomically
     await prisma.$transaction(async (tx: any) => {
+      await tx.auditLog.create({ data: entry });
       // Revert the user back to CUSTOMER instead of deleting them
       if (tenant.userId) {
         await tx.user.update({
@@ -739,108 +813,59 @@ export async function deleteTenantAction(tenantId: string, _adminUserId?: string
   }
 }
 
-export async function getTenantReportDataAction(filter?: {
-  month?: number;
-  year?: number;
-}) {
+export async function getTenantReportDataAction(filter: ReportFilter = {}) {
   try {
     await requireStaffAny("tenant_monitoring", "payments");
-    const tenants = await (prisma as any).tenant.findMany({
-      include: {
-        user: {
-          select: {
-            id: true,
-            email: true,
-            name: true,
+    const { year, month, tenantId } = filter;
+    const whole = (n: unknown, min: number, max: number) => n === undefined || (Number.isInteger(n) && (n as number) >= min && (n as number) <= max);
+    if (!whole(year, 2000, 2100) || !whole(month, 0, 11) || (month !== undefined && year === undefined)) {
+      return { success: false as const, error: "Choose a month and year." };
+    }
+    if (tenantId !== undefined && (typeof tenantId !== "string" || !tenantId)) {
+      return { success: false as const, error: "Tenant not found." };
+    }
+
+    const [tenants, slots, floors] = await Promise.all([
+      prisma.tenant.findMany({
+        where: tenantId ? { id: tenantId } : undefined,
+        select: {
+          id: true,
+          shopName: true,
+          category: true,
+          status: true,
+          unitId: true,
+          createdAt: true,
+          user: { select: { name: true, email: true } },
+          leases: {
+            where: { status: "ACTIVE" },
+            select: { id: true, unitId: true, startDate: true, endDate: true, monthlyRent: true },
+          },
+          invoices: {
+            select: {
+              id: true,
+              invoiceNumber: true,
+              month: true,
+              amount: true,
+              status: true,
+              dueDate: true,
+              paidAt: true,
+              updatedAt: true,
+              paymentMethod: true,
+              referenceNo: true,
+              unitId: true,
+              lease: { select: { unitId: true, shop: { select: { shopName: true } } } },
+            },
           },
         },
-        invoices: {
-          orderBy: { createdAt: "desc" },
-        },
-        leases: {
-          where: { status: "ACTIVE" },
-          select: { unitId: true, startDate: true, endDate: true, monthlyRent: true },
-        },
-      },
-    });
+      }),
+      prisma.areaSlot.findMany(),
+      listFloors(),
+    ]);
 
-    const [slots, floors] = await Promise.all([prisma.areaSlot.findMany(), listFloors()]);
-    // Real payment dates (newer column; raw SQL until the client is regenerated).
-    const paidAtRows = await prisma
-      .$queryRawUnsafe<{ id: string; paidAt: Date }[]>(
-        `SELECT "id", "paidAt" FROM "Invoice" WHERE "paidAt" IS NOT NULL`,
-      )
-      .catch(() => [] as { id: string; paidAt: Date }[]);
-    const paidAtById = new Map(paidAtRows.map((r) => [r.id, r.paidAt]));
-    const paidDate = (inv: any) => paidAtById.get(inv.id) || inv.updatedAt || inv.createdAt;
-
-    const data: any[] = tenants.map((t: any) => {
-      const rent = rentOf(t, slots);
-
-      const relevantInvoices = t.invoices.filter((inv: any) => {
-        if (inv.status === "VOID") return false;
-        if (!filter) return true;
-        const d = new Date(inv.dueDate || inv.createdAt);
-        if (filter.year !== undefined && d.getFullYear() !== filter.year) return false;
-        if (filter.month !== undefined && d.getMonth() !== filter.month) return false;
-        return true;
-      });
-
-      const unpaidInvoices = relevantInvoices.filter(
-        (inv: any) => inv.status !== "PAID",
-      );
-      const balance = unpaidInvoices.reduce(
-        (sum: number, inv: any) => sum + inv.amount,
-        0,
-      );
-
-      // Most recently *paid* invoice (not the most recently created one).
-      const lastPaidInvoice = relevantInvoices
-        .filter((inv: any) => inv.status === "PAID")
-        .sort((a: any, b: any) => new Date(paidDate(b)).getTime() - new Date(paidDate(a)).getTime())[0];
-      const lastPaymentDate = lastPaidInvoice ? paidDate(lastPaidInvoice) : null;
-      const lastReceiptNo = relevantInvoices[0] ? relevantInvoices[0].invoiceNumber : null;
-
-      // Find the earliest due date among unpaid invoices
-      const overdueInvoice = unpaidInvoices.sort(
-        (a: any, b: any) =>
-          new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime(),
-      )[0];
-      const nextDueDate = overdueInvoice ? overdueInvoice.dueDate : null;
-
-      // The floor of the tenant's first unit; shops without one are listed last.
-      const unit = slots.find((s) => s.unit_id === (rent.units[0] ?? t.unitId));
-      const floor = unit && floors.find((f) => f.id === unit.floor);
-
-      return {
-        id: t.id,
-        shopName: t.shopName,
-        tenantOwner: t.user?.name || t.user?.email || "N/A",
-        unitId: rent.units.join(", ") || t.unitId,
-        sqmSize: rent.sqm,
-        monthlyRent: rent.monthlyRent,
-        balance,
-        lastPaymentDate,
-        lastReceiptNo,
-        nextDueDate,
-        leaseExpiryDate: rent.paidThrough,
-        category: t.category || "Other",
-        status:
-          relevantInvoices[0]?.status === "PAID"
-            ? "PAID"
-            : relevantInvoices[0]?.status || (filter ? (t.status === "ACTIVE" ? "ACTIVE" : t.status || "N/A") : t.invoices[0]?.status || "PENDING"),
-        floorLevel: floor ? floor.name : "No floor",
-        floorOrder: floor ? floor.level : Number.MAX_SAFE_INTEGER,
-      };
-    });
-
-    // Solve "Organize the list by Floor Level"
-    data.sort((a: any, b: any) => a.floorOrder - b.floorOrder);
-
-    return { success: true, data };
-  } catch (error: any) {
+    return { success: true as const, data: buildTenantReport(tenants, slots, floors, { year, month, tenantId }) };
+  } catch (error) {
     console.error("[GET_TENANT_REPORT_DATA_ERROR]:", error);
-    return { success: false, error: error.message };
+    return { success: false as const, error: "Couldn't load the report." };
   }
 }
 
@@ -890,26 +915,39 @@ export async function adminUpdateTenantAction(
     }
 
     // Handle Rent update if provided
-    if (
-      data.rentCost !== undefined &&
-      targetUnitId &&
-      targetUnitId !== "PENDING_ASSIGNMENT"
-    ) {
-      await prisma.areaSlot.update({
-        where: { unit_id: targetUnitId },
-        data: { base_rent: data.rentCost },
-      });
-    }
-
-    const updated = await prisma.tenant.update({
-      where: { id: tenantId },
-      data: {
-        shopName: data.shopName,
-        unitId: data.unitId,
-        status: data.status,
-        description: data.description,
-      },
+    const setsRent = data.rentCost !== undefined && !!targetUnitId && targetUnitId !== "PENDING_ASSIGNMENT";
+    const rentUnit = setsRent
+      ? await prisma.areaSlot.findUnique({ where: { unit_id: targetUnitId }, select: { base_rent: true } })
+      : null;
+    const changes = auditChanges([
+      ["Shop name", currentTenant.shopName, data.shopName ?? currentTenant.shopName],
+      ["Unit", currentTenant.unitId, targetUnitId],
+      ["Status", currentTenant.status, data.status ?? currentTenant.status],
+      ...(rentUnit
+        ? ([[`Listed rent of Unit ${targetUnitId}`, peso(rentUnit.base_rent), peso(data.rentCost!)]] as [string, string, string][])
+        : []),
+    ]);
+    const entry = await auditEntry(actorId, {
+      area: "TENANTS",
+      action: "CHANGED",
+      targetId: tenantId,
+      summary: `Changed the tenant ${currentTenant.shopName || "New shop"}`,
+      changes,
     });
+
+    const [updated] = await prisma.$transaction([
+      prisma.tenant.update({
+        where: { id: tenantId },
+        data: {
+          shopName: data.shopName,
+          unitId: data.unitId,
+          status: data.status,
+          description: data.description,
+        },
+      }),
+      ...(setsRent ? [prisma.areaSlot.update({ where: { unit_id: targetUnitId }, data: { base_rent: data.rentCost } })] : []),
+      ...(changes.length ? [prisma.auditLog.create({ data: entry })] : []),
+    ]);
 
     revalidatePath("/admindashboard/tenant-monitoring");
     revalidatePath("/");
@@ -929,7 +967,7 @@ export async function adminUpdateTenantAction(
  */
 export async function getAllPostSalesAction() {
   try {
-    await requireStaffAny("cms");
+    await requireStaffAny("ads");
     const tenants = await prisma.tenant.findMany({
       select: {
         id: true,
@@ -950,10 +988,10 @@ export async function getAllPostSalesAction() {
       }));
     });
 
-    return { success: true, data: allPostSales };
+    return { success: true as const, data: allPostSales };
   } catch (error: any) {
     console.error("[GET_ALL_POST_SALES_ERROR]:", error);
-    return { success: false, error: error.message };
+    return { success: false as const, error: "Couldn't load the shop sales." };
   }
 }
 
@@ -965,10 +1003,11 @@ async function findShopRow(shopId: string) {
   return unit ? { ...unit, isMain: false } : null;
 }
 
-async function saveShopSales(shop: { id: string; isMain: boolean }, sales: unknown[]) {
+function saveShopSales(shop: { id: string; isMain: boolean }, sales: unknown[]) {
   const data = { postSales: sales as any };
-  if (shop.isMain) await prisma.tenant.update({ where: { id: shop.id }, data });
-  else await prisma.unitShop.update({ where: { id: shop.id }, data });
+  return shop.isMain
+    ? prisma.tenant.update({ where: { id: shop.id }, data, select: { id: true } })
+    : prisma.unitShop.update({ where: { id: shop.id }, data, select: { id: true } });
 }
 
 /**
@@ -976,16 +1015,27 @@ async function saveShopSales(shop: { id: string; isMain: boolean }, sales: unkno
  */
 export async function deleteAdminPostSaleAction(tenantId: string, saleId: string) {
   try {
-    await requireStaffAny("cms");
+    const staff = await requireStaffAny("ads");
     const shop = await findShopRow(tenantId);
     if (!shop) return { success: false, error: "Shop not found" };
 
     const sales = Array.isArray(shop.postSales) ? shop.postSales : [];
     const updatedSales = sales.filter((s: any) => s.id !== saleId);
+    const gone = sales.find((s: any) => s.id === saleId) as { title?: string } | undefined;
+    if (!gone) return { success: true };
 
-    await saveShopSales(shop, updatedSales);
+    const name = await (shop.isMain
+      ? prisma.tenant.findUnique({ where: { id: shop.id }, select: { shopName: true } })
+      : prisma.unitShop.findUnique({ where: { id: shop.id }, select: { shopName: true } }));
+    const entry = await auditEntry(staff.id, {
+      area: "ADS",
+      action: "DELETED",
+      targetId: saleId,
+      summary: `Deleted the sale post "${gone.title || "Untitled"}" of ${name?.shopName || "a shop"}`,
+    });
+    await prisma.$transaction([saveShopSales(shop, updatedSales), prisma.auditLog.create({ data: entry })]);
 
-    revalidatePath("/admindashboard/public-view-cms");
+    revalidatePath("/admindashboard/ad-scheduler");
     revalidatePath("/");
 
     return { success: true };
@@ -1000,7 +1050,7 @@ export async function deleteAdminPostSaleAction(tenantId: string, saleId: string
  */
 export async function updateAdminPostSaleAction(tenantId: string, saleId: string, newImageUrl: string, newTitle: string) {
   try {
-    await requireStaffAny("cms");
+    const staff = await requireStaffAny("ads");
     const shop = await findShopRow(tenantId);
     if (!shop) return { success: false, error: "Shop not found" };
 
@@ -1009,9 +1059,21 @@ export async function updateAdminPostSaleAction(tenantId: string, saleId: string
       s.id === saleId ? { ...s, image_url: newImageUrl, title: newTitle } : s
     );
 
-    await saveShopSales(shop, updatedSales);
+    const old = sales.find((s: any) => s.id === saleId) as { title?: string } | undefined;
+    if (!old) return { success: false, error: "This sale post no longer exists." };
+    await audited(
+      staff.id,
+      {
+        area: "ADS",
+        action: "CHANGED",
+        targetId: saleId,
+        summary: `Changed the sale post "${old.title || "Untitled"}"`,
+        changes: auditChanges([["Title", old.title, newTitle]]),
+      },
+      saveShopSales(shop, updatedSales),
+    );
 
-    revalidatePath("/admindashboard/public-view-cms");
+    revalidatePath("/admindashboard/ad-scheduler");
     revalidatePath("/");
 
     return { success: true };
@@ -1125,7 +1187,7 @@ export async function updateMyShopSettingsAction(
     if (shopName.length < 2 || shopName.length > 80) {
       return { success: false, error: "Shop name must be 2–80 characters." };
     }
-    const category = (SHOP_CATEGORIES as readonly string[]).includes(data.category || "") ? data.category! : "Other";
+    const category = cleanCategory(data.category);
     const phone = (data.phone || "").trim();
     if (phone && !/^[+0-9()\-\s]{7,20}$/.test(phone)) {
       return { success: false, error: "Enter a valid shop phone number." };

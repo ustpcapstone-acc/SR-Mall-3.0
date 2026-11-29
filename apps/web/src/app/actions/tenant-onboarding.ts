@@ -9,7 +9,6 @@ import { prisma } from "@srmall/database";
 import bcrypt from "bcryptjs";
 import { after } from "next/server";
 import { startSession } from "@/lib/auth-server";
-import { SHOP_CATEGORIES } from "@/lib/shop-categories";
 import { TERMS_ERROR } from "@/lib/terms";
 import { acceptanceData } from "@/lib/terms-server";
 import {
@@ -19,6 +18,7 @@ import {
   type StepErrors,
   type TenantApplication,
 } from "@/lib/tenant-onboarding";
+import { cleanCategory } from "@/lib/shop-categories";
 
 type Result =
   | { success: true; redirectTo: string; user: { id: string; name: string; email: string; role: string } }
@@ -38,7 +38,7 @@ export async function registerTenantAction(input: TenantApplication, acceptedTer
       password: String(input?.password ?? ""),
       companyName: String(input?.companyName ?? "").trim(),
       shopName: String(input?.shopName ?? "").trim(),
-      category: String(input?.category ?? ""),
+      category: cleanCategory(input?.category, ""),
       phone: String(input?.phone ?? "").trim(),
       businessAddress: String(input?.businessAddress ?? "").trim(),
       documents: Array.isArray(input?.documents) ? input.documents : [],
@@ -47,7 +47,7 @@ export async function registerTenantAction(input: TenantApplication, acceptedTer
     // Same checks as the form, run again here: the browser can't be trusted.
     const steps: [number, StepErrors][] = [
       [0, checkAccount(a)],
-      [1, checkBusiness(a, SHOP_CATEGORIES)],
+      [1, checkBusiness(a)],
       [2, checkDocuments(a.documents)],
     ];
     for (const [step, errors] of steps) {

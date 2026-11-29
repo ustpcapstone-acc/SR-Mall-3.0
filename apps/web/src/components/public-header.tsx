@@ -90,9 +90,13 @@ export function PublicSearch({
                 const inner = (
                   <>
                     <span className="relative size-11 shrink-0 overflow-hidden rounded-lg bg-kumo-recessed">
-                      {item.image && (
+                      {item.image ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img loading="lazy" src={item.image} alt="" className="absolute inset-0 size-full object-cover" />
+                      ) : (
+                        <span aria-hidden className="absolute inset-0 flex items-center justify-center text-sm font-semibold text-kumo-subtle">
+                          {item.title.trim().charAt(0).toUpperCase() || "?"}
+                        </span>
                       )}
                     </span>
                     <span className="min-w-0">

@@ -4,7 +4,7 @@ import { spaCache } from "@/utils/cache";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button, DropdownMenu, Loader, Select, cn } from "@cloudflare/kumo";
-import { ArrowClockwise, CaretDown, Star } from "@phosphor-icons/react";
+import { CaretDown, Star } from "@phosphor-icons/react";
 import { AdminDialog, EmptyNote, Pager, Panel, Person, SearchField, Stat, StatRow, PageTabs } from "@/components/admin/page-kit";
 import { useDebounced, usePageFor, useServerData } from "@/lib/use-server-page";
 import {
@@ -88,6 +88,8 @@ export function ReviewsModeration({
       return res;
     },
     (adminId ? spaCache.get(cacheKey, 30 * 60 * 1000) : null) as ReviewPage | null,
+    // A quiet refresh stays on the queue being read, even if the server would now pick another.
+    { live: true, refreshQuery: (query) => ({ ...query, bucket: query.bucket ?? autoBucket }) },
   );
 
   useEffect(() => {
@@ -222,9 +224,6 @@ export function ReviewsModeration({
           <p className="ml-auto text-sm text-kumo-subtle">
             {data.total} review{data.total === 1 ? "" : "s"}
           </p>
-          <Button variant="secondary" icon={<ArrowClockwise />} loading={loading} onClick={reload}>
-            Refresh
-          </Button>
         </div>
 
         {error && <p className="px-4 pt-3 text-sm text-kumo-danger sm:px-5">{error}</p>}

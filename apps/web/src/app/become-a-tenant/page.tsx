@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Banner, Button, Checkbox, Input, Loader, Select } from "@cloudflare/kumo";
+import { Banner, Button, Checkbox, Input, Loader } from "@cloudflare/kumo";
 import { Check, FileText, UploadSimple, X } from "@phosphor-icons/react";
 import { Navbar } from "@/components/navbar";
 import { Footer } from "@/components/footer";
@@ -28,6 +28,7 @@ import {
 } from "@/lib/tenant-onboarding";
 import { useDraft } from "@/lib/drafts/use-draft";
 import { DraftNote } from "@/components/drafts/draft-note";
+import { EditableSelect } from "@/components/editable-select";
 
 const STEPS = [
   { title: "Account", description: "Your sign-in details" },
@@ -260,7 +261,7 @@ export default function BecomeATenantPage() {
 
   const next = async () => {
     const stepErrors =
-      step === 0 ? checkAccount(form) : step === 1 ? checkBusiness(form, SHOP_CATEGORIES) : step === 2 ? checkDocuments(form.documents) : {};
+      step === 0 ? checkAccount(form) : step === 1 ? checkBusiness(form) : step === 2 ? checkDocuments(form.documents) : {};
     if (Object.keys(stepErrors).length) {
       setErrors(stepErrors);
       setBanner("Please fix the highlighted fields.");
@@ -380,24 +381,18 @@ export default function BecomeATenantPage() {
                     onChange={set("shopName")}
                     error={errors.shopName} aria-invalid={!!errors.shopName}
                   />
-                  <Select
+                  <EditableSelect
                     label="Business category"
-                    placeholder="Choose a category"
-                    value={form.category || null}
-                    onValueChange={(v) => {
-                      setForm((f) => ({ ...f, category: (v as string) || "" }));
+                    placeholder="Choose or type a category"
+                    options={SHOP_CATEGORIES}
+                    value={form.category}
+                    onChange={(category) => {
+                      setForm((f) => ({ ...f, category }));
                       setErrors((er) => ({ ...er, category: undefined }));
                     }}
-                    items={Object.fromEntries(SHOP_CATEGORIES.map((c) => [c, c]))}
-                    error={errors.category} aria-invalid={!!errors.category}
+                    error={errors.category}
                     className="w-full"
-                  >
-                    {SHOP_CATEGORIES.map((c) => (
-                      <Select.Option key={c} value={c}>
-                        {c}
-                      </Select.Option>
-                    ))}
-                  </Select>
+                  />
                   <Input
                     label="Business phone"
                     type="tel"

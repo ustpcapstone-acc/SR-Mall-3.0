@@ -1,7 +1,10 @@
 "use server";
 
+import { auditChanges, auditFacts } from "@/lib/audit";
+import { auditEntry, auditSignIn } from "@/lib/audit-server";
 import { prisma } from "@srmall/database";
 import bcrypt from "bcryptjs";
+import { randomInt } from "crypto";
 import { getBaseUrl } from "@/utils/get-base-url";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
@@ -23,6 +26,7 @@ import {
 import { staffHomePath } from "@/lib/permissions";
 import { PAGE_SIZE, clampPage, likeText } from "@/lib/paging";
 import { staffHome } from "@/lib/tenant-permissions";
+import { guardGoogleSignIn, guardPasswordSignIn, guardResetCode, guardResetRequest } from "@/lib/login-guard";
 
 // ─── Portals ─────────────────────────────────────────────────────────────────
 // Each account type signs in under its own choice and nowhere else:
@@ -90,6 +94,8 @@ function isAllowedEmail(email: string) {
 export async function signInWithGoogleAction(accessToken: string, portal: AccountType = "CUSTOMER") {
   try {
     if (!accessToken) return { success: false as const, error: "Please sign in with Google." };
+    const guard = await guardGoogleSignIn();
+    if (!guard.ok) return { success: false as const, error: guard.error };
 
     const { createClient } = await import("@supabase/supabase-js");
     const supabase = createClient(
@@ -107,6 +113,8 @@ export async function signInWithGoogleAction(accessToken: string, portal: Accoun
       authUser.app_metadata?.provider === "google" ||
       (authUser.identities || []).some((i) => i.provider === "google");
     if (!viaGoogle) return { success: false as const, error: "Please sign in with Google." };
+    // Google vouched for this visitor: not a try to count.
+    await guard.passed();
 
     const email = authUser.email.trim().toLowerCase();
     if (!isAllowedEmail(email)) {
@@ -118,13 +126,19 @@ export async function signInWithGoogleAction(accessToken: string, portal: Accoun
     const googleAvatar: string | undefined = meta.avatar_url || meta.picture || undefined;
 
     let user = await prisma.user.findUnique({ where: { email }, include: { tenant: true } });
+    const staffTry = portal === "ADMIN" || user?.role === "ADMIN";
+    const refused = async (why: string) => {
+      if (staffTry) await auditSignIn({ userId: user?.id ?? null, email }, { ok: false, how: "Google", why });
+    };
     if (user && accountTypeOf(user.role) !== portal) {
+      await refused("Wrong sign-in page for this account");
       return { success: false as const, error: wrongPortalError(accountTypeOf(user.role), portal) };
     }
     if (user?.role === "TENANT_STAFF") {
       return { success: false as const, error: "Store staff sign in with their email and password." };
     }
     if (!user && portal !== "CUSTOMER") {
+      await refused("No account uses this Google account");
       // Only a customer sign-in creates accounts; staff and tenant accounts are made elsewhere.
       return { success: false as const, error: "No account here uses this Google account." };
     }
@@ -154,6 +168,7 @@ export async function signInWithGoogleAction(accessToken: string, portal: Accoun
     }
 
     if (user.isBlacklisted) {
+      await refused("The account is turned off");
       return {
         success: false as const,
         error: "Authorization Revoked: This account has been restricted by system administration.",
@@ -161,6 +176,7 @@ export async function signInWithGoogleAction(accessToken: string, portal: Accoun
     }
 
     await startSession(user.id, accountTypeOf(user.role));
+    if (user.role === "ADMIN") await auditSignIn({ userId: user.id, email }, { ok: true, how: "Google" });
     return {
       success: true as const,
       redirectTo: await homeFor(user.id, accountTypeOf(user.role)),
@@ -206,15 +222,31 @@ async function passwordMatches(input: string, stored: string) {
 }
 
 /** Email + password sign-in (Google users go through signInWithGoogleAction). */
-export async function loginAction(data: { email: string; password: string }, portal: AccountType = "CUSTOMER") {
+export async function loginAction(
+  data: { email: string; password: string; captchaToken?: string },
+  portal: AccountType = "CUSTOMER",
+) {
   try {
     const email = (data.email || "").trim().toLowerCase();
+    // The try limit and "I'm not a robot" come before the account is looked at.
+    const guard = await guardPasswordSignIn(email, data.captchaToken);
+    if (!guard.ok) return { success: false, error: guard.error };
     const user = await prisma.user.findUnique({ where: { email }, include: { tenant: true } });
 
+    // Tries on the staff portal, or on a staff account, go in the audit log.
+    const staffTry = portal === "ADMIN" || user?.role === "ADMIN";
+    const refused = async (why: string) => {
+      if (staffTry) await auditSignIn({ userId: user?.id ?? null, email }, { ok: false, how: "password", why });
+    };
+
     // Same message for an unknown email and a wrong password.
-    if (!user) return { success: false, error: "Invalid email or password." };
+    if (!user) {
+      await refused("No account uses this email");
+      return { success: false, error: "Invalid email or password." };
+    }
 
     if (PLACEHOLDER_PASSWORDS.has(user.password)) {
+      await refused("This account signs in with Google");
       return {
         success: false,
         error: "This account signs in with Google. Use \"Continue with Google\", or \"Forgot password\" to add a password.",
@@ -222,10 +254,14 @@ export async function loginAction(data: { email: string; password: string }, por
     }
 
     if (!(await passwordMatches(data.password, user.password))) {
+      await refused(guard.lastTry ? "Wrong password. Sign-in is now paused for a few minutes" : "Wrong password");
       return { success: false, error: "Invalid email or password." };
     }
+    // The password is right, so earlier mistakes are forgotten.
+    await guard.passed();
 
     if (user.isBlacklisted) {
+      await refused("The account is turned off");
       return {
         success: false,
         error: "Authorization Revoked: This account has been restricted by system administration.",
@@ -233,7 +269,10 @@ export async function loginAction(data: { email: string; password: string }, por
     }
 
     const type = accountTypeOf(user.role);
-    if (type !== portal) return { success: false, error: wrongPortalError(type, portal) };
+    if (type !== portal) {
+      await refused("Wrong sign-in page for this account");
+      return { success: false, error: wrongPortalError(type, portal) };
+    }
 
     // Tenant staff: only while active in a rented space; they act for the owner.
     let actingId = user.id;
@@ -247,6 +286,7 @@ export async function loginAction(data: { email: string; password: string }, por
     }
 
     await startSession(user.id, type);
+    if (type === "ADMIN") await auditSignIn({ userId: user.id, email }, { ok: true, how: "password" });
     return {
       success: true,
       redirectTo: await homeFor(user.id, type),
@@ -408,10 +448,18 @@ export async function toggleUserBlacklistAction(
       const guard = await adminLockoutGuard(userId, actor.id, "blacklist");
       if (guard) return { success: false, error: guard };
     }
-    await (prisma as any).user.update({
-      where: { id: userId },
-      data: { isBlacklisted },
+    const target = await prisma.user.findUnique({ where: { id: userId }, select: { name: true, email: true, isBlacklisted: true } });
+    if (!target) return { success: false, error: "User not found." };
+    const entry = await auditEntry(actor.id, {
+      area: "USERS",
+      action: isBlacklisted ? "BLOCKED" : "UNBLOCKED",
+      targetId: userId,
+      summary: `${isBlacklisted ? "Blocked" : "Unblocked"} the account of ${target.name || target.email} (${target.email})`,
     });
+    await prisma.$transaction([
+      prisma.user.update({ where: { id: userId }, data: { isBlacklisted } }),
+      ...(target.isBlacklisted === isBlacklisted ? [] : [prisma.auditLog.create({ data: entry })]),
+    ]);
     forgetAccount(userId);
     revalidatePath("/admindashboard/user-management");
     return { success: true };
@@ -424,7 +472,11 @@ export async function toggleUserBlacklistAction(
 
 
 /** Remove an account and what hangs off it (used by the admin and by "delete my account"). */
-async function deleteUserCascade(userId: string) {
+async function deleteUserCascade(
+  userId: string,
+  /** The audit entry to write with the deletion, when staff do it. */
+  audit?: Awaited<ReturnType<typeof auditEntry>>,
+) {
   const user = await prisma.user.findUnique({ where: { id: userId }, include: { tenant: true } });
   if (!user) return false;
   await prisma.$transaction(async (tx: any) => {
@@ -439,6 +491,7 @@ async function deleteUserCascade(userId: string) {
     }
     // Cascades: tenant, invoices, chats, reviews written, notifications…
     await tx.user.delete({ where: { id: userId } });
+    if (audit) await tx.auditLog.create({ data: audit });
   });
   return true;
 }
@@ -448,11 +501,31 @@ export async function deleteUserAction(userId: string, _adminUserId?: string) {
   try {
     const actor = await requireStaff("users");
     if (userId === actor.id) return { success: false, error: "You can't delete your own account here." };
-    const target = await prisma.user.findUnique({ where: { id: userId }, select: { role: true } });
+    const target = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { role: true, name: true, email: true, tenant: { select: { shopName: true, unitId: true, _count: { select: { invoices: true } } } } },
+    });
     if (target?.role === "ADMIN") {
       return { success: false, error: "Staff accounts are managed on the Roles & Staff page." };
     }
-    if (!(await deleteUserCascade(userId))) return { success: false, error: "User not found." };
+    if (!target) return { success: false, error: "User not found." };
+    const entry = await auditEntry(actor.id, {
+      area: "USERS",
+      action: "DELETED",
+      targetId: userId,
+      summary: `Deleted the account of ${target.name || target.email} (${target.email})`,
+      changes: auditFacts("before", [
+        ["Account type", target.role],
+        ...(target.tenant
+          ? ([
+              ["Shop", target.tenant.shopName],
+              ["Unit", target.tenant.unitId],
+              ["Bills deleted with it", target.tenant._count.invoices],
+            ] as [string, string | number][])
+          : []),
+      ]),
+    });
+    if (!(await deleteUserCascade(userId, entry))) return { success: false, error: "User not found." };
     forgetAccount(userId);
     revalidatePath("/admindashboard/user-management");
     return { success: true };
@@ -504,6 +577,14 @@ export async function updateUserRoleAction(userId: string, newRole: string, _act
       return { success: false, error: "This is a store staff account. The store owner manages it on their Staff page." };
     }
 
+    const entry = await auditEntry(actor.id, {
+      area: "USERS",
+      action: "CHANGED",
+      targetId: userId,
+      summary: `Changed the account type of ${user.name || user.email} (${user.email})`,
+      changes: auditChanges([["Account type", user.role, newRole]]),
+    });
+
     // Tenant leaving via a role change → history snapshot (before the unit is freed).
     if (user.role === "TENANT" && newRole !== "TENANT" && user.tenant && user.tenant.status !== "PAST") {
       const { recordTenantExit } = await import("@/lib/tenant-history");
@@ -534,6 +615,7 @@ export async function updateUserRoleAction(userId: string, newRole: string, _act
         where: { id: userId },
         data: { role: newRole },
       });
+      if (user.role !== newRole) await tx.auditLog.create({ data: entry });
     });
 
     forgetAccount(userId);
@@ -658,16 +740,51 @@ export async function updateSecurityAction(
   }
 }
 
-export async function requestPasswordResetAction(email: string) {
-  // Step 1: Check if user exists in DB
-  let user: any;
+/**
+ * Anyone can call these three, so nothing they send is trusted. A value that is
+ * missing or isn't text must never reach a database filter: Prisma ignores an
+ * undefined filter, which would match any code.
+ */
+function resetEmail(value: unknown) {
+  const email = typeof value === "string" ? value.trim().toLowerCase() : "";
+  return email && email.length <= 200 ? email : null;
+}
+const isResetCode = (value: unknown): value is string => typeof value === "string" && /^\d{6}$/.test(value);
+
+/** The live code sent to this email, if the typed one is right. Counts the try. */
+async function checkResetCode(email: string, token: unknown) {
+  const guard = await guardResetCode(email);
+  if (!guard.ok) return { ok: false as const, error: guard.error };
+  const found = isResetCode(token)
+    ? await prisma.passwordResetToken.findFirst({ where: { email, token } })
+    : null;
+  if (found && found.expires >= new Date()) {
+    await guard.passed();
+    return { ok: true as const, id: found.id };
+  }
+  // Too much guessing at this account: its codes stop working.
+  if (guard.lastForEmail) await prisma.passwordResetToken.deleteMany({ where: { email } });
+  return {
+    ok: false as const,
+    error: found
+      ? "This verification code has expired. Please request a new password reset."
+      : "Invalid verification code. Please check your newest email and try again.",
+  };
+}
+
+export async function requestPasswordResetAction(address: string) {
+  const email = resetEmail(address);
+  if (!email) return { success: false, error: "Enter your email." };
+
+  // Step 1: Limit how often, then check if the user exists in DB
+  let user: { id: string } | null;
   try {
-    user = await prisma.user.findUnique({
-      where: { email: email.toLowerCase() },
-    });
+    const guard = await guardResetRequest(email);
+    if (!guard.ok) return { success: false, error: guard.error };
+    user = await prisma.user.findUnique({ where: { email }, select: { id: true } });
   } catch (dbError: any) {
     console.error("[PWD_RESET_DB_FIND_ERROR]:", dbError);
-    return { success: false, error: `Database error: ${dbError?.message || String(dbError)}` };
+    return { success: false, error: "We couldn't start the password reset. Try again in a few minutes." };
   }
 
   if (!user) {
@@ -676,48 +793,30 @@ export async function requestPasswordResetAction(email: string) {
   }
 
   // Step 2: Generate token and save to DB
-  const token = Math.floor(100000 + Math.random() * 900000).toString();
+  const token = String(randomInt(100000, 1000000));
   const expires = new Date(Date.now() + 3600000); // 1 hour expiry
   try {
-    await prisma.passwordResetToken.upsert({
-      where: { token },
-      update: { token, expires },
-      create: {
-        email: email.toLowerCase(),
-        token,
-        expires,
-      },
-    });
+    // Only the newest code works, so earlier ones can't be guessed too.
+    await prisma.passwordResetToken.deleteMany({ where: { OR: [{ email }, { expires: { lt: new Date() } }] } });
+    await prisma.passwordResetToken.create({ data: { email, token, expires } });
   } catch (tokenError: any) {
     console.error("[PWD_RESET_TOKEN_SAVE_ERROR]:", tokenError);
-    return { success: false, error: `Token save error: ${tokenError?.message || String(tokenError)}` };
+    return { success: false, error: "We couldn't start the password reset. Try again in a few minutes." };
   }
 
   // Step 3: Send recovery email
   try {
-    const { sendGmail } = await import("@/lib/gmail");
-    await sendGmail({
-      to: email,
-      subject: "🔒 Reset Your SR Mall Password",
-      html: `
-        <div style="font-family: sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #eee; border-radius: 12px;">
-          <h2 style="color: #be1e2d; text-align: center;">Password Recovery</h2>
-          <p>Hello,</p>
-          <p>We received a request to reset your password. Use the verification code below to authorize the change:</p>
-          <div style="background: #f8fafc; padding: 20px; text-align: center; font-size: 32px; font-weight: bold; letter-spacing: 10px; color: #1e293b; border-radius: 8px; margin: 20px 0; border: 1px dashed #be1e2d;">
-            ${token}
-          </div>
-          <p style="color: #64748b; font-size: 14px;">This code expires in 1 hour. If you didn't request this, you can safely ignore this email.</p>
-          <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;" />
-          <p style="font-size: 11px; color: #94a3b8; text-align: center;">
-            SR Mall Experience Desk • Standard Security Protocol
-          </p>
-        </div>
-      `,
+    const { sendMallEmail } = await import("@/lib/mall-email");
+    await sendMallEmail(email, "Reset your SR Mall password", {
+      eyebrow: "Account security",
+      title: "Reset your password",
+      message: "Enter this code on the password page to choose a new password.",
+      code: token,
+      footnote: "The code expires in 1 hour. If you did not ask for it, you can ignore this email.",
     });
   } catch (emailError: any) {
     console.error("[PWD_RESET_EMAIL_ERROR]:", emailError);
-    return { success: false, error: `Email error: ${emailError?.message || String(emailError)}` };
+    return { success: false, error: "We couldn't send the email. Try again in a few minutes." };
   }
 
   return { success: true, message: "A recovery code has been sent to your email." };
@@ -729,29 +828,22 @@ export async function resetPasswordAction(data: {
   newPassword: string;
 }) {
   try {
-    const { email, token, newPassword } = data;
-
-    const resetToken = await prisma.passwordResetToken.findFirst({
-      where: {
-        token,
-        email: email.toLowerCase(),
-      },
-    });
-
-    if (!resetToken || resetToken.expires < new Date()) {
-      return { success: false, error: "Invalid or expired verification code." };
+    const email = resetEmail(data?.email);
+    const newPassword = data?.newPassword;
+    if (!email) return { success: false, error: "Invalid or expired verification code." };
+    if (typeof newPassword !== "string" || newPassword.length < 6) {
+      return { success: false, error: "Password must be at least 6 characters." };
     }
+    const code = await checkResetCode(email, data.token);
+    if (!code.ok) return { success: false, error: code.error };
 
     // Hash and update password
     const hashedPassword = await bcrypt.hash(newPassword, 10);
-    await prisma.user.update({
-      where: { email: email.toLowerCase() },
-      data: { password: hashedPassword },
-    });
-
-    // Delete token after use
-    await prisma.passwordResetToken.delete({
-      where: { id: resetToken.id },
+    await prisma.$transaction(async (tx) => {
+      // The code is used up first, so it can't change the password twice.
+      const used = await tx.passwordResetToken.deleteMany({ where: { id: code.id } });
+      if (!used.count) throw new Error("Code already used");
+      await tx.user.update({ where: { email }, data: { password: hashedPassword } });
     });
 
     return { success: true, message: "Password updated successfully." };
@@ -761,27 +853,15 @@ export async function resetPasswordAction(data: {
   }
 }
 
-export async function verifyPasswordResetTokenAction(email: string, token: string) {
+export async function verifyPasswordResetTokenAction(address: string, token: string) {
   try {
-    const resetToken = await prisma.passwordResetToken.findFirst({
-      where: {
-        token,
-        email: email.toLowerCase(),
-      },
-    });
-
-    if (!resetToken) {
-      return { success: false, error: "Invalid verification code. Please check your email and try again." };
-    }
-
-    if (resetToken.expires < new Date()) {
-      return { success: false, error: "This verification code has expired. Please request a new password reset." };
-    }
-
-    return { success: true };
+    const email = resetEmail(address);
+    if (!email) return { success: false, error: "Invalid verification code. Please check your newest email and try again." };
+    const code = await checkResetCode(email, token);
+    return code.ok ? { success: true } : { success: false, error: code.error };
   } catch (error: any) {
     console.error("[VERIFY_TOKEN_ERROR]:", error);
-    return { success: false, error: `Verification failed: ${error?.message || String(error)}` };
+    return { success: false, error: "Couldn't check the code. Please try again." };
   }
 }
 

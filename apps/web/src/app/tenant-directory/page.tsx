@@ -1,7 +1,7 @@
 "use client";
 
 import { hasAssignedUnit } from "@/lib/products";
-import { optimizedImage } from "@/lib/media";
+import { optimizedImage, realPicture } from "@/lib/media";
 import React, { useState, useEffect } from "react";
 import { Navbar } from "@/components/navbar";
 import { Footer } from "@/components/footer";
@@ -81,7 +81,7 @@ export default function TenantDirectoryPage() {
       detail: hasAssignedUnit(s.unit_id)
         ? [`Unit ${s.unit_id}`, floorLabel(s.floor)].filter(Boolean).join(", ")
         : "Unit to be assigned",
-      image: optimizedImage(s.logo_url || "/images/logo/logoshop.jpg", 160),
+      image: optimizedImage(realPicture(s.logo_url), 160),
       href: `/shop/${s.id}`,
     }));
 

@@ -1,5 +1,6 @@
 "use server";
 
+import { auditedIfChanged } from "@/lib/audit-server";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { prisma } from "@srmall/database";
@@ -179,12 +180,23 @@ export async function skipRentBillAction(draftId: string, skip: boolean): Promis
   try {
     const staff = await requireStaffAny(...PAYMENT_STAFF);
     const by = await staffActor(staff.id);
-    const done = await prisma.rentDraft.updateMany({
-      where: { id: String(draftId), status: skip ? "PENDING" : "SKIPPED" },
-      data: skip
-        ? { status: "SKIPPED", decidedById: by.id, decidedByName: by.name, decidedAt: new Date() }
-        : { status: "PENDING", decidedById: null, decidedByName: null, decidedAt: null },
-    });
+    const draft = await prisma.rentDraft.findUnique({ where: { id: String(draftId) }, select: { unitId: true, amount: true } });
+    const done = await auditedIfChanged(
+      staff.id,
+      {
+        area: "PAYMENTS",
+        action: skip ? "CANCELLED" : "CHANGED",
+        targetId: String(draftId),
+        summary: `${skip ? "Skipped" : "Brought back"} the rent bill draft of Unit ${draft?.unitId ?? "-"}, ${peso(draft?.amount ?? 0)}`,
+      },
+      (tx) =>
+        tx.rentDraft.updateMany({
+          where: { id: String(draftId), status: skip ? "PENDING" : "SKIPPED" },
+          data: skip
+            ? { status: "SKIPPED", decidedById: by.id, decidedByName: by.name, decidedAt: new Date() }
+            : { status: "PENDING", decidedById: null, decidedByName: null, decidedAt: null },
+        }),
+    );
     if (!done.count) return { success: false, error: "This draft changed. Refresh the list." };
     refresh();
     return { success: true };

@@ -10,15 +10,11 @@ import { LoginModal } from "./login-modal";
 import { markMessageNotificationsAsReadAction } from "@/app/actions/notification";
 import { refreshChatUnread, setViewingChats } from "@/lib/chat-unread";
 import { loadStorefronts } from "@/lib/shared-request";
-import {
-  subscribeToConversation,
-  subscribeToInbox,
-  type ChatRealtimeStatus,
-} from "@/lib/chat-realtime";
+import { subscribeToConversation, subscribeToInbox } from "@/lib/chat-realtime";
+import { CHAT_POLL_MS } from "@/lib/chat-topics";
 import {
   MESSAGE_PAGE_SIZE,
   applyRealtimeDelete,
-  applyRealtimeMessage,
   conversationIdsOf,
   conversationKey,
   isOptimistic,
@@ -129,10 +125,10 @@ export const ChatBox = ({
   // Real DB Messages state
   const [dbMessages, setDbMessages] = useState<any[]>([]);
   const [isRecipientBlocking, setIsRecipientBlocking] = useState(false);
-  // Realtime subscription + pagination state
+  // Live update + pagination state
   const [conversationIds, setConversationIds] = useState<string[]>([]);
-  const [realtimeStatus, setRealtimeStatus] =
-    useState<ChatRealtimeStatus>("connecting");
+  /** The thread on screen, to drop an answer about one left behind. */
+  const shownThread = useRef("");
   const [hasOlderMessages, setHasOlderMessages] = useState(true);
 
   // Fetch true shops from DB
@@ -282,12 +278,12 @@ export const ChatBox = ({
     }
   };
 
-  // Latest page: initial load, refresh after send, and fallback while realtime
-  // is unavailable. Never loads more than one page.
+  // Latest page: initial load, live signals and the timer. Never loads more than one page.
   const fetchMessages = useCallback(async () => {
     if (!isOpen || !user?.email || viewMode !== "chat") return;
     if (recipient === "shop" && !selectedShop?.name?.trim()) return;
 
+    const asked = `${recipient}:${selectedShop.name}`;
     try {
       const { getConversationHistory } = await import("@/app/actions/chat-queries");
       const history = await getConversationHistory(
@@ -297,13 +293,14 @@ export const ChatBox = ({
         { limit: MESSAGE_PAGE_SIZE },
         recipient === "shop" ? selectedShop.id : undefined,
       );
+      if (shownThread.current !== asked) return;
 
       setDbMessages((prev) => mergeFetchedMessages(prev, history));
       setHasOlderMessages(history.length >= MESSAGE_PAGE_SIZE);
       setThreadLoaded(true);
 
       // Remember which conversations are on screen (reference-stable unless
-      // the actual set changes, so realtime does not resubscribe per message).
+      // the actual set changes, so the channel is not reopened per message).
       const ids = conversationIdsOf(history);
       setConversationIds((prev) =>
         conversationKey(prev) === conversationKey(ids) ? prev : ids,
@@ -369,6 +366,10 @@ export const ChatBox = ({
   ]);
 
   useEffect(() => {
+    shownThread.current = `${recipient}:${selectedShop.name}`;
+  }, [recipient, selectedShop.name]);
+
+  useEffect(() => {
     fetchMessages();
   }, [fetchMessages]);
 
@@ -378,7 +379,6 @@ export const ChatBox = ({
     setDbMessages([]);
     setConversationIds([]);
     setHasOlderMessages(true);
-    setRealtimeStatus("connecting");
     setThreadLoaded(false);
   }, [isOpen, recipient, selectedShop.name]);
 
@@ -412,27 +412,18 @@ export const ChatBox = ({
     return () => window.removeEventListener("keydown", onKey);
   }, [isOpen, lightboxImageUrl, unsendTarget, isLoginModalOpen, onClose]);
 
-  // Supabase Realtime: exactly one channel per conversation, removed when the
-  // conversation changes or the widget unmounts.
+  // Live: a message sent or taken back in this chat loads it again.
   useEffect(() => {
     if (!isOpen || viewMode !== "chat" || conversationIds.length === 0) return;
 
-    const unsubscribe = subscribeToConversation(conversationIds, {
-      onMessage: (row) => {
-        setDbMessages((prev) => applyRealtimeMessage(prev, row));
-        if (isNearBottomRef.current) requestAnimationFrame(scrollToBottom);
-      },
-      onDelete: (messageId) => {
-        setDbMessages((prev) => applyRealtimeDelete(prev, messageId));
-      },
-      onStatus: setRealtimeStatus,
+    return subscribeToConversation(conversationIds, (signal) => {
+      if (signal.removed) setDbMessages((prev) => applyRealtimeDelete(prev, signal.id));
+      void fetchMessages();
     });
-
-    return unsubscribe;
-  }, [isOpen, viewMode, conversationIds]);
+  }, [isOpen, viewMode, conversationIds, fetchMessages]);
 
   // No conversation yet (nothing to subscribe to): watch the inbox so a
-  // first message from the other side shows up without waiting for the poll.
+  // first message from the other side shows up without waiting for the timer.
   useEffect(() => {
     if (!isOpen || viewMode !== "chat" || conversationIds.length > 0) return;
 
@@ -447,16 +438,15 @@ export const ChatBox = ({
     };
   }, [isOpen, viewMode, conversationIds.length, fetchMessages]);
 
-  // Fallback only: polls while realtime is not connected (never when it is).
+  // The timer catches anything a signal missed.
   useEffect(() => {
     if (!isOpen || viewMode !== "chat") return;
-    if (realtimeStatus === "subscribed") return;
 
     const interval = setInterval(() => {
-      void fetchMessages();
-    }, 15000);
+      if (!document.hidden) void fetchMessages();
+    }, CHAT_POLL_MS);
     return () => clearInterval(interval);
-  }, [isOpen, viewMode, realtimeStatus, fetchMessages]);
+  }, [isOpen, viewMode, fetchMessages]);
 
   useEffect(() => {
     if (isOpen && user?.id) {

@@ -13,11 +13,13 @@
 export async function sendGmail(options: {
   to: string;
   cc?: string;
+  /** Recipients who don't see each other. */
+  bcc?: string[];
   subject: string;
   text?: string;
   html?: string;
 }) {
-  const { to, cc, subject, text, html } = options;
+  const { to, cc, bcc, subject, text, html } = options;
 
   // ─── Option 0: Resend (HTTP, works on Cloudflare Workers) ───
   const resendKey = process.env.RESEND_API_KEY;
@@ -26,7 +28,7 @@ export async function sendGmail(options: {
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${resendKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from, to: [to], ...(cc ? { cc: [cc] } : {}), subject, ...(html ? { html } : {}), ...(text ? { text } : {}) }),
+      body: JSON.stringify({ from, to: [to], ...(cc ? { cc: [cc] } : {}), ...(bcc?.length ? { bcc } : {}), subject, ...(html ? { html } : {}), ...(text ? { text } : {}) }),
     });
     if (!res.ok) {
       const detail = await res.text().catch(() => "");
@@ -81,6 +83,7 @@ export async function sendGmail(options: {
         from: `"SR Mall" <${user}>`,
         to,
         cc,
+        bcc,
         subject,
         text,
         html,
@@ -111,6 +114,7 @@ export async function sendGmail(options: {
         from: `"SR Mall" <${user}>`,
         to,
         cc,
+        bcc,
         subject,
         text,
         html,

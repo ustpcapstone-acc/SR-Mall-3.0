@@ -10,6 +10,8 @@ import { prisma } from "@srmall/database";
 import { AccessDenied } from "@/lib/auth-server";
 import { graceEndDate, invoiceStatus, renewalStage, type EInvoiceStatus, type RenewalStage, type ReportStatus, reportStatus } from "@/lib/leasing";
 import { getLeaseSettings } from "@/lib/leasing-server";
+import { OPEN_BILL, advanceBlocker, isAdvanceBill } from "@/lib/rent-bills";
+import { contractedUntil } from "@/lib/contracts";
 import {
   rememberWorkspace,
   requireTenant,
@@ -159,6 +161,8 @@ export type BillToPay = {
   checking: boolean;
   /** Why the office rejected the last proof or voided the payment. */
   officeNote: string | null;
+  /** Made by paying ahead, so the tenant may cancel it. */
+  advance: boolean;
 };
 
 const PAGE_SIZE = 10;
@@ -197,6 +201,8 @@ export async function getSpacePaymentsAction(query: {
         updatedAt: true,
         leaseId: true,
         unitId: true,
+        periodStart: true,
+        periodEnd: true,
       },
     });
     // Staff without a current space have nothing to see.
@@ -208,6 +214,12 @@ export async function getSpacePaymentsAction(query: {
     const rows = lease ? visible.filter((r) => spaceOfBill(spaces, r)?.id === lease.id) : visible;
 
     const now = new Date();
+    // Paying ahead stops where the contract ends.
+    const contractEnd = lease
+      ? contractedUntil(
+          await prisma.contract.findMany({ where: { leaseId: lease.id, cancelledAt: null }, select: { startDate: true, endDate: true } }),
+        )
+      : null;
     const describe = (r: (typeof invoices)[number]) => r.description || `Rent, ${r.month}`;
     const all: PaymentRow[] = rows.map((r) => ({
       id: r.id,
@@ -251,6 +263,7 @@ export async function getSpacePaymentsAction(query: {
         overdue: state === "OVERDUE",
         checking: r.status === "REVIEWING",
         officeNote: r.status === "REVIEWING" ? null : officeNote(r.id),
+        advance: isAdvanceBill(r),
       }));
 
     const status = query?.status ?? "ALL";
@@ -270,8 +283,12 @@ export async function getSpacePaymentsAction(query: {
         space:
           lease && settings
             ? {
+                leaseId: lease.id,
                 unitId: lease.unitId,
+                /** Why rent can't be paid ahead now; null when it can. A current space is an active lease. */
+                advanceBlocker: advanceBlocker({ ...lease, status: "ACTIVE", contractEnd }, rows.some((r) => OPEN_BILL.includes(r.status)), settings, now),
                 monthlyRent: lease.monthlyRent,
+                contractEnd: contractEnd?.toISOString() ?? null,
                 startDate: lease.startDate.toISOString(),
                 paidThrough: lease.endDate.toISOString(),
                 graceEnds: graceEndDate(lease.endDate, settings).toISOString(),

@@ -13,11 +13,19 @@ import { prisma } from "@srmall/database";
 import bcrypt from "bcryptjs";
 import { revalidatePath } from "next/cache";
 import { AccessDenied, currentAccount, forgetAccount, requireStaff, staffAccess, type Account } from "@/lib/auth-server";
-import { ALL_PERMISSIONS, isStaffPermission, type StaffAccess, type StaffPermission } from "@/lib/permissions";
+import { ALL_PERMISSIONS, STAFF_SECTIONS, isStaffPermission, type StaffAccess, type StaffPermission } from "@/lib/permissions";
+import { auditChanges, auditFacts } from "@/lib/audit";
+import { auditEntry } from "@/lib/audit-server";
 
 type Result<T = undefined> = { success: true; data: T } | { success: false; error: string };
 
 const PAGE = "/admindashboard/roles-staff";
+
+/** Section names, as shown on Roles & Staff. */
+const sections = (keys: string[]) => STAFF_SECTIONS.filter((s) => keys.includes(s.key)).map((s) => s.label);
+
+const roleName = async (id: string | null) =>
+  id ? ((await prisma.staffRole.findUnique({ where: { id }, select: { name: true } }))?.name ?? "-") : "-";
 
 function fail(error: unknown, fallback: string): { success: false; error: string } {
   if (error instanceof AccessDenied) return { success: false, error: error.message };
@@ -119,11 +127,31 @@ export async function saveRoleAction(input: {
     if (id) {
       const problem = await assertCanUseRole(id, actor);
       if (problem) return { success: false, error: problem };
-      await prisma.staffRole.update({ where: { id }, data });
+      const before = await prisma.staffRole.findUniqueOrThrow({ where: { id } });
+      const changes = auditChanges([
+        ["Name", before.name, data.name],
+        ["Description", before.description, data.description],
+        ["Sections", sections(before.permissions), sections(data.permissions)],
+      ]);
+      const entry = await auditEntry(actor.id, { area: "STAFF", action: "CHANGED", targetId: id, summary: `Changed role ${before.name}`, changes });
+      await prisma.$transaction([
+        prisma.staffRole.update({ where: { id }, data }),
+        ...(changes.length ? [prisma.auditLog.create({ data: entry })] : []),
+      ]);
       const holders = await prisma.user.findMany({ where: { staffRoleId: id }, select: { id: true } });
       holders.forEach((h) => forgetAccount(h.id));
     } else {
-      id = (await prisma.staffRole.create({ data, select: { id: true } })).id;
+      const entry = await auditEntry(actor.id, {
+        area: "STAFF",
+        action: "CREATED",
+        summary: `Added role ${name}`,
+        changes: auditFacts("after", [["Sections", sections(permissions)]]),
+      });
+      id = await prisma.$transaction(async (tx) => {
+        const created = await tx.staffRole.create({ data, select: { id: true } });
+        await tx.auditLog.create({ data: { ...entry, targetId: created.id } });
+        return created.id;
+      });
     }
     revalidatePath(PAGE);
     return { success: true, data: { id } };
@@ -141,7 +169,15 @@ export async function deleteRoleAction(roleId: string): Promise<Result> {
     if (inUse) {
       return { success: false, error: `${inUse} staff ${inUse === 1 ? "account uses" : "accounts use"} this role. Give them another role first.` };
     }
-    await prisma.staffRole.delete({ where: { id: roleId } });
+    const role = await prisma.staffRole.findUniqueOrThrow({ where: { id: roleId } });
+    const entry = await auditEntry(actor.id, {
+      area: "STAFF",
+      action: "DELETED",
+      targetId: roleId,
+      summary: `Deleted role ${role.name}`,
+      changes: auditFacts("before", [["Sections", sections(role.permissions)]]),
+    });
+    await prisma.$transaction([prisma.staffRole.delete({ where: { id: roleId } }), prisma.auditLog.create({ data: entry })]);
     revalidatePath(PAGE);
     return { success: true, data: undefined };
   } catch (e) {
@@ -228,16 +264,20 @@ export async function createStaffAction(input: {
       };
     }
 
-    const user = await prisma.user.create({
-      data: {
-        name,
-        email,
-        password: await bcrypt.hash(input.password, 10),
-        role: "ADMIN",
-        isSuperuser: false,
-        staffRoleId: input.roleId,
-      },
-      select: { id: true },
+    const entry = await auditEntry(actor.id, {
+      area: "STAFF",
+      action: "CREATED",
+      summary: `Added staff account ${name} (${email})`,
+      changes: auditFacts("after", [["Role", await roleName(input.roleId)]]),
+    });
+    const hash = await bcrypt.hash(input.password, 10);
+    const user = await prisma.$transaction(async (tx) => {
+      const created = await tx.user.create({
+        data: { name, email, password: hash, role: "ADMIN", isSuperuser: false, staffRoleId: input.roleId },
+        select: { id: true },
+      });
+      await tx.auditLog.create({ data: { ...entry, targetId: created.id } });
+      return created;
     });
     revalidatePath(PAGE);
     return { success: true, data: { id: user.id } };
@@ -249,7 +289,7 @@ export async function createStaffAction(input: {
 async function loadTarget(staffId: string, actor: Account) {
   const target = await prisma.user.findUnique({
     where: { id: staffId },
-    select: { id: true, role: true, isSuperuser: true, staffRoleId: true },
+    select: { id: true, role: true, isSuperuser: true, staffRoleId: true, name: true, email: true, isBlacklisted: true },
   });
   if (!target || target.role !== "ADMIN") return { error: "Staff account not found." } as const;
   if (target.isSuperuser) return { error: "The superuser can't be changed here." } as const;
@@ -268,7 +308,18 @@ export async function setStaffRoleAction(staffId: string, roleId: string): Promi
     if ("error" in t) return { success: false, error: t.error! };
     const problem = await assertCanUseRole(roleId, actor);
     if (problem) return { success: false, error: problem };
-    await prisma.user.update({ where: { id: staffId }, data: { staffRoleId: roleId } });
+    const changes = auditChanges([["Role", await roleName(t.target.staffRoleId), await roleName(roleId)]]);
+    const entry = await auditEntry(actor.id, {
+      area: "STAFF",
+      action: "CHANGED",
+      targetId: staffId,
+      summary: `Changed the role of ${t.target.name || t.target.email}`,
+      changes,
+    });
+    await prisma.$transaction([
+      prisma.user.update({ where: { id: staffId }, data: { staffRoleId: roleId } }),
+      ...(changes.length ? [prisma.auditLog.create({ data: entry })] : []),
+    ]);
     forgetAccount(staffId);
     revalidatePath(PAGE);
     return { success: true, data: undefined };
@@ -283,7 +334,16 @@ export async function setStaffActiveAction(staffId: string, active: boolean): Pr
     const actor = await requireStaff("staff");
     const t = await loadTarget(staffId, actor);
     if ("error" in t) return { success: false, error: t.error! };
-    await prisma.user.update({ where: { id: staffId }, data: { isBlacklisted: !active } });
+    const entry = await auditEntry(actor.id, {
+      area: "STAFF",
+      action: active ? "UNBLOCKED" : "BLOCKED",
+      targetId: staffId,
+      summary: `Turned ${active ? "on" : "off"} the staff account of ${t.target.name || t.target.email}`,
+    });
+    await prisma.$transaction([
+      prisma.user.update({ where: { id: staffId }, data: { isBlacklisted: !active } }),
+      ...(t.target.isBlacklisted === !active ? [] : [prisma.auditLog.create({ data: entry })]),
+    ]);
     forgetAccount(staffId);
     revalidatePath(PAGE);
     return { success: true, data: undefined };
@@ -298,7 +358,16 @@ export async function resetStaffPasswordAction(staffId: string, password: string
     const t = await loadTarget(staffId, actor);
     if ("error" in t) return { success: false, error: t.error! };
     if ((password || "").length < 8) return { success: false, error: "Passwords are at least 8 characters." };
-    await prisma.user.update({ where: { id: staffId }, data: { password: await bcrypt.hash(password, 10) } });
+    const entry = await auditEntry(actor.id, {
+      area: "STAFF",
+      action: "CHANGED",
+      targetId: staffId,
+      summary: `Reset the password of ${t.target.name || t.target.email}`,
+    });
+    await prisma.$transaction([
+      prisma.user.update({ where: { id: staffId }, data: { password: await bcrypt.hash(password, 10) } }),
+      prisma.auditLog.create({ data: entry }),
+    ]);
     return { success: true, data: undefined };
   } catch (e) {
     return fail(e, "Couldn't reset the password.");

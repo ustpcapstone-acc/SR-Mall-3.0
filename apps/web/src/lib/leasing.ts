@@ -117,6 +117,10 @@ export function invoiceStatus(status: string, dueDate: Date | string, now: Date 
   return "DUE";
 }
 
+/** An unpaid bill past its due day. One with a proof waiting is not counted. */
+export const isOverdueBill = (status: string, dueDate: Date | string, now: Date = new Date()) =>
+  ["PENDING", "OVERDUE", "REJECTED"].includes(status) && invoiceStatus(status, dueDate, now) === "OVERDUE";
+
 /** For payment reports: also says when a deposit slip is being checked or was rejected. */
 export type ReportStatus = EInvoiceStatus | "CHECKING" | "REJECTED";
 export function reportStatus(status: string, dueDate: Date | string, now: Date = new Date()): ReportStatus {

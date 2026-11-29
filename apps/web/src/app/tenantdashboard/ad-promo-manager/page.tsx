@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { toast } from "sonner";
-import { Button, Input, InputArea, Loader, Select, cn } from "@cloudflare/kumo";
+import { Button, Input, InputArea, Loader, cn } from "@cloudflare/kumo";
 import { Trash, UploadSimple } from "@phosphor-icons/react";
 import { AdminPage, EmptyNote, Panel, Stat, StatRow } from "@/components/admin/page-kit";
 import { useAuth } from "@/app/providers";
@@ -18,6 +18,7 @@ import { getCloudStorageProvider } from "@/lib/cloud-storage";
 import { phDayEnd, phDayStart } from "@/lib/ph-date";
 import { phToday } from "@/lib/post-sales";
 import { ChatConfirmModal } from "@/components/chat/chat-ui";
+import { EditableSelect } from "@/components/editable-select";
 
 const CATEGORIES = [
   "Fashion",
@@ -262,19 +263,7 @@ export default function AdPromoManager() {
               placeholder="What's the offer?"
               className="w-full"
             />
-            <Select
-              label="Category"
-              value={category}
-              items={Object.fromEntries(CATEGORIES.map((c) => [c, c]))}
-              onValueChange={(v) => v != null && setCategory(v as string)}
-              className="w-full"
-            >
-              {CATEGORIES.map((c) => (
-                <Select.Option key={c} value={c}>
-                  {c}
-                </Select.Option>
-              ))}
-            </Select>
+            <EditableSelect label="Category" options={CATEGORIES} value={category} onChange={setCategory} className="w-full" />
             <div className="grid grid-cols-2 gap-3">
               <Input label="Starts" type="date" required value={startDate} onChange={(e) => setStartDate(e.target.value)} className="w-full" />
               <Input label="Ends" type="date" required value={endDate} onChange={(e) => setEndDate(e.target.value)} className="w-full" />

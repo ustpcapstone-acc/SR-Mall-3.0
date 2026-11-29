@@ -72,12 +72,11 @@ export function checkAccount(a: Pick<TenantApplication, "name" | "email" | "pass
 
 export function checkBusiness(
   a: Pick<TenantApplication, "companyName" | "shopName" | "category" | "phone" | "businessAddress">,
-  categories: readonly string[],
 ): StepErrors {
   const e: StepErrors = {};
   if (a.companyName.trim().length < 2) e.companyName = "Enter the registered business name.";
   if (a.shopName.trim().length < 2) e.shopName = "Enter the store name shoppers will see.";
-  if (!categories.includes(a.category)) e.category = "Choose a category.";
+  if (!a.category.trim()) e.category = "Choose a category.";
   if (!PHONE_RE.test(a.phone.trim())) e.phone = "Enter a valid phone number.";
   if (a.businessAddress.trim().length < 8) e.businessAddress = "Enter the full business address.";
   return e;

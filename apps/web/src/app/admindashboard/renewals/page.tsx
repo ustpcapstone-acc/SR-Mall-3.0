@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Banner, Button, Dialog, Input, InputArea, Loader, Table, Tabs } from "@cloudflare/kumo";
 import { toast } from "sonner";
 import {
+  editLeaseAction,
   endLeaseAction,
   listRenewalsAction,
   recordRenewalAction,
@@ -11,8 +12,10 @@ import {
   type RenewalRow,
 } from "@/app/actions/leasing";
 import { getMyStaffAccessAction } from "@/app/actions/staff";
-import { STAGE_LABEL, addMonths, daysUntil, peso, type LeaseSettingsData, type RenewalStage } from "@/lib/leasing";
-import { formatPHDate } from "@/lib/ph-date";
+import { STAGE_LABEL, UPCOMING_WINDOW_DAYS, addDays, daysUntil, peso, renewalStage, type LeaseSettingsData, type RenewalStage } from "@/lib/leasing";
+import { paidThroughAfter } from "@/lib/rent-bills";
+import { useServerData } from "@/lib/use-server-page";
+import { formatPHDate, phDayStart, toPHDateInput } from "@/lib/ph-date";
 import {
   DialogHeader,
   InvoiceButton,
@@ -23,6 +26,7 @@ import {
 } from "@/components/leasing/shared";
 import { useDraft } from "@/lib/drafts/use-draft";
 import { DraftNote } from "@/components/drafts/draft-note";
+import { ContractButton, ContractStatusText } from "@/components/leasing/contract-dialog";
 
 type Tab = "UPCOMING" | "DUE" | "GRACE" | "OVERDUE" | "ACTIVE" | "ENDED" | "SETTINGS";
 
@@ -35,31 +39,17 @@ function whenText(l: RenewalRow) {
 }
 
 export default function RenewalsPage() {
-  const [data, setData] = useState<{ leases: RenewalRow[]; settings: LeaseSettingsData } | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // Loads again every minute and on return to the tab, so counts stay current.
+  const { data, error, reload } = useServerData(null, listRenewalsAction, null, { live: true });
   const [tab, setTab] = useState<Tab>("UPCOMING");
   const [renewId, setRenewId] = useState<string | null>(null);
   const [endId, setEndId] = useState<string | null>(null);
-  const [version, setVersion] = useState(0);
-  const reload = useCallback(() => setVersion((v) => v + 1), []);
+  const [editId, setEditId] = useState<string | null>(null);
   // Ending leases and reminder settings need the Leasing permission.
   const [canLease, setCanLease] = useState(false);
   useEffect(() => {
     getMyStaffAccessAction().then((a) => setCanLease(!!a && (a.isSuperuser || a.permissions.includes("leasing"))));
   }, []);
-
-  useEffect(() => {
-    let alive = true;
-    listRenewalsAction().then((res) => {
-      if (!alive) return;
-      if (!res.success) return setError(res.error);
-      setError(null);
-      setData(res.data);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [version]);
 
   const byTab = useMemo(() => {
     const groups: Record<Exclude<Tab, "SETTINGS">, RenewalRow[]> = { UPCOMING: [], DUE: [], GRACE: [], OVERDUE: [], ACTIVE: [], ENDED: [] };
@@ -74,6 +64,7 @@ export default function RenewalsPage() {
   const leases = data?.leases ?? [];
   const renewing = leases.find((l) => l.id === renewId) ?? null;
   const ending = leases.find((l) => l.id === endId) ?? null;
+  const editing = leases.find((l) => l.id === editId) ?? null;
   const tabs: { value: Tab; label: string }[] = [
     { value: "UPCOMING", label: `Upcoming (${byTab.UPCOMING.length})` },
     { value: "DUE", label: `Due today (${byTab.DUE.length})` },
@@ -84,6 +75,17 @@ export default function RenewalsPage() {
     ...(canLease ? [{ value: "SETTINGS" as const, label: "Settings" }] : []),
   ];
   const list = tab === "SETTINGS" ? [] : byTab[tab];
+  const reach = Math.max(UPCOMING_WINDOW_DAYS, ...(data?.settings.reminderDays ?? []));
+  const graceDays = data?.settings.graceDays ?? 0;
+  const ABOUT: Record<Tab, string> = {
+    UPCOMING: `Due within the next ${reach} days.`,
+    DUE: "Paid through today.",
+    GRACE: `Late, but inside the ${graceDays} day grace period.`,
+    OVERDUE: "Past the grace period. The daily job removes them unless something is holding it.",
+    ACTIVE: `Paid for more than ${reach} days ahead.`,
+    ENDED: "Leases that ended in the last 90 days.",
+    SETTINGS: "",
+  };
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 p-6 sm:p-8">
@@ -99,7 +101,15 @@ export default function RenewalsPage() {
         <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} tabs={tabs} />
       </div>
 
-      {error ? (
+      {!!data?.unleased.length && (
+        <Banner
+          description={`${data.unleased.length === 1 ? "1 occupied space has" : `${data.unleased.length} occupied spaces have`} no lease, so ${data.unleased.length === 1 ? "it is" : "they are"} not listed here and no reminders are sent: Unit ${data.unleased.join(", Unit ")}.`}
+        />
+      )}
+
+      {ABOUT[tab] && data && <p className="text-sm text-kumo-subtle">{ABOUT[tab]}</p>}
+
+      {error && !data ? (
         <Banner variant="error" description={error} />
       ) : !data ? (
         <div className="flex justify-center py-20">
@@ -109,9 +119,7 @@ export default function RenewalsPage() {
         <SettingsForm key={JSON.stringify(data.settings)} settings={data.settings} onSaved={reload} />
       ) : list.length === 0 ? (
         <p className="rounded-xl border border-kumo-line bg-kumo-base p-8 text-center text-sm text-kumo-subtle">
-          {tab === "OVERDUE"
-            ? "No overdue leases. Leases past their grace period are removed by the daily job."
-            : "No leases here right now."}
+          No leases here right now.
         </p>
       ) : (
         <div className="overflow-x-auto rounded-xl border border-kumo-line bg-kumo-base">
@@ -135,6 +143,13 @@ export default function RenewalsPage() {
                   <Table.Cell>
                     <p className="font-medium text-kumo-default">Unit {l.unitId}</p>
                     <p className="text-sm text-kumo-subtle">{peso(l.monthlyRent)} a month</p>
+                    {l.contract ? (
+                      <p className="text-xs text-kumo-subtle">
+                        Contract to {formatPHDate(addDays(l.contract.endDate, -1))}: <ContractStatusText status={l.contract.status} />
+                      </p>
+                    ) : (
+                      l.status === "ACTIVE" && <p className="text-xs text-kumo-warning">No contract yet</p>
+                    )}
                   </Table.Cell>
                   <Table.Cell>
                     <p className="text-sm text-kumo-default">{formatPHDate(l.endDate)}</p>
@@ -145,8 +160,18 @@ export default function RenewalsPage() {
                       <>
                         <StatusText status={l.stage} label={STAGE_LABEL[l.stage]} />
                         {(l.stage === "GRACE" || l.stage === "OVERDUE") && (
-                          <p className="text-xs text-kumo-subtle">Grace ends {formatPHDate(l.graceEnds)}</p>
+                          <p className="text-xs text-kumo-subtle">
+                            Grace {l.stage === "OVERDUE" ? "ended" : "ends"} {formatPHDate(l.graceEnds)}
+                          </p>
                         )}
+                        {l.openBill && (
+                          <p className={`max-w-56 text-xs ${l.openBill.checking ? "text-kumo-warning" : "text-kumo-subtle"}`}>
+                            {l.openBill.checking
+                              ? `Payment proof to check for ${l.openBill.invoiceNumber}`
+                              : `Bill ${l.openBill.invoiceNumber} sent, not paid`}
+                          </p>
+                        )}
+                        {l.hold && <p className="max-w-56 text-xs text-kumo-warning">Not removed yet: {l.hold}.</p>}
                       </>
                     ) : (
                       <>
@@ -158,12 +183,18 @@ export default function RenewalsPage() {
                   <Table.Cell className="text-right">
                     <div className="flex justify-end gap-2">
                       {l.lastInvoiceId && <InvoiceButton invoiceId={l.lastInvoiceId} label="Last invoice" />}
+                      <ContractButton leaseId={l.id} onChanged={reload} />
                       {l.status === "ACTIVE" && (
                         <>
                           {canLease && (
-                            <Button size="sm" variant="secondary-destructive" onClick={() => setEndId(l.id)}>
-                              End lease
-                            </Button>
+                            <>
+                              <Button size="sm" variant="secondary-destructive" onClick={() => setEndId(l.id)}>
+                                End lease
+                              </Button>
+                              <Button size="sm" variant="secondary" onClick={() => setEditId(l.id)}>
+                                Edit
+                              </Button>
+                            </>
                           )}
                           <Button size="sm" variant="primary" onClick={() => setRenewId(l.id)}>
                             Record payment
@@ -187,6 +218,22 @@ export default function RenewalsPage() {
               lease={renewing}
               onDone={() => {
                 setRenewId(null);
+                reload();
+              }}
+            />
+          )}
+        </Dialog>
+      </Dialog.Root>
+
+      <Dialog.Root open={!!editing} onOpenChange={(o) => !o && setEditId(null)}>
+        <Dialog size="base" className="max-h-[90svh] w-[calc(100vw-1.5rem)] max-w-md overflow-y-auto p-5 sm:p-7">
+          {editing && data && (
+            <EditForm
+              key={editing.id}
+              lease={editing}
+              settings={data.settings}
+              onDone={() => {
+                setEditId(null);
                 reload();
               }}
             />
@@ -221,8 +268,10 @@ function RenewForm({ lease, onDone }: { lease: RenewalRow; onDone: () => void })
   });
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [invoiceId, setInvoiceId] = useState<string | null>(null);
+  const [done, setDone] = useState<{ invoiceId: string; paidThrough: string } | null>(null);
   const months = Number(payment.months) || 0;
+  // The same rule the server uses.
+  const newDate = months > 0 && months >= (open?.months ?? 0) ? paidThroughAfter(lease.endDate, months, open) : null;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -232,19 +281,18 @@ function RenewForm({ lease, onDone }: { lease: RenewalRow; onDone: () => void })
     setSaving(false);
     if (!res.success) return setError(res.error);
     toast.success(`Unit ${lease.unitId} renewed. The e-invoice was sent.`);
-    setInvoiceId(res.invoiceId);
+    setDone({ invoiceId: res.invoiceId, paidThrough: res.paidThrough });
   };
 
-  if (invoiceId) {
+  if (done) {
     return (
       <>
         <DialogHeader title="Renewal recorded" />
         <p className="text-sm text-kumo-default">
-          {lease.shopName} is paid through {months > 0 ? formatPHDate(addMonths(lease.endDate, months)) : "the new date"}, and the paid
-          e-invoice was sent to them.
+          {lease.shopName} is paid through {formatPHDate(done.paidThrough)}, and the paid e-invoice was sent to them.
         </p>
         <div className="mt-5 flex justify-end gap-2">
-          <InvoiceButton invoiceId={invoiceId} label="Download e-invoice" size="base" />
+          <InvoiceButton invoiceId={done.invoiceId} label="Download e-invoice" size="base" />
           <Button variant="primary" onClick={onDone}>
             Done
           </Button>
@@ -272,15 +320,71 @@ function RenewForm({ lease, onDone }: { lease: RenewalRow; onDone: () => void })
           />
         )}
         <PaymentFields value={payment} onChange={setPayment} monthlyRent={lease.monthlyRent} monthsLabel="Months to add" extra={extra} />
-        {months > 0 && (
-          <p className="text-sm text-kumo-subtle">
-            New paid-through date: {formatPHDate(addMonths(lease.endDate, months))}.
-          </p>
-        )}
+        {newDate && <p className="text-sm text-kumo-subtle">New paid-through date: {formatPHDate(newDate)}.</p>}
         <div className="flex justify-end gap-2">
           <Dialog.Close render={(props) => <Button {...props} variant="secondary">Cancel</Button>} />
           <Button type="submit" variant="primary" loading={saving} disabled={open?.checking}>
             Record and send e-invoice
+          </Button>
+        </div>
+      </form>
+    </>
+  );
+}
+
+function EditForm({ lease, settings, onDone }: { lease: RenewalRow; settings: LeaseSettingsData; onDone: () => void }) {
+  const saved = toPHDateInput(lease.endDate);
+  const [paidThrough, setPaidThrough] = useState(saved);
+  const [rent, setRent] = useState(String(lease.monthlyRent));
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  // Moving the date back far enough makes the daily job end the lease.
+  const removes =
+    paidThrough !== saved && /^\d{4}-\d{2}-\d{2}$/.test(paidThrough) && renewalStage(phDayStart(paidThrough), settings) === "OVERDUE";
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setError(null);
+    const res = await editLeaseAction(lease.id, { paidThrough, monthlyRent: Number(rent), reason });
+    setSaving(false);
+    if (!res.success) return setError(res.error);
+    toast.success(`Unit ${lease.unitId} updated. The tenant was told.`);
+    onDone();
+  };
+
+  return (
+    <>
+      <DialogHeader title={`Edit lease for Unit ${lease.unitId}`} description={`${lease.shopName}. Use this to correct a mistake.`} />
+      <form onSubmit={submit} className="space-y-4">
+        {error && <Banner variant="error" description={error} />}
+        <Input label="Paid through" type="date" value={paidThrough} onChange={(e) => setPaidThrough(e.target.value)} className="w-full" required />
+        {removes && (
+          <Banner
+            variant="error"
+            description="This date is past the grace period. The daily job will end the lease unless a payment is recorded."
+          />
+        )}
+        <Input
+          label="Monthly rent (PHP)"
+          description="Bills already sent keep their amount."
+          type="number"
+          min={1}
+          step="0.01"
+          value={rent}
+          onChange={(e) => setRent(e.target.value)}
+          className="w-full"
+          required
+        />
+        <InputArea label="Reason" description="Saved in the audit log." value={reason} onValueChange={setReason} maxLength={500} required />
+        <p className="text-sm text-kumo-subtle">
+          Editing does not change a payment already recorded. To undo a wrong payment, void it on Tenant Monitoring.
+        </p>
+        <div className="flex justify-end gap-2">
+          <Dialog.Close render={(props) => <Button {...props} variant="secondary">Cancel</Button>} />
+          <Button type="submit" variant="primary" loading={saving}>
+            Save changes
           </Button>
         </div>
       </form>

@@ -24,6 +24,7 @@ import { getAvailableSlots } from "@/app/actions/space-slot";
 import { useDraft } from "@/lib/drafts/use-draft";
 import { DraftNote } from "@/components/drafts/draft-note";
 import clsx from "clsx";
+import { EditableSelect } from "@/components/editable-select";
 
 // ── PDF Voucher Generator (browser-native, zero-dependency) ──────────────────
 // Registration Voucher PDF utility is now managed in @/utils/report-generator.ts
@@ -673,31 +674,14 @@ export function RegisterTenantModal({ isOpen, onClose, onSuccess }: Props) {
                 >
                   Category *
                 </label>
-                <select
+                <EditableSelect
+                  ariaLabel="Category"
+                  placeholder="Choose or type a category"
+                  options={CATEGORIES}
                   value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                  className={clsx(
-                    "w-full",
-                    "px-4",
-                    "py-3",
-                    "bg-zinc-800",
-                    "border",
-                    "border-white/5",
-                    "rounded-xl",
-                    "focus:border-primary",
-                    "focus:outline-hidden",
-                    "text-sm",
-                    "font-medium",
-                    "text-white",
-                  )}
-                >
-                  <option value="">Select...</option>
-                  {CATEGORIES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setCategory}
+                  inputClassName="h-auto w-full rounded-xl border border-white/5 bg-zinc-800 py-3 pl-4 pr-9 text-sm font-medium text-white ring-0 focus:border-primary"
+                />
               </div>
               <div>
                 <label

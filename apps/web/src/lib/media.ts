@@ -24,3 +24,7 @@ export function optimizedImage(url: string | null | undefined, width = 1200): st
   const w = Math.max(64, Math.round(width));
   return `${url.slice(0, at + UPLOAD.length)}f_auto,q_auto,c_limit,w_${w}/${rest}`;
 }
+
+/** A saved picture that can be shown: not a lost browser preview or an old stand-in. */
+export const realPicture = (url?: string | null) =>
+  url && !url.startsWith("blob:") && !url.includes("placeholder") ? url : null;

@@ -2,13 +2,14 @@
 
 import { useState } from "react";
 import { toast } from "sonner";
-import { Button, Input, InputArea, Select, cn } from "@cloudflare/kumo";
-import { PencilSimple, Trash } from "@phosphor-icons/react";
+import { Button, Input, InputArea, cn } from "@cloudflare/kumo";
+import { Eye, PencilSimple, Trash } from "@phosphor-icons/react";
 import { AdminDialog, EmptyNote, Panel } from "@/components/admin/page-kit";
-import { FileButton, Thumb } from "@/components/admin/media";
+import { FileButton, ImageDialog, Thumb } from "@/components/admin/media";
 import { DraftNote } from "@/components/drafts/draft-note";
 import { deleteInquiryAction, updateEventInfoAction, updateInquiryImageAction } from "@/app/actions/inquiry";
 import { useDraft } from "@/lib/drafts/use-draft";
+import { EditableSelect } from "@/components/editable-select";
 
 /** An approved event, as `getAdminEventsAction` returns it. */
 export interface AdminEvent {
@@ -33,6 +34,7 @@ const EVENT_TYPES = [
   "Fitness & Active Events",
   "Trade Shows & Exhibitions",
   "Community Gatherings",
+  "Others",
 ];
 
 const EMPTY = {
@@ -76,6 +78,8 @@ export function UpcomingEvents({
   const [deleteTarget, setDeleteTarget] = useState<AdminEvent | null>(null);
   const [saving, setSaving] = useState(false);
   const [uploadingId, setUploadingId] = useState<string | null>(null);
+  /** The event whose picture is open. */
+  const [viewing, setViewing] = useState<AdminEvent | null>(null);
 
   const draft = useDraft({
     form: "admin.event-info",
@@ -170,7 +174,7 @@ export function UpcomingEvents({
       key={ev.id}
       className={cn("flex flex-col overflow-hidden rounded-xl border border-kumo-line bg-kumo-base", ev.isPast && "opacity-70")}
     >
-      <Thumb url={ev.imageUrl} alt={titleOf(ev)} empty="No image yet" />
+      <Thumb url={ev.imageUrl} alt={titleOf(ev)} empty="No image yet" onView={() => setViewing(ev)} />
       <div className="flex flex-1 flex-col gap-1 p-4">
         <h3 className="text-base font-semibold text-kumo-default">{titleOf(ev)}</h3>
         <p className="text-sm text-kumo-subtle">
@@ -186,6 +190,11 @@ export function UpcomingEvents({
           {ev.isPast ? "Ended, hidden" : ev.isPublic ? "Live on site" : "Needs image"}
         </p>
         <div className="mt-auto flex flex-wrap items-center justify-end gap-2 pt-3">
+          {ev.imageUrl && (
+            <Button size="sm" variant="secondary" icon={<Eye />} onClick={() => setViewing(ev)}>
+              View image
+            </Button>
+          )}
           {!ev.isPast && (
             <FileButton accept="image/*" disabled={uploadingId !== null} onChange={(e) => uploadImage(ev.id, e)}>
               {uploadingId === ev.id ? "Uploading..." : ev.imageUrl ? "Change image" : "Upload image"}
@@ -202,7 +211,6 @@ export function UpcomingEvents({
     </li>
   );
 
-  const types = [...new Set([...EVENT_TYPES, ...(form.eventType ? [form.eventType] : [])])];
 
   return (
     <div className="space-y-6">
@@ -227,6 +235,8 @@ export function UpcomingEvents({
           <ul className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{past.map(card)}</ul>
         </section>
       )}
+
+      {viewing?.imageUrl && <ImageDialog url={viewing.imageUrl} title={titleOf(viewing)} onClose={() => setViewing(null)} />}
 
       <AdminDialog
         open={Boolean(editingId)}
@@ -254,19 +264,13 @@ export function UpcomingEvents({
             className="w-full"
           />
           <div className="grid items-start gap-4 sm:grid-cols-2">
-            <Select
+            <EditableSelect
               label="Event Type"
+              options={EVENT_TYPES}
               value={form.eventType}
-              items={Object.fromEntries(types.map((t) => [t, t]))}
-              onValueChange={(v) => v != null && set({ eventType: v as string })}
+              onChange={(type) => set({ eventType: type })}
               className="w-full"
-            >
-              {types.map((t) => (
-                <Select.Option key={t} value={t}>
-                  {t}
-                </Select.Option>
-              ))}
-            </Select>
+            />
             <Input label="Event Date" type="date" value={form.eventDate} onChange={(e) => set({ eventDate: e.target.value })} className="w-full" />
             <Input label="Event Time" type="time" value={form.eventTime} onChange={(e) => set({ eventTime: e.target.value })} className="w-full" />
             <Input

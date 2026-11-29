@@ -624,6 +624,38 @@ model Lease {
   @@index([tenantId])
   @@index([status, endDate])
   rentDrafts RentDraft[]
+  contracts  Contract[]
+}
+
+/// The signed agreement for a lease over a fixed term. A renewal is a new
+/// contract starting when the last one ends.
+model Contract {
+  id             String    @id @default(uuid())
+  contractNumber String    @unique
+  leaseId        String
+  unitId         String
+  startDate      DateTime
+  /// The day after the last day covered.
+  endDate        DateTime
+  months         Int
+  monthlyRent    Float
+  deposit        Float     @default(0)
+  /// The parties and wording as they read when it was made.
+  details        Json
+  signedFileUrl  String?
+  signedFileKey  String?
+  signedOn       DateTime?
+  uploadedByName String?
+  cancelledAt    DateTime?
+  cancelReason   String?
+  noticesSent    String[]  @default([])
+  createdByName  String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  lease          Lease     @relation(fields: [leaseId], references: [id], onDelete: Cascade)
+
+  @@index([leaseId])
+  @@index([endDate])
 }
 
 /// A tenant asking to rent a space; approved after on-site payment.
@@ -769,4 +801,42 @@ model TermsAcceptance {
   acceptedAt DateTime @default(now())
 
   @@index([userId, acceptedAt])
+}
+
+/// Recent sign-in tries, to pause repeated wrong passwords (lib/login-guard,
+/// which uses plain SQL). Rows older than a day are removed.
+model LoginAttempt {
+  id        String   @id
+  email     String?
+  address   String?
+  /// PASSWORD or OTHER
+  kind      String   @default("PASSWORD")
+  createdAt DateTime @default(dbgenerated("(now() AT TIME ZONE 'UTC'::text)"))
+
+  @@index([email, createdAt])
+  @@index([address, createdAt])
+  @@index([createdAt])
+}
+
+/// Staff portal activity (lib/audit). Add only: a database trigger refuses
+/// changes and deletes. No link to User, so entries outlive accounts.
+model AuditLog {
+  id         String   @id @default(uuid())
+  createdAt  DateTime @default(now())
+  actorId    String?
+  actorName  String?
+  actorEmail String?
+  /// The role at the time, "Superuser" or "System".
+  actorRole  String?
+  area       String
+  action     String
+  targetId   String?
+  summary    String
+  /// [{ field, before, after }]
+  changes    Json?
+  reason     String?
+
+  @@index([createdAt])
+  @@index([actorId, createdAt])
+  @@index([area, createdAt])
 }

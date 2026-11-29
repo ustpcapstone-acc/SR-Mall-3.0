@@ -4,6 +4,7 @@ import { currentAccount, type Account } from "@/lib/auth-server";
 import { PERMIT_FOLDER, PERMIT_MAX_BYTES, PERMIT_TYPES } from "@/lib/reservation-window";
 import { TENANT_DOC_FOLDER } from "@/lib/tenant-onboarding";
 import { QR_FOLDER } from "@/lib/payment-proof";
+import { CONTRACT_FOLDER } from "@/lib/contracts";
 import { holds } from "@/lib/action-guard";
 import type { SpacePermission } from "@/lib/tenant-permissions";
 import { destroyFile, storeFile } from "@/lib/upload-server";
@@ -28,6 +29,8 @@ const FOLDERS: Record<string, (account: Account | null) => boolean> = {
   receipts: tenant("payments"),
   // The QR codes tenants send money to: only staff who handle payments.
   [QR_FOLDER]: (account) => !!account && holds(account, "payments"),
+  // Signed lease contracts: only staff who handle leases.
+  [CONTRACT_FOLDER]: (account) => !!account && holds(account, "leasing"),
   // Staff portal.
   ads: staff,
   "web-cms": staff,
@@ -58,9 +61,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "No file provided" }, { status: 400 });
     }
 
-    // Business permits (space reservations) and tenant onboarding documents:
-    // PDF / JPG / PNG up to 10 MB.
-    const isPermit = folder === PERMIT_FOLDER || folder === TENANT_DOC_FOLDER;
+    // Business permits (space reservations), tenant onboarding documents and
+    // signed contracts: PDF / JPG / PNG up to 10 MB.
+    const isPermit = folder === PERMIT_FOLDER || folder === TENANT_DOC_FOLDER || folder === CONTRACT_FOLDER;
     if (isPermit) {
       if (!PERMIT_TYPES.includes(file.type)) {
         return NextResponse.json({ error: "Please upload a PDF, JPG or PNG file." }, { status: 400 });

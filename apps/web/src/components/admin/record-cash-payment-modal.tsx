@@ -7,6 +7,8 @@ import { ProofImage } from "@/components/admin/proof-viewer";
 import { PaymentFields, todayPH, type PaymentState } from "@/components/leasing/shared";
 import { approveSlipAction, recordPaymentAction } from "@/app/actions/finance";
 import { peso } from "@/lib/leasing";
+import { formatPHDate } from "@/lib/ph-date";
+import { isAdvanceBill } from "@/lib/rent-bills";
 
 export interface CashPaymentInvoice {
   id: string;
@@ -18,6 +20,10 @@ export interface CashPaymentInvoice {
   depositSlipUrl?: string | null;
   /** What the tenant paid with, when they chose a QR code. */
   paymentMethod?: string | null;
+  leaseId?: string | null;
+  periodStart?: string | Date | null;
+  periodEnd?: string | Date | null;
+  description?: string | null;
 }
 
 /**
@@ -117,6 +123,12 @@ export function RecordCashPaymentModal({
           <p className="text-sm text-kumo-default">
             Bill amount: <span className="font-semibold tabular-nums">{peso(invoice.amount)}</span>
           </p>
+          {isAdvanceBill(invoice) && invoice.periodEnd && (
+            <p className="text-sm text-kumo-default">
+              {invoice.description}. {approving ? "Approving" : "Recording"} it marks the rent paid through{" "}
+              <span className="font-semibold">{formatPHDate(invoice.periodEnd)}</span>.
+            </p>
+          )}
           {approving && (
             <p className="text-sm text-kumo-subtle">
               Check that the money arrived in the mall&apos;s account before approving. A picture alone can be faked.

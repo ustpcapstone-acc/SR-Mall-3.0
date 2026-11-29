@@ -1,5 +1,7 @@
 "use server";
 
+import { auditChanges } from "@/lib/audit";
+import { auditEntry, audited, recordAudit } from "@/lib/audit-server";
 import { prisma } from "@srmall/database";
 import { revalidatePath } from "next/cache";
 import { destroyFile } from "@/lib/upload-server";
@@ -107,7 +109,7 @@ export async function updatePublicViewConfigAction(
   },
   adminId?: string,
 ) {
-  await requireStaff("cms");
+  const staff = await requireStaff("cms");
   try {
     // Same record the getter returns (newest), so a save always lands where it is read.
     const existingConfig = await prisma.publicViewConfig.findFirst({
@@ -137,6 +139,23 @@ export async function updatePublicViewConfigAction(
             String(footerOpeningHours || "").trim().slice(0, 200) || null,
           );
 
+    // The fields that differ from what is saved. Keys and long content are only named.
+    const saved = (existingConfig ?? {}) as Record<string, unknown>;
+    const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+    const hidden = (key: string, value: unknown) => /key|secret|token/i.test(key) || (value !== null && typeof value === "object");
+    const changes = auditChanges(
+      Object.entries(updateData as Record<string, unknown>)
+        .filter(([key, value]) => value !== undefined && !same(saved[key], value))
+        .map(([key, value]): [string, string, string] =>
+          hidden(key, value) ? [key, "As before", "Changed"] : [key, String(saved[key] ?? ""), String(value ?? "")],
+        ),
+    );
+    const note = async () => {
+      if (changes.length) {
+        await recordAudit(staff.id, { area: "WEBSITE", action: "CHANGED", summary: "Changed the website content", changes });
+      }
+    };
+
     if (existingConfig) {
       const updatedConfig = await prisma.publicViewConfig.update({
         where: { id: existingConfig.id },
@@ -146,6 +165,7 @@ export async function updatePublicViewConfigAction(
         },
       });
       await saveOpeningHours(updatedConfig.id);
+      await note();
       revalidatePath("/admindashboard/public-view-cms");
       revalidatePath("/");
       revalidatePath("/about");
@@ -155,6 +175,7 @@ export async function updatePublicViewConfigAction(
         data: updateData,
       });
       await saveOpeningHours(newConfig.id);
+      await note();
       revalidatePath("/admindashboard/public-view-cms");
       revalidatePath("/");
       revalidatePath("/about");
@@ -207,11 +228,13 @@ export async function createCarouselItemAction(
   },
   adminId?: string,
 ) {
-  await requireStaff("cms");
+  const staff = await requireStaff("cms");
   try {
-    const carouselItem = await prisma.publicViewCarousel.create({
-      data: data,
-    });
+    const carouselItem = await audited(
+      staff.id,
+      { area: "WEBSITE", action: "CREATED", summary: `Added the home page slide "${data.title}"` },
+      prisma.publicViewCarousel.create({ data }),
+    );
     revalidatePath("/admindashboard/public-view-cms");
     revalidatePath("/");
     return carouselItem;
@@ -235,15 +258,32 @@ export async function updateCarouselItemAction(
     storageKey?: string;
   },
 ) {
-  await requireStaff("cms");
+  const staff = await requireStaff("cms");
   try {
-    const updatedItem = await prisma.publicViewCarousel.update({
-      where: { id },
-      data: {
-        ...data,
-        updatedAt: new Date(),
+    const before = await prisma.publicViewCarousel.findUniqueOrThrow({ where: { id } });
+    const updatedItem = await audited(
+      staff.id,
+      {
+        area: "WEBSITE",
+        action: "CHANGED",
+        targetId: id,
+        summary: `Changed the home page slide "${before.title}"`,
+        changes: auditChanges([
+          ["Title", before.title, data.title ?? before.title],
+          ["Description", before.description, data.description ?? before.description],
+          ["Link", before.linkUrl, data.linkUrl ?? before.linkUrl],
+          ["Shown", before.isActive, data.isActive ?? before.isActive],
+          ["Picture or video", "As before", data.imageUrl && data.imageUrl !== before.imageUrl ? "Replaced" : "As before"],
+        ]),
       },
-    });
+      prisma.publicViewCarousel.update({
+        where: { id },
+        data: {
+          ...data,
+          updatedAt: new Date(),
+        },
+      }),
+    );
     revalidatePath("/admindashboard/public-view-cms");
     revalidatePath("/");
     return updatedItem;
@@ -254,16 +294,20 @@ export async function updateCarouselItemAction(
 }
 
 export async function deleteCarouselItemAction(id: string) {
-  await requireStaff("cms");
+  const staff = await requireStaff("cms");
   try {
     const item = await prisma.publicViewCarousel.findUnique({ where: { id } });
     if (item?.storageKey) {
       await destroyFile(item.storageKey);
     }
 
-    await prisma.publicViewCarousel.delete({
-      where: { id },
+    const entry = await auditEntry(staff.id, {
+      area: "WEBSITE",
+      action: "DELETED",
+      targetId: id,
+      summary: `Deleted the home page slide "${item?.title || "Untitled"}"`,
     });
+    await prisma.$transaction([prisma.publicViewCarousel.delete({ where: { id } }), prisma.auditLog.create({ data: entry })]);
     revalidatePath("/admindashboard/public-view-cms");
     revalidatePath("/");
     return true;
@@ -274,7 +318,7 @@ export async function deleteCarouselItemAction(id: string) {
 }
 
 export async function toggleCarouselItemAction(id: string) {
-  await requireStaff("cms");
+  const staff = await requireStaff("cms");
   try {
     const item = await prisma.publicViewCarousel.findUnique({
       where: { id },
@@ -284,13 +328,17 @@ export async function toggleCarouselItemAction(id: string) {
       throw new Error("Carousel item not found");
     }
 
-    const updatedItem = await prisma.publicViewCarousel.update({
-      where: { id },
-      data: {
-        isActive: !item.isActive,
-        updatedAt: new Date(),
-      },
-    });
+    const updatedItem = await audited(
+      staff.id,
+      { area: "WEBSITE", action: "CHANGED", targetId: id, summary: `${item.isActive ? "Hid" : "Showed"} the home page slide "${item.title}"` },
+      prisma.publicViewCarousel.update({
+        where: { id },
+        data: {
+          isActive: !item.isActive,
+          updatedAt: new Date(),
+        },
+      }),
+    );
 
     revalidatePath("/admindashboard/public-view-cms");
     revalidatePath("/");

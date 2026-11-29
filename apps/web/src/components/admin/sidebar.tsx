@@ -15,6 +15,7 @@ import {
   FileText,
   RefreshCw,
   Wallet,
+  ScrollText,
 } from "lucide-react";
 import clsx from "clsx";
 import { useState, useEffect } from "react";
@@ -62,6 +63,8 @@ const navGroups = [
     items: [
       { href: "/admindashboard/user-management", label: "User Management", icon: ShieldAlert },
       { href: "/admindashboard/roles-staff", label: "Roles & Staff", icon: UserCog },
+      // No role opens this one: only the superuser (lib/permissions).
+      { href: "/admindashboard/audit-log", label: "Audit Log", icon: ScrollText },
     ],
   },
 ];

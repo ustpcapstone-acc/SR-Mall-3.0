@@ -91,6 +91,30 @@ export async function storeFile(file: File, folder: string): Promise<StoredFile>
 }
 
 /**
+ * A link to a personal document. Cloudinary keeps documents private, so this
+ * signs a download link that works for 5 minutes. Check who is asking first.
+ */
+export async function privateFileUrl(url: string, key?: string | null) {
+  if (!key?.startsWith("cloudinary:")) return url;
+  const [, resourceType, ...rest] = key.split(":");
+  const creds = cloudinaryCredentials();
+  if (!creds) return url;
+  const now = Math.floor(Date.now() / 1000);
+  const params: Record<string, string> = {
+    public_id: rest.join(":"),
+    timestamp: String(now),
+    expires_at: String(now + 300),
+    type: "upload",
+  };
+  const toSign = Object.keys(params).sort().map((k) => `${k}=${params[k]}`).join("&");
+  const signature = createHash("sha1").update(toSign + creds.apiSecret).digest("hex");
+  return (
+    `https://api.cloudinary.com/v1_1/${creds.cloudName}/${resourceType}/download?` +
+    new URLSearchParams({ ...params, api_key: creds.apiKey, signature }).toString()
+  );
+}
+
+/**
  * Removes a stored file by its key. Pass `onlyFolders` when the key was saved
  * from something the browser sent, so it can't point at an unrelated asset.
  */

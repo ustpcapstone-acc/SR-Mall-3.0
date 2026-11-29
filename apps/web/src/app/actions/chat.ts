@@ -1,6 +1,7 @@
 "use server";
 
-import { shopRef } from "@/lib/shops";
+import { findShopRef } from "@/lib/shops";
+import { signalChat } from "@/lib/chat-signal";
 import { prisma } from "@srmall/database";
 import { safeUserSelect } from "@/lib/user-select";
 import { after } from "next/server";
@@ -36,15 +37,7 @@ async function resolveTargetUser(
   }
   if (recipientType !== "shop") return null;
 
-  // By id when the caller knows it, else an exact name: a main shop or a separate one.
-  const name = shopName?.trim();
-  const named = name && !tenantId ? { equals: name, mode: "insensitive" as const } : null;
-  let ref = tenantId ? await shopRef(tenantId) : null;
-  if (named) {
-    const main = await prisma.tenant.findFirst({ where: { shopName: named }, select: { id: true } });
-    const extra = main ? null : await prisma.unitShop.findFirst({ where: { shopName: named }, select: { id: true, tenantId: true } });
-    ref = main ? { tenantId: main.id, shopId: null } : extra ? { tenantId: extra.tenantId, shopId: extra.id } : null;
-  }
+  const ref = await findShopRef(tenantId, shopName);
   const tenant = ref ? await prisma.tenant.findUnique({ where: { id: ref.tenantId }, include: { user: true } }) : null;
   return tenant?.user ? { user: tenant.user, shopId: ref!.shopId } : null;
 }
@@ -199,6 +192,8 @@ export async function sendMessage(data: {
     // response (and the optimistic bubble) is never held up by SMTP round-trips;
     // `after()` still runs the callback for the route's full max duration.
     const excerpt = content.length > 150 ? `${content.slice(0, 150)}...` : content;
+    // Open chat screens first, so the message shows while the notices go out.
+    after(() => signalChat({ id: message.id, conversationId: conversation.id }));
     after(async () => {
       await notifyChatMessage({
         conversationId: conversation.id,

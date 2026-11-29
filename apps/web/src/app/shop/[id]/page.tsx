@@ -1,7 +1,7 @@
 "use client";
 
 import { formatPrice } from "@/lib/price";
-import { optimizedImage } from "@/lib/media";
+import { optimizedImage, realPicture } from "@/lib/media";
 import {
   availabilityLabel,
   isOutOfStock,
@@ -48,23 +48,8 @@ import { FAVORITES_EVENT, readLocalFavorites, setFavorite } from "@/lib/favorite
 import { formatSaleDate, isSaleActive, saleEndsAt } from "@/lib/post-sales";
 import clsx from "clsx";
 
-// Premium Placeholders for Broken/Blob URLs
-const PLACEHOLDERS = [
-  "/images/logo/gudget.jpg",
-  "/images/logo/gudget2.jpg",
-  "/images/logo/gudget3.webp",
-  "/images/logo/logoshop.jpg",
-];
-
 type ShopTab = "products" | "about" | "promos";
 type SortKey = "featured" | "price-asc" | "price-desc" | "name-asc";
-
-const getSafeUrl = (url: string | null | undefined, index: number) => {
-  if (!url || url.startsWith("blob:") || url.includes("placeholder")) {
-    return PLACEHOLDERS[index % PLACEHOLDERS.length];
-  }
-  return url;
-};
 
 // Helper function to return gallery_urls (now native array)
 const getGalleryUrls = (galleryUrls: string[] | null | undefined): string[] => {
@@ -277,14 +262,12 @@ export default function ShopProfilePage() {
     );
   }
 
-  const galleryUrls = getGalleryUrls(shop.gallery_urls);
+  const galleryUrls = getGalleryUrls(shop.gallery_urls).filter((u) => realPicture(u));
   const coverIndex = galleryUrls.length ? activeImageIndex % galleryUrls.length : 0;
-  const coverUrl = galleryUrls.length
-    ? getSafeUrl(galleryUrls[coverIndex], coverIndex)
-    : null;
+  const coverUrl = galleryUrls[coverIndex] ?? null;
   const coverIsVideo = !!coverUrl &&
     (!!coverUrl.match(/\.(mp4|webm|mov|ogg)$/i) || coverUrl.includes("/video/upload/"));
-  const logo = getSafeUrl(shop.logo_url || "", 0);
+  const logo = realPicture(shop.logo_url);
   const hasUnit =
     !!shop.unit_id &&
     shop.unit_id !== "PENDING" &&
@@ -430,7 +413,7 @@ export default function ShopProfilePage() {
                 />
               ) : (
                 <div className="absolute inset-0 overflow-hidden bg-linear-to-br from-[#3A2E31] via-[#241C1E] to-[#120E0F]">
-                  {shop.logo_url && !shop.logo_url.startsWith("blob:") && (
+                  {logo && (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
                       src={optimizedImage(logo, 240)}
@@ -517,12 +500,18 @@ export default function ShopProfilePage() {
               <div className="absolute inset-x-0 bottom-0 z-10 p-5 sm:p-6">
                 <div className="flex items-end gap-3 sm:gap-4">
                   <div className="h-14 w-14 shrink-0 overflow-hidden rounded-full border-2 border-white/85 bg-white shadow-xl sm:h-16 sm:w-16">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img loading="lazy" decoding="async"
-                      src={optimizedImage(logo, 240)}
-                      alt={`${shop.shop_name} logo`}
-                      className="h-full w-full object-cover"
-                    />
+                    {logo ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img loading="lazy" decoding="async"
+                        src={optimizedImage(logo, 240)}
+                        alt={`${shop.shop_name} logo`}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <span aria-hidden className="flex h-full w-full items-center justify-center text-xl font-semibold text-zinc-700">
+                        {shop.shop_name?.trim().charAt(0).toUpperCase() || "?"}
+                      </span>
+                    )}
                   </div>
                   <div className="min-w-0 pb-0.5">
                     <h1 className="font-display text-3xl sm:text-4xl lg:text-5xl font-semibold tracking-tight text-white">
@@ -620,7 +609,7 @@ export default function ShopProfilePage() {
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img loading="lazy" decoding="async"
-                  src={optimizedImage(getSafeUrl(url, i), 1200)}
+                  src={optimizedImage(url, 1200)}
                   alt=""
                   className="h-full w-full object-cover"
                 />
@@ -696,7 +685,7 @@ export default function ShopProfilePage() {
                       Matching products
                     </div>
                     <div className="max-h-72 overflow-y-auto">
-                      {searchMatches.map((p, i) => {
+                      {searchMatches.map((p) => {
                         const price = formatPrice(p.price);
                         return (
                           <button
@@ -706,10 +695,10 @@ export default function ShopProfilePage() {
                             className="flex w-full items-center gap-3 border-b border-kumo-line px-3 py-2.5 text-left transition-colors last:border-0 hover:bg-kumo-tint dark:hover:bg-white/5"
                           >
                             <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-kumo-recessed">
-                              {p.image_url ? (
+                              {realPicture(p.image_url) ? (
                                 // eslint-disable-next-line @next/next/no-img-element
                                 <img loading="lazy" decoding="async"
-                                  src={optimizedImage(getSafeUrl(p.image_url, i), 600)}
+                                  src={optimizedImage(p.image_url!, 600)}
                                   alt=""
                                   className="h-full w-full object-cover"
                                 />
@@ -804,7 +793,7 @@ export default function ShopProfilePage() {
 
           {filteredProducts.length > 0 ? (
             <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4 xl:grid-cols-5">
-              {filteredProducts.map((product, index) => {
+              {filteredProducts.map((product) => {
                 const price = formatPrice(product.price);
                 const soldOut = isOutOfStock(product);
                 return (
@@ -831,10 +820,10 @@ export default function ShopProfilePage() {
                     className="group flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-kumo-line bg-kumo-base shadow-xs transition-all duration-300 hover:-translate-y-1 hover:border-primary/25 hover:shadow-xl focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                   >
                     <div className="relative aspect-square overflow-hidden bg-kumo-recessed">
-                      {product.image_url ? (
+                      {realPicture(product.image_url) ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
-                          src={optimizedImage(getSafeUrl(product.image_url, index), 600)}
+                          src={optimizedImage(product.image_url!, 600)}
                           alt={product.name || "Product"}
                           loading="lazy"
                           className={clsx(

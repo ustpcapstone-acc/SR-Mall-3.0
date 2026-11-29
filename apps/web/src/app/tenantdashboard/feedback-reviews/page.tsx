@@ -2,11 +2,12 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Button, InputArea, Loader, Select, cn } from "@cloudflare/kumo";
-import { ArrowClockwise, Flag, Star } from "@phosphor-icons/react";
+import { Flag, Star } from "@phosphor-icons/react";
 import { AdminDialog, AdminPage, EmptyNote, Panel, Stat, StatRow } from "@/components/admin/page-kit";
 import { toast } from "sonner";
 import { useAuth } from "@/app/providers";
 import { useDraft } from "@/lib/drafts/use-draft";
+import { useAutoRefresh } from "@/lib/use-auto-refresh";
 import { DraftNote } from "@/components/drafts/draft-note";
 import {
   getTenantReviewsAction,
@@ -58,6 +59,9 @@ function StarRating({ value, size = 16 }: { value: number; size?: number }) {
   );
 }
 
+/** The most reviews the server sends in one answer. */
+const MAX_PER_ANSWER = 50;
+
 export default function FeedbackReviews() {
   const { user } = useAuth();
   const [data, setData] = useState<TenantReviewsData | null>(null);
@@ -73,16 +77,19 @@ export default function FeedbackReviews() {
 
   const [reportTarget, setReportTarget] = useState<ReviewItem | null>(null);
   const requestId = useRef(0);
+  const running = useRef(0);
 
   const filters = { rating, withComment, needsReply, sort };
   const filterKey = JSON.stringify(filters);
 
   // Load the first page for the current filters (or refresh what's shown).
+  // `quiet` (the auto refresh) shows no spinner and ignores a failure.
   const load = useCallback(
-    async (keepCount = 0) => {
-      if (!user?.id) return;
+    async (keepCount = 0, quiet = false) => {
+      if (!user?.id || (quiet && running.current > 0)) return;
       const id = ++requestId.current;
-      setLoading(true);
+      running.current++;
+      if (!quiet) setLoading(true);
       try {
         const res = await getTenantReviewsAction(user.id, {
           ...JSON.parse(filterKey),
@@ -92,14 +99,16 @@ export default function FeedbackReviews() {
         if (id !== requestId.current) return; // a newer request won
         if (res.success) {
           setData(res.data);
-          setReviews(res.data.reviews);
+          // One answer holds at most 50: a longer list is left as it is.
+          if (!quiet || keepCount <= MAX_PER_ANSWER) setReviews(res.data.reviews);
           setError(null);
-        } else {
+        } else if (!quiet) {
           setError(res.error);
         }
       } catch (err: any) {
-        if (id === requestId.current) setError(err?.message || "Failed to load reviews");
+        if (id === requestId.current && !quiet) setError(err?.message || "Failed to load reviews");
       } finally {
+        running.current--;
         if (id === requestId.current) setLoading(false);
       }
     },
@@ -134,6 +143,8 @@ export default function FeedbackReviews() {
   };
 
   const refreshKeepingPosition = () => load(reviews.length);
+
+  useAutoRefresh(() => load(reviews.length, true), !loadingMore);
 
   const updateReview = (id: string, patch: Partial<ReviewItem>) =>
     setReviews((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
@@ -179,11 +190,6 @@ export default function FeedbackReviews() {
     <AdminPage
       title="Feedback & Reviews"
       description={`What customers say about ${data?.shopName || "your shop"}. Your replies are public.`}
-      actions={
-        <Button variant="secondary" icon={<ArrowClockwise />} loading={loading} onClick={() => refreshKeepingPosition()}>
-          Refresh
-        </Button>
-      }
     >
       <StatRow>
         <Stat

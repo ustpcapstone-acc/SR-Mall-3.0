@@ -11,12 +11,11 @@ import {
 import { AboutEditor } from "@/components/admin/about-editor";
 import { unnamedItem, type AboutPageContent } from "@/lib/about";
 import { getLostAndFoundItems, updateLostAndFoundItemStatus, createLostAndFoundItem } from "@/app/actions/lost-and-found";
-import { FileButton, Thumb } from "@/components/admin/media";
+import { Thumb } from "@/components/admin/media";
 import { Info } from "lucide-react";
 import { toast } from "sonner";
 import { useDraft } from "@/lib/drafts/use-draft";
 import { DraftNote } from "@/components/drafts/draft-note";
-import { getAllPostSalesAction, deleteAdminPostSaleAction, updateAdminPostSaleAction } from "@/app/actions/tenant";
 import {
   Plus,
   Trash2,
@@ -24,7 +23,6 @@ import {
   Image as ImageIcon,
   CheckCircle,
   Settings,
-  Monitor,
   Save,
   Sparkles,
   Globe,
@@ -40,7 +38,6 @@ import clsx from "clsx";
 import { Button, Select, cn } from "@cloudflare/kumo";
 import { ArrowSquareOut, PencilSimple, Plus as PlusIcon, Trash } from "@phosphor-icons/react";
 import { AdminDialog, AdminPage, EmptyNote, PageTabs, Panel } from "@/components/admin/page-kit";
-import { formatSaleDate, isSaleActive, saleEndsAt } from "@/lib/post-sales";
 
 interface PublicViewConfig {
   logoUrl: string | null;
@@ -146,12 +143,6 @@ export default function PublicViewCMSPage() {
     footerOpeningHours: "",
   });
 
-  const [allPostSales, setAllPostSales] = useState<any[]>([]);
-  // Running sales vs. ended ones (no longer on the public page), see lib/post-sales.
-  const activePostSales = allPostSales.filter((s: any) => isSaleActive(s));
-  const pastPostSales = allPostSales
-    .filter((s: any) => !isSaleActive(s))
-    .sort((x: any, y: any) => saleEndsAt(y).getTime() - saleEndsAt(x).getTime());
   const [lostAndFoundItems, setLostAndFoundItems] = useState<any[]>([]);
   const [lfFilter, setLfFilter] = useState("ALL");
 
@@ -206,10 +197,6 @@ export default function PublicViewCMSPage() {
 
         if (lostFoundData?.success) {
           setLostAndFoundItems(lostFoundData.data || []);
-        }
-        const postSalesData = await getAllPostSalesAction();
-        if (postSalesData?.success) {
-          setAllPostSales(postSalesData.data || []);
         }
       } catch (error) {
         console.error("Error fetching data:", error);
@@ -275,52 +262,6 @@ export default function PublicViewCMSPage() {
     } catch (error) {
       console.error("Upload error:", error);
       showToast("Couldn't upload the file. Please try again.", "error");
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  const handleDeletePostSale = async (tenantId: string, saleId: string) => {
-    if (!(await confirmAction({ title: "Delete this shop's sale post?", description: "It is removed from the public site and can't be restored.", confirmLabel: "Delete post" }))) return;
-    setIsSaving(true);
-    try {
-      const result = await deleteAdminPostSaleAction(tenantId, saleId);
-      if (result.success) {
-        setAllPostSales((prev: any[]) => prev.filter((s: any) => s.id !== saleId));
-        showToast("Post sale deleted successfully", "success");
-      } else {
-        showToast("Failed to delete post sale", "error");
-      }
-    } catch (error) {
-      console.error("Error deleting post sale:", error);
-      showToast("Failed to delete post sale", "error");
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  const handleUpdatePostSaleImage = async (tenantId: string, saleId: string, currentTitle: string, event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-
-    setIsSaving(true);
-    try {
-      const { getCloudStorageProvider } = await import("@/lib/cloud-storage");
-      const storageProvider = getCloudStorageProvider();
-      const result = await storageProvider.uploadFile(file, "postsales");
-
-      const updateResult = await updateAdminPostSaleAction(tenantId, saleId, result.url, currentTitle);
-      if (updateResult.success) {
-        setAllPostSales((prev: any[]) =>
-          prev.map((s: any) => (s.id === saleId ? { ...s, image_url: result.url } : s))
-        );
-        showToast("Post sale media updated", "success");
-      } else {
-        showToast("Failed to update post sale media", "error");
-      }
-    } catch (error) {
-      console.error("Error updating media:", error);
-      showToast("Failed to upload media", "error");
     } finally {
       setIsSaving(false);
     }
@@ -460,19 +401,13 @@ export default function PublicViewCMSPage() {
     },
     { id: "about", label: "About Us page", icon: Info, desc: "Mission, services, features and visibility" },
 
-    {
-      id: "postsales",
-      label: "Shop Sales Monitoring",
-      icon: Monitor,
-      desc: "Manage Tenant Sales Posts",
-    },
     { id: "lostfound", label: "Lost & Found", icon: Search, desc: "Manage reported items" },
   ];
 
   return (
     <AdminPage
       title="Website Content"
-      description="Manage sales announcements, lost and found and mall information shown to visitors."
+      description="Manage lost and found and mall information shown to visitors."
       actions={
         <>
           <a href="/" target="_blank" rel="noopener noreferrer" className={cn(LINK_BUTTON, "border border-kumo-line text-kumo-default hover:bg-kumo-tint")}>
@@ -1070,31 +1005,6 @@ export default function PublicViewCMSPage() {
             </div>
           )}
 
-          {activeTab === "postsales" && (
-            <div className="space-y-6">
-              <SectionHeader title="Shop Sales Monitoring" sub="Manage tenant promotional posts and sales announcements." />
-
-              {activePostSales.length === 0 ? (
-                <Panel flush>
-                  <EmptyNote title="No active posts">
-                    {allPostSales.length === 0 ? "Tenants haven't posted any sales yet." : "No sales are running right now."}
-                  </EmptyNote>
-                </Panel>
-              ) : (
-                <SaleGrid sales={activePostSales} onImage={handleUpdatePostSaleImage} onDelete={handleDeletePostSale} />
-              )}
-
-              {pastPostSales.length > 0 && (
-                <section className="space-y-3">
-                  <h3 className="text-base font-semibold text-kumo-default">
-                    Past shop sales <span className="text-sm font-normal text-kumo-subtle">(no longer shown on the public page)</span>
-                  </h3>
-                  <SaleGrid sales={pastPostSales} onImage={handleUpdatePostSaleImage} onDelete={handleDeletePostSale} />
-                </section>
-              )}
-            </div>
-          )}
-
           {activeTab === "lostfound" && (
             <div className="space-y-6">
               <SectionHeader
@@ -1340,47 +1250,6 @@ function matchesLostFound(item: any, filter: string) {
     return item.type === filter && item.status !== "CLAIMED" && item.status !== "PENDING";
   }
   return true;
-}
-
-const isVideoUrl = (url: string) => url.startsWith("data:video") || /\.(mp4|webm|ogg)$/i.test(url);
-
-/** A 16:9 picture or video, or a note when there is none. */
-function SaleGrid({
-  sales,
-  onImage,
-  onDelete,
-}: {
-  sales: any[];
-  onImage: (tenantId: string, saleId: string, title: string, e: React.ChangeEvent<HTMLInputElement>) => void;
-  onDelete: (tenantId: string, saleId: string) => void;
-}) {
-  return (
-    <ul className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-      {sales.map((sale: any) => (
-        <li key={sale.id} className={cn(CMS_CARD, !isSaleActive(sale) && "opacity-70")}>
-          <Thumb url={sale.image_url} alt={sale.title} />
-          <div className="flex flex-1 flex-col gap-1 p-4">
-            <h3 className="text-base font-semibold text-kumo-default">{sale.title}</h3>
-            <p className="text-sm text-kumo-subtle">{sale.shopName}</p>
-            <p className="text-sm text-kumo-subtle">
-              Posted {formatSaleDate(new Date(sale.date || new Date()))},{" "}
-              <span className={cn("font-medium", isSaleActive(sale) ? "text-kumo-success" : "text-kumo-warning")}>
-                {isSaleActive(sale) ? "ends" : "ended"} {formatSaleDate(saleEndsAt(sale))}
-              </span>
-            </p>
-            <div className="mt-auto flex flex-wrap justify-end gap-2 pt-3">
-              <FileButton accept="image/*,video/*" onChange={(e) => onImage(sale.tenantId, sale.id, sale.title, e)}>
-                Change media
-              </FileButton>
-              <Button size="sm" variant="secondary-destructive" icon={<Trash />} onClick={() => onDelete(sale.tenantId, sale.id)}>
-                Delete
-              </Button>
-            </div>
-          </div>
-        </li>
-      ))}
-    </ul>
-  );
 }
 
 function SectionHeader({ title, sub, action }: { title: string; sub: string; action?: React.ReactNode }) {

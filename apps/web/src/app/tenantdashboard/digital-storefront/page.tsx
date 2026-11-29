@@ -11,20 +11,16 @@ import { DigitalStorefront, StoreProduct } from "@/types/storefront";
 import {
   updateStorefrontAction,
   getStorefrontAction,
+  setShopOpenAction,
 } from "@/app/actions/tenant";
+import { realPicture } from "@/lib/media";
 import { useAuth } from "@/app/providers";
 import { useDraft } from "@/lib/drafts/use-draft";
 import { DraftNote } from "@/components/drafts/draft-note";
 import { PRODUCT_STATUS_OPTIONS, availabilityLabel, isOutOfStock } from "@/lib/products";
 import { DEFAULT_SALE_DAYS, formatSaleDate, isSaleActive, phToday, saleEndDateInput, saleEndsAt } from "@/lib/post-sales";
 import { ShopCard } from "@/components/shop-card";
-
-const PLACEHOLDERS = [
-  "/images/logo/gudget.jpg",
-  "/images/logo/gudget2.jpg",
-  "/images/logo/gudget3.webp",
-  "/images/logo/logoshop.jpg",
-];
+import { EditableSelect } from "@/components/editable-select";
 
 const STORE_CATEGORIES = [
   "Fashion",
@@ -41,7 +37,7 @@ const STORE_CATEGORIES = [
 ];
 
 // Matches the filter buttons on the public /products page.
-const PRODUCT_CATEGORIES = ["Food", "Fashion", "Electronics", "Living", "Beauty"];
+const PRODUCT_CATEGORIES = ["Food", "Fashion", "Electronics", "Living", "Beauty", "Others"];
 
 // Sensible default for a new item, based on the store's own category.
 const defaultProductCategory = (storeCategory?: string | null) =>
@@ -52,14 +48,6 @@ const defaultProductCategory = (storeCategory?: string | null) =>
     "Health & Beauty": "Beauty",
     "Home & Lifestyle": "Living",
   })[storeCategory || ""] || "";
-
-const getSafeUrl =(url: string | null | undefined, index: number) => {
-  if (!url || url.startsWith("blob:") || url.includes("placeholder")) {
-    if (index === 0) return "/images/logo/logoshop.jpg";
-    return PLACEHOLDERS[(index - 1) % PLACEHOLDERS.length];
-  }
-  return url;
-};
 
 const getGalleryUrls = (galleryUrls: string[] | null | undefined): string[] =>
   Array.isArray(galleryUrls) ? galleryUrls : [];
@@ -96,6 +84,7 @@ export default function DigitalStorefrontPage() {
     "identity" | "gallery" | "catalog" | "postsales"
   >("identity");
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [switching, setSwitching] = useState(false);
   const logoInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
 
@@ -152,6 +141,24 @@ export default function DigitalStorefrontPage() {
       showToast("Sync failed: " + (res.error || "Unknown error"), "error");
     }
     setSaving(false);
+  };
+
+  const switchOpen = async (open: boolean) => {
+    if (!user?.id || switching) return;
+    setSwitching(true);
+    updateField("is_open", open);
+    const res = await setShopOpenAction(user.id, profile.id || "", open).catch(() => ({
+      success: false as const,
+      error: "Couldn't change it. Check your connection.",
+    }));
+    setSwitching(false);
+    if (res.success) {
+      setSavedProfile((saved) => saved && { ...saved, is_open: open });
+      toast.success(open ? "Shoppers now see your shop as open." : "Shoppers now see your shop as closed.");
+    } else {
+      updateField("is_open", !open);
+      toast.error(res.error);
+    }
   };
 
   const uploadFileToServer = async (file: File): Promise<string | null> => {
@@ -288,10 +295,9 @@ export default function DigitalStorefrontPage() {
     is_open: profile.is_open ?? true,
     description: profile.description || "Your brand bio goes here.",
     category: profile.category || "Fashion",
-    logo_url: getSafeUrl(profile.logo_url, 0),
-    gallery_urls: galleryUrls.length
-      ? galleryUrls.map((u, i) => getSafeUrl(u, i + 1))
-      : PLACEHOLDERS,
+    // Only the shop's own pictures, exactly as shoppers will see them.
+    logo_url: realPicture(profile.logo_url),
+    gallery_urls: galleryUrls.filter((u) => realPicture(u)),
   };
 
   const TABS = [
@@ -316,13 +322,14 @@ export default function DigitalStorefrontPage() {
   return (
     <AdminPage
       title="Digital Storefront"
-      description="What shoppers see about your shop. Changes go live when you save."
+      description="What shoppers see about your shop. Open or closed changes right away; other changes go live when you save."
       actions={
         <>
           <Switch
             label={profile.is_open ? "Shop is open" : "Shop is closed"}
             checked={!!profile.is_open}
-            onCheckedChange={(v) => updateField("is_open", Boolean(v))}
+            disabled={switching}
+            onCheckedChange={(v) => void switchOpen(Boolean(v))}
           />
           <div className="lg:hidden">
             <Button variant="secondary" icon={<Eye />} onClick={() => setPreviewOpen(true)}>
@@ -353,9 +360,9 @@ export default function DigitalStorefrontPage() {
               <div className="space-y-5">
                 <div className="flex flex-wrap items-center gap-4">
                   <span className="relative flex size-24 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-kumo-line bg-kumo-recessed text-kumo-subtle">
-                    {profile.logo_url ? (
+                    {realPicture(profile.logo_url) ? (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={getSafeUrl(profile.logo_url, 0)} alt="Your logo" className="absolute inset-0 size-full object-cover" />
+                      <img src={profile.logo_url!} alt="Your logo" className="absolute inset-0 size-full object-cover" />
                     ) : (
                       <Camera size={24} aria-hidden />
                     )}
@@ -383,21 +390,15 @@ export default function DigitalStorefrontPage() {
                   rows={4}
                   className="w-full"
                 />
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <Select
+                <div className="grid items-start gap-4 sm:grid-cols-2">
+                  <EditableSelect
                     label="Store category"
                     description="Helps shoppers find you in the mall directory."
-                    value={profile.category || "Fashion"}
-                    items={Object.fromEntries(STORE_CATEGORIES.map((c) => [c, c]))}
-                    onValueChange={(v) => v != null && updateField("category", v as string)}
+                    options={STORE_CATEGORIES}
+                    value={profile.category ?? "Fashion"}
+                    onChange={(category) => updateField("category", category)}
                     className="w-full"
-                  >
-                    {STORE_CATEGORIES.map((c) => (
-                      <Select.Option key={c} value={c}>
-                        {c}
-                      </Select.Option>
-                    ))}
-                  </Select>
+                  />
                   <Input
                     label="Unit"
                     description="Assigned by the mall office. Switch shops in the Workspace menu."
@@ -434,8 +435,14 @@ export default function DigitalStorefrontPage() {
                   {galleryUrls.map((url, i) => (
                     <li key={`${url}-${i}`} className="overflow-hidden rounded-lg border border-kumo-line">
                       <span className="relative block aspect-square bg-kumo-recessed">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={getSafeUrl(url, i + 1)} alt={`Gallery photo ${i + 1}`} className="absolute inset-0 size-full object-cover" />
+                        {realPicture(url) ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={url} alt={`Gallery photo ${i + 1}`} className="absolute inset-0 size-full object-cover" />
+                        ) : (
+                          <span className="absolute inset-0 flex items-center justify-center p-2 text-center text-sm text-kumo-subtle">
+                            This photo was not saved. Remove it and upload again.
+                          </span>
+                        )}
                       </span>
                       <span className="flex justify-end p-2">
                         <Button
@@ -472,7 +479,7 @@ export default function DigitalStorefrontPage() {
                     <li key={product.id} className="rounded-lg border border-kumo-line p-4">
                       <div className="flex flex-col gap-4 sm:flex-row">
                         <UploadBox
-                          url={product.image_url ? getSafeUrl(product.image_url, index + 2) : ""}
+                          url={realPicture(product.image_url) ?? ""}
                           accept="image/*"
                           label="Add photo"
                           alt={product.name || "Product photo"}
@@ -512,20 +519,14 @@ export default function DigitalStorefrontPage() {
                             placeholder="e.g. 25"
                             className="w-full"
                           />
-                          <Select
+                          <EditableSelect
                             label="Category"
+                            placeholder="Choose or type"
+                            options={PRODUCT_CATEGORIES}
                             value={product.category || ""}
-                            items={{ "": "Select category", ...Object.fromEntries(PRODUCT_CATEGORIES.map((c) => [c, c])) }}
-                            onValueChange={(v) => updateProduct(index, "category", (v as string) ?? "")}
+                            onChange={(category) => updateProduct(index, "category", category)}
                             className="w-full"
-                          >
-                            <Select.Option value="">Select category</Select.Option>
-                            {PRODUCT_CATEGORIES.map((c) => (
-                              <Select.Option key={c} value={c}>
-                                {c}
-                              </Select.Option>
-                            ))}
-                          </Select>
+                          />
                           <div className="sm:col-span-2">
                             <Select
                               label="Status"

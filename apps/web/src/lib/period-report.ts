@@ -35,24 +35,33 @@ export type PeriodReport = {
   notDue: NotDueRow[];
 };
 
-export const PERIOD_CHOICES = {
-  month: "Whole month",
-  "1-10": "1st to 10th",
-  "11-20": "11th to 20th",
-  "21-end": "21st to end of month",
-  "1-15": "1st to 15th",
-  "16-end": "16th to end of month",
-  custom: "Custom dates",
-} as const;
-export type PeriodChoice = keyof typeof PERIOD_CHOICES;
-
-/** The first and last day of a choice within a "YYYY-MM" month. */
-export function periodRange(month: string, choice: Exclude<PeriodChoice, "custom">) {
+/** How many days a "YYYY-MM" month has. */
+export function daysInMonth(month: string) {
   const [year, m] = month.split("-").map(Number);
-  const last = new Date(Date.UTC(year, m, 0)).getUTCDate();
-  const [first, end] = choice === "month" ? [1, last] : choice.split("-").map((v) => (v === "end" ? last : Number(v)));
+  return new Date(Date.UTC(year, m, 0)).getUTCDate();
+}
+
+/**
+ * Two days of one month as dates. `to` null means the last day. Days past the
+ * end of a shorter month stop at its last day.
+ */
+export function dayRange(month: string, from: number, to: number | null) {
+  const last = daysInMonth(month);
+  const first = Math.min(from, last);
+  const end = Math.max(first, Math.min(to ?? last, last));
   const day = (n: number) => `${month}-${String(n).padStart(2, "0")}`;
   return { from: day(first), to: day(end) };
+}
+
+/** The months to pick from, oldest first: two years back to one year ahead. */
+export function monthChoices(current: string) {
+  const [year, m] = current.split("-").map(Number);
+  return Object.fromEntries(
+    Array.from({ length: 37 }, (_, i) => {
+      const date = new Date(Date.UTC(year, m - 1 + i - 24, 1));
+      return [date.toISOString().slice(0, 7), date.toLocaleDateString("en-PH", { timeZone: "UTC", month: "long", year: "numeric" })];
+    }),
+  );
 }
 
 export const isPaid = (r: PeriodRow) => r.state === "PAID";
@@ -96,8 +105,10 @@ export function periodTotals(rows: PeriodRow[], now: Date = new Date()) {
   };
 }
 
-export const periodLabel = (r: Pick<PeriodReport, "from" | "to">) =>
-  `${formatPHDate(`${r.from}T12:00:00+08:00`)} to ${formatPHDate(`${r.to}T12:00:00+08:00`)}`;
+export function periodLabel(r: Pick<PeriodReport, "from" | "to">) {
+  const [from, to] = [r.from, r.to].map((d) => formatPHDate(`${d}T12:00:00+08:00`));
+  return from === to ? from : `${from} to ${to}`;
+}
 
 /** The report as a CSV file that Excel and Google Sheets open directly. */
 export function periodCsv(report: PeriodReport) {

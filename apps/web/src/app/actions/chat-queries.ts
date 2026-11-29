@@ -1,6 +1,8 @@
 "use server";
 
-import { shopRef } from "@/lib/shops";
+import { auditEntry } from "@/lib/audit-server";
+import { findShopRef, shopRef } from "@/lib/shops";
+import { signalChat } from "@/lib/chat-signal";
 import { workspaceScope } from "@/lib/workspace-server";
 import { actingUserId, currentAccount } from "@/lib/auth-server";
 import { holds, requireStaffAny } from "@/lib/action-guard";
@@ -320,19 +322,15 @@ export async function getConversationHistory(
     if (recipientType === "admin") {
       targetUser = await prisma.user.findFirst({ where: { role: "ADMIN" } });
     } else if (recipientType === "shop" && (tenantId || shopName)) {
-      // By id when the caller knows it; otherwise an exact (case-insensitive)
-      // name match, never a "contains" guess that could pick another shop.
-      const ref = tenantId ? await shopRef(tenantId) : null;
+      // The same lookup sendMessage uses, never a "contains" guess that could pick another shop.
+      const ref = await findShopRef(tenantId, shopName);
       shopId = ref?.shopId ?? null;
       const tenant = ref
         ? await prisma.tenant.findUnique({
             where: { id: ref.tenantId },
             include: { user: { select: safeUserSelect } },
           })
-        : await prisma.tenant.findFirst({
-            where: { shopName: { equals: shopName!.trim(), mode: "insensitive" } },
-            include: { user: { select: safeUserSelect } },
-          });
+        : null;
       targetUser = tenant?.user || null;
     }
 
@@ -747,6 +745,7 @@ export async function replyToConversation(
     // ⚡ Same dispatcher as new messages: honours the recipient's MESSAGE
     // preferences (in-app / email) and runs after the response is sent.
     const excerpt = content.length > 150 ? `${content.slice(0, 150)}...` : content;
+    after(() => signalChat({ id: message.id, conversationId: targetConversationId }));
     after(async () => {
       // A separate shop answers under its own name.
       if (conversation.shop?.shopName && senderUser?.role === "TENANT") senderDisplayName = conversation.shop.shopName;
@@ -779,6 +778,24 @@ export async function replyToConversation(
 }
 
 // Unsend / Delete a message from the database
+/**
+ * The audit entry for mall staff removing someone else's message. Only who sent
+ * it is kept, never what it said.
+ */
+async function staffRemovedMessage(
+  account: { id: string; type: string },
+  msg: { id: string; senderId: string; sender: { name: string | null; email: string } | null },
+  what: string,
+) {
+  if (account.type !== "ADMIN" || msg.senderId === account.id) return null;
+  return auditEntry(account.id, {
+    area: "MESSAGES",
+    action: "DELETED",
+    targetId: msg.id,
+    summary: `${what} sent by ${msg.sender?.name || msg.sender?.email || "a removed account"}`,
+  });
+}
+
 export async function deleteMessageAction(messageId: string, currentUserId?: string) {
   try {
     const msg = await prisma.message.findUnique({
@@ -798,9 +815,12 @@ export async function deleteMessageAction(messageId: string, currentUserId?: str
       return { success: false, error: "You are only permitted to unsend your own messages." };
     }
 
-    await prisma.message.delete({
-      where: { id: messageId },
-    });
+    const entry = await staffRemovedMessage(account, msg, "Deleted a message");
+    await prisma.$transaction([
+      prisma.message.delete({ where: { id: messageId } }),
+      ...(entry ? [prisma.auditLog.create({ data: entry })] : []),
+    ]);
+    after(() => signalChat({ id: msg.id, conversationId: msg.conversationId, removed: true }));
 
     // Update conversation updatedAt to latest remaining message if any
     if (msg.conversationId) {
@@ -842,16 +862,15 @@ export async function unsendImageAction(messageId: string, currentUserId?: strin
     }
 
     // If message only has an image and no text, delete the entire message
-    if (!msg.content || msg.content.trim() === "" || msg.content === "📎 Image") {
-      await prisma.message.delete({
-        where: { id: messageId },
-      });
-    } else {
-      await prisma.message.update({
-        where: { id: messageId },
-        data: { imageUrl: null },
-      });
-    }
+    const entry = await staffRemovedMessage(account, msg, "Removed an image from a message");
+    const removed = !msg.content || msg.content.trim() === "" || msg.content === "📎 Image";
+    await prisma.$transaction([
+      removed
+        ? prisma.message.delete({ where: { id: messageId } })
+        : prisma.message.update({ where: { id: messageId }, data: { imageUrl: null } }),
+      ...(entry ? [prisma.auditLog.create({ data: entry })] : []),
+    ]);
+    after(() => signalChat({ id: msg.id, conversationId: msg.conversationId, removed }));
 
     return { success: true };
   } catch (error: any) {
@@ -906,21 +925,33 @@ export async function toggleBlockUserAction(
       return { success: false, error: "Missing blocker or blocked user ID." };
     }
 
-    if (isBlocked) {
-      await prisma.$executeRawUnsafe(
-        `INSERT INTO "BlockedChatUser" ("id", "blockerId", "blockedId", "createdAt")
-         VALUES (gen_random_uuid()::text, $1, $2, CURRENT_TIMESTAMP)
-         ON CONFLICT ("blockerId", "blockedId") DO NOTHING`,
-        blockerId,
-        blockedId
-      );
-    } else {
-      await prisma.$executeRawUnsafe(
-        `DELETE FROM "BlockedChatUser" WHERE "blockerId" = $1 AND "blockedId" = $2`,
-        blockerId,
-        blockedId
-      );
+    // Recorded when mall staff block or unblock someone.
+    const account = await currentAccount();
+    let entry = null;
+    if (account?.type === "ADMIN") {
+      const target = await prisma.user.findUnique({ where: { id: blockedId }, select: { name: true, email: true } });
+      entry = await auditEntry(account.id, {
+        area: "MESSAGES",
+        action: isBlocked ? "BLOCKED" : "UNBLOCKED",
+        targetId: blockedId,
+        summary: `${isBlocked ? "Blocked" : "Unblocked"} ${target?.name || target?.email || "an account"} in messages`,
+      });
     }
+
+    const change = isBlocked
+      ? prisma.$executeRawUnsafe(
+          `INSERT INTO "BlockedChatUser" ("id", "blockerId", "blockedId", "createdAt")
+           VALUES (gen_random_uuid()::text, $1, $2, CURRENT_TIMESTAMP)
+           ON CONFLICT ("blockerId", "blockedId") DO NOTHING`,
+          blockerId,
+          blockedId
+        )
+      : prisma.$executeRawUnsafe(
+          `DELETE FROM "BlockedChatUser" WHERE "blockerId" = $1 AND "blockedId" = $2`,
+          blockerId,
+          blockedId
+        );
+    await prisma.$transaction([change, ...(entry ? [prisma.auditLog.create({ data: entry })] : [])]);
 
     return { success: true, isBlocked };
   } catch (error: any) {
@@ -956,19 +987,13 @@ export async function getOrCreateAdminConversationForTenantAction(tenantId: stri
       return { success: false, error: "Tenant or tenant user not found" };
     }
 
-    let admin = await prisma.user.findFirst({
+    const admin = await prisma.user.findFirst({
       where: { role: "ADMIN" },
     });
 
+    // Never create an admin account here: staff accounts are made on Roles & Staff.
     if (!admin) {
-      admin = await prisma.user.create({
-        data: {
-          email: "jerickaradilla76@gmail.com",
-          password: "hash",
-          role: "ADMIN",
-          name: "Mall Admin",
-        },
-      });
+      return { success: false, error: "No mall admin account exists, so the conversation can't be opened." };
     }
 
     // Check if an ADMIN conversation already exists with this tenant's user

@@ -2,22 +2,22 @@
 
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Button, Input, Loader, Select, Table, cn } from "@cloudflare/kumo";
+import { Button, Loader, Select, Table, cn } from "@cloudflare/kumo";
 import { DownloadSimple, FilePdf } from "@phosphor-icons/react";
 import { EmptyNote, Panel } from "@/components/admin/page-kit";
 import { todayPH } from "@/components/leasing/shared";
 import { getPeriodReportAction } from "@/app/actions/payment-schedule";
 import {
-  PERIOD_CHOICES,
+  dayRange,
+  daysInMonth,
   isPaid,
+  monthChoices,
   isPastDue,
   periodCsv,
   periodLabel,
-  periodRange,
   periodStatus,
   periodTotals,
   sortPeriodRows,
-  type PeriodChoice,
   type PeriodReport,
 } from "@/lib/period-report";
 import { peso } from "@/lib/leasing";
@@ -26,6 +26,9 @@ import { useServerData } from "@/lib/use-server-page";
 import { generatePeriodReportPDF } from "@/utils/report-generator";
 
 const SHOW = { all: "Everyone", unpaid: "Not paid", paid: "Paid" } as const;
+/** Day numbers as menu choices, `first` to `last`. */
+const dayItems = (first: number, last: number) =>
+  Object.fromEntries(Array.from({ length: last - first + 1 }, (_, i) => [String(first + i), String(first + i)]));
 type Show = keyof typeof SHOW;
 
 function downloadSpreadsheet(report: PeriodReport) {
@@ -41,14 +44,16 @@ function Choice<K extends string>({
   value,
   items,
   onChange,
+  className = "w-52",
 }: {
   label: string;
   value: K;
   items: Record<K, string>;
   onChange: (value: K) => void;
+  className?: string;
 }) {
   return (
-    <Select label={label} value={value} items={items} onValueChange={(v) => v && onChange(v as K)} className="w-52">
+    <Select label={label} value={value} items={items} onValueChange={(v) => v && onChange(v as K)} className={className}>
       {(Object.keys(items) as K[]).map((key) => (
         <Select.Option key={key} value={key}>
           {items[key]}
@@ -65,12 +70,16 @@ export function PeriodReportPanel({
   /** Changes when the bills on the page were reloaded, so the report follows. */
   version: unknown;
 }) {
-  const [choice, setChoice] = useState<PeriodChoice>("month");
   const [month, setMonth] = useState(() => todayPH().slice(0, 7));
-  const [custom, setCustom] = useState(() => periodRange(todayPH().slice(0, 7), "month"));
+  const [fromDay, setFromDay] = useState(1);
+  // null: up to the last day, whichever month is chosen.
+  const [toDay, setToDay] = useState<number | null>(null);
+  const [months] = useState(() => monthChoices(todayPH().slice(0, 7)));
   const [show, setShow] = useState<Show>("all");
   const [making, setMaking] = useState(false);
-  const range = choice === "custom" ? custom : periodRange(month, choice);
+  const range = dayRange(month, fromDay, toDay);
+  const last = daysInMonth(month);
+  const first = Number(range.from.slice(8));
   const { data, error, loading, reload } = useServerData(range, getPeriodReportAction);
 
   const seen = useRef(version);
@@ -122,37 +131,25 @@ export function PeriodReportPanel({
       }
     >
       <div className="flex flex-wrap items-end gap-3 border-b border-kumo-line p-4 sm:px-5">
+        <Choice label="Month" value={month} items={months} onChange={setMonth} />
         <Choice
-          label="Due dates"
-          value={choice}
-          items={PERIOD_CHOICES}
-          onChange={(next) => {
-            // Custom starts from the dates on screen.
-            if (next === "custom") setCustom(range);
-            setChoice(next);
+          label="From day"
+          value={String(first)}
+          items={dayItems(1, last)}
+          onChange={(day) => {
+            setFromDay(Number(day));
+            // The last day never comes before the first.
+            if (toDay !== null && toDay < Number(day)) setToDay(Number(day));
           }}
+          className="w-28"
         />
-        {choice === "custom" ? (
-          <>
-            <Input
-              label="From"
-              type="date"
-              value={custom.from}
-              onChange={(e) => e.target.value && setCustom((c) => ({ ...c, from: e.target.value }))}
-              className="w-44"
-            />
-            <Input
-              label="To"
-              type="date"
-              value={custom.to}
-              min={custom.from}
-              onChange={(e) => e.target.value && setCustom((c) => ({ ...c, to: e.target.value }))}
-              className="w-44"
-            />
-          </>
-        ) : (
-          <Input label="Month" type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} className="w-44" />
-        )}
+        <Choice
+          label="To day"
+          value={String(Number(range.to.slice(8)))}
+          items={dayItems(first, last)}
+          onChange={(day) => setToDay(Number(day) === last ? null : Number(day))}
+          className="w-28"
+        />
         <Choice label="Show" value={show} items={SHOW} onChange={setShow} />
       </div>
 
@@ -201,7 +198,7 @@ export function PeriodReportPanel({
               <EmptyNote
                 title={report.rows.length === 0 ? "Nothing due in these dates" : show === "paid" ? "No payments yet" : "Everyone has paid"}
               >
-                {report.rows.length === 0 ? "Try the whole month or other dates." : `Due ${periodLabel(report)}.`}
+                {report.rows.length === 0 ? "Try other days or another month." : `Due ${periodLabel(report)}.`}
               </EmptyNote>
             </div>
           ) : (

@@ -1,5 +1,6 @@
 "use server";
 
+import { recordAudit } from "@/lib/audit-server";
 import { requireSuperuser } from "@/lib/auth-server";
 import { requireSelf } from "@/lib/action-guard";
 import { sendNotifyEmail } from "@/lib/notify-email";
@@ -24,8 +25,9 @@ export async function sendMassEmailAnnouncement(
   message: string,
 ) {
   try {
-    await requireSuperuser();
+    const staff = await requireSuperuser();
     await sendNotifyEmail({ type: "GENERAL_ANNOUNCEMENT", data: { subject, message } });
+    await recordAudit(staff.id, { area: "MESSAGES", action: "SENT", summary: `Sent the email announcement "${subject}"` });
 
     return { success: true, message: "Mass email sent successfully." };
   } catch (error: any) {

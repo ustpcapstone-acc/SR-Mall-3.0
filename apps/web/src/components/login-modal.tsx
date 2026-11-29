@@ -14,6 +14,8 @@ import { supabase } from "@/utils/supabase";
 import { motion, AnimatePresence } from "framer-motion";
 import Link from "next/link";
 import { rememberGooglePortal } from "@/lib/google-portal";
+import { Recaptcha, captchaOn } from "@/components/recaptcha";
+import { CAPTCHA_MESSAGES } from "@/lib/login-limits";
 
 const GMAIL_RE = /^[^\s@]+@gmail\.com$/i;
 
@@ -76,6 +78,9 @@ export const LoginModal = ({ isOpen, onClose, nextPath, initialRole = "CUSTOMER"
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // The "I'm not a robot" answer, and a count that clears the box.
+  const [captchaToken, setCaptchaToken] = useState("");
+  const [captchaRound, setCaptchaRound] = useState(0);
 
   const {
     register,
@@ -153,6 +158,10 @@ export const LoginModal = ({ isOpen, onClose, nextPath, initialRole = "CUSTOMER"
   };
 
   const onSubmit = async (data: any) => {
+    if (!isSignUp && captchaOn && !captchaToken) {
+      setError(CAPTCHA_MESSAGES.missing);
+      return;
+    }
     setIsLoading(true);
     setError(null);
     try {
@@ -169,7 +178,7 @@ export const LoginModal = ({ isOpen, onClose, nextPath, initialRole = "CUSTOMER"
         onClose();
         if (next) router.push(next);
       } else {
-        const res = await loginAction({ email: data.email, password: data.password }, role);
+        const res = await loginAction({ email: data.email, password: data.password, captchaToken }, role);
         if (!res.success || !res.data) throw new Error(res.error || "Invalid email or password.");
         login(res.data.id, res.data.name, res.data.email, res.data.role, res.data.avatarUrl);
         onClose();
@@ -179,6 +188,9 @@ export const LoginModal = ({ isOpen, onClose, nextPath, initialRole = "CUSTOMER"
       }
     } catch (err: any) {
       setError(err?.message || (isSignUp ? "Error creating account." : "Invalid email or password."));
+      // An answer works once, so a refused sign-in needs a new one.
+      setCaptchaToken("");
+      setCaptchaRound((n) => n + 1);
     } finally {
       setIsLoading(false);
     }
@@ -363,6 +375,8 @@ export const LoginModal = ({ isOpen, onClose, nextPath, initialRole = "CUSTOMER"
                         ? fieldError(errors.password.message)
                         : isSignUp && <p className="text-sm text-kumo-subtle">At least 6 characters.</p>}
                     </div>
+
+                    {!isSignUp && <Recaptcha onToken={setCaptchaToken} resetKey={captchaRound} />}
 
                     <Button type="submit" variant="primary" size="lg" className="w-full justify-center" loading={isLoading} disabled={isLoading}>
                       {isSignUp ? "Create Account" : "Sign In"}

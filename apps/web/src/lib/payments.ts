@@ -41,6 +41,23 @@ export type PaymentLogEntry = {
   createdAt: string;
 };
 
+/** A saved log row as it is sent to the browser. */
+export function toLogEntry(r: Omit<PaymentLogEntry, "action" | "paidOn" | "createdAt"> & { action: string; paidOn: Date | null; createdAt: Date }): PaymentLogEntry {
+  return {
+    id: r.id,
+    invoiceId: r.invoiceId,
+    action: r.action as PaymentAction,
+    amount: r.amount,
+    method: r.method,
+    referenceNo: r.referenceNo,
+    paidOn: r.paidOn?.toISOString() ?? null,
+    reason: r.reason,
+    slipUrl: r.slipUrl,
+    actorName: r.actorName,
+    createdAt: r.createdAt.toISOString(),
+  };
+}
+
 export const REASON_LIMITS = { min: 3, max: 500 };
 
 const cents = (value: number) => Math.round(value * 100);

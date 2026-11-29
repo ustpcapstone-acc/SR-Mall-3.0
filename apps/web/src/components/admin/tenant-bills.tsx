@@ -5,9 +5,10 @@ import { Button, cn } from "@cloudflare/kumo";
 import { EmptyNote, PageTabs, Pager } from "@/components/admin/page-kit";
 import { BillHistory } from "@/components/admin/bill-controls";
 import { ProofThumbnail } from "@/components/admin/proof-viewer";
-import { peso } from "@/lib/leasing";
+import { isOverdueBill, peso } from "@/lib/leasing";
 import { PAGE_SIZE } from "@/lib/paging";
 import { filterBills, sortBills, type BillFilter } from "@/lib/payment-proof";
+import { isAdvanceBill } from "@/lib/rent-bills";
 import type { PaymentLogEntry } from "@/lib/payments";
 
 export type BillTaskMode = "record" | "approve" | "reject" | "void" | "cancel" | "view";
@@ -24,6 +25,8 @@ export type TenantBill = {
   referenceNo?: string | null;
   leaseId?: string | null;
   periodStart?: string | Date | null;
+  periodEnd?: string | Date | null;
+  description?: string | null;
 };
 
 const STATUS: Record<string, { label: string; className: string }> = {
@@ -35,9 +38,9 @@ const STATUS: Record<string, { label: string; className: string }> = {
   VOID: { label: "Cancelled", className: "text-kumo-subtle" },
 };
 
-/** A pending bill past its due day reads as overdue. */
+/** An unpaid bill past its due day reads as overdue. */
 const statusOf = (bill: TenantBill) =>
-  bill.status === "PENDING" && new Date(bill.dueDate) < new Date() ? STATUS.OVERDUE : (STATUS[bill.status] ?? STATUS.PENDING);
+  isOverdueBill(bill.status, bill.dueDate) ? STATUS.OVERDUE : (STATUS[bill.status] ?? STATUS.PENDING);
 
 /**
  * One tenant's bills: proofs to check come first, with the picture on the bill
@@ -95,6 +98,7 @@ export function TenantBills({
                       <p className="text-sm text-kumo-subtle">
                         {bill.month}, due {new Date(bill.dueDate).toLocaleDateString()}
                       </p>
+                      {isAdvanceBill(bill) && <p className="text-sm font-medium text-kumo-default wrap-anywhere">{bill.description}</p>}
                       {paid && (bill.paymentMethod || bill.referenceNo) && (
                         <p className="text-sm text-kumo-subtle wrap-anywhere">
                           {[bill.paymentMethod, bill.referenceNo && `Reference ${bill.referenceNo}`].filter(Boolean).join(", ")}

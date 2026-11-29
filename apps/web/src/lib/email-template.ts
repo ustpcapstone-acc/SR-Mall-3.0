@@ -1,13 +1,22 @@
 /**
- * The HTML email every notification sends (see lib/notify.ts).
+ * The one HTML layout every SR Mall email uses (notifications through
+ * lib/notify.ts, the others through lib/mall-email.ts).
  *
- * Email clients only understand simple HTML, so this is table-based with
- * inline styles, a hidden preview line, a real button (plus a plain link
- * under it in case the button is blocked), and a settings link in the footer.
- * All text is escaped, chat excerpts and names come from users.
+ * It follows the app's look: a plain card with a thin border, serif headings,
+ * sentence case and one brand-red button. Email clients only understand simple
+ * HTML, so it is table based with inline styles, a hidden preview line and a
+ * plain link under the button in case the button is blocked.
+ * All text is escaped, names, reasons and chat excerpts come from users.
  */
 
 const BRAND = "#BE1E2D";
+const INK = "#171717";
+const TEXT = "#404040";
+const MUTED = "#6b6b6b";
+const LINE = "#e5e5e5";
+const SOFT = "#f6f6f7";
+const SANS = "Inter,'Segoe UI',Helvetica,Arial,sans-serif";
+const SERIF = "'Source Serif 4',Georgia,'Times New Roman',serif";
 
 export function escapeHtml(value: string) {
   return value
@@ -34,61 +43,93 @@ export function defaultCtaLabel(link?: string) {
 }
 
 export interface NotificationEmail {
-  /** Small label above the title, e.g. "New message" */
+  /** Short line above the title saying what kind of email it is, e.g. "New message" */
   eyebrow?: string;
   title: string;
+  /** Plain text. A blank line starts a new paragraph. */
   message: string;
+  /** Facts shown as a small table, e.g. ["Amount due", "PHP 3,000.00"]. Empty values are left out. */
+  details?: [string, string | null | undefined][];
+  /** Something written by a person, e.g. the reason for a decision. */
+  note?: { label: string; text: string | null | undefined } | null;
+  /** A one-time code, shown large. */
+  code?: string;
   /** A quoted block, e.g. the chat message itself. */
   quote?: { author: string; text: string } | null;
+  /** Smaller text after the button, e.g. how long a code works. */
+  footnote?: string;
   /** Absolute URL for the button. */
   link?: string;
   ctaLabel?: string;
   /** Absolute URL to the recipient's notification settings. */
   settingsUrl?: string;
-  /** Absolute URL of the site (logo / footer link). */
+  /** Absolute URL of the site (header and footer link). */
   siteUrl?: string;
 }
 
+const lines = (value: string) => escapeHtml(value).replace(/\n/g, "<br/>");
+const shownDetails = (e: NotificationEmail) => (e.details ?? []).filter((d): d is [string, string] => Boolean(d[1]?.trim()));
+
+/** A block inside the card, with the usual side padding. */
+const block = (html: string, top = 20) => `<tr><td style="padding:${top}px 32px 0;">${html}</td></tr>`;
+
+const box = (html: string) =>
+  `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${SOFT};border-radius:8px;"><tr><td style="padding:14px 16px;">${html}</td></tr></table>`;
+
+const labelled = (label: string, text: string) =>
+  box(
+    `<div style="font-size:13px;color:${MUTED};margin-bottom:4px;">${escapeHtml(label)}</div>` +
+      `<div style="font-size:15px;line-height:1.55;color:${INK};word-break:break-word;">${lines(text)}</div>`,
+  );
+
 export function buildNotificationEmail(e: NotificationEmail) {
   const title = escapeHtml(e.title);
-  const message = escapeHtml(e.message).replace(/\n/g, "<br/>");
   const preview = escapeHtml(e.quote ? `${e.quote.author}: ${e.quote.text}` : e.message).slice(0, 140);
   const cta = e.ctaLabel || defaultCtaLabel(e.link);
 
-  const quote = e.quote
-    ? `<tr><td style="padding:0 32px 8px;">
-         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f8fafc;border-left:4px solid ${BRAND};border-radius:8px;">
-           <tr><td style="padding:14px 18px;">
-             <div style="font-size:12px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px;">${escapeHtml(e.quote.author)}</div>
-             <div style="font-size:15px;line-height:1.55;color:#0f172a;">&ldquo;${escapeHtml(e.quote.text)}&rdquo;</div>
-           </td></tr>
-         </table>
-       </td></tr>`
+  const paragraphs = e.message
+    .split(/\n{2,}/)
+    .map((p, i) => `<p style="margin:${i ? 12 : 0}px 0 0;font-size:15px;line-height:1.6;color:${TEXT};">${lines(p)}</p>`)
+    .join("");
+
+  const rows = shownDetails(e);
+  const details = rows.length
+    ? block(
+        `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${LINE};border-radius:8px;border-collapse:separate;">${rows
+          .map(([label, value], i) => {
+            const border = i ? `border-top:1px solid ${LINE};` : "";
+            return `<tr><td valign="top" style="${border}padding:10px 14px;font-size:13px;color:${MUTED};width:38%;">${escapeHtml(label)}</td><td valign="top" style="${border}padding:10px 14px;font-size:14px;font-weight:600;color:${INK};word-break:break-word;">${lines(value)}</td></tr>`;
+          })
+          .join("")}</table>`,
+      )
     : "";
+
+  const code = e.code
+    ? block(
+        box(
+          `<div style="font-family:'SF Mono',Consolas,Menlo,monospace;font-size:30px;font-weight:700;letter-spacing:8px;text-align:center;color:${INK};">${escapeHtml(e.code)}</div>`,
+        ),
+      )
+    : "";
+  const note = e.note?.text?.trim() ? block(labelled(e.note.label, e.note.text.trim())) : "";
+  const quote = e.quote ? block(labelled(`${e.quote.author} wrote`, e.quote.text)) : "";
 
   const button = e.link
-    ? `<tr><td align="center" style="padding:24px 32px 8px;">
-         <table role="presentation" cellpadding="0" cellspacing="0"><tr>
-           <td align="center" bgcolor="${BRAND}" style="border-radius:10px;">
-             <a href="${escapeHtml(e.link)}" target="_blank" rel="noopener"
-                style="display:inline-block;padding:14px 28px;font-size:15px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:10px;background:${BRAND};">
-               ${escapeHtml(cta)} &rarr;
-             </a>
-           </td>
-         </tr></table>
-       </td></tr>
-       <tr><td align="center" style="padding:10px 32px 0;font-size:12px;color:#94a3b8;line-height:1.5;">
-         Button not working? Copy this link:<br/>
-         <a href="${escapeHtml(e.link)}" style="color:${BRAND};word-break:break-all;">${escapeHtml(e.link)}</a>
-       </td></tr>`
+    ? block(
+        `<table role="presentation" cellpadding="0" cellspacing="0"><tr><td bgcolor="${BRAND}" style="border-radius:8px;">` +
+          `<a href="${escapeHtml(e.link)}" target="_blank" rel="noopener" style="display:inline-block;padding:12px 22px;font-size:14px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:8px;background:${BRAND};">${escapeHtml(cta)}</a>` +
+          `</td></tr></table>` +
+          `<div style="margin-top:12px;font-size:12px;line-height:1.5;color:${MUTED};">If the button does not work, open this link:<br/><a href="${escapeHtml(e.link)}" style="color:${BRAND};word-break:break-all;">${escapeHtml(e.link)}</a></div>`,
+        24,
+      )
     : "";
+  const footnote = e.footnote ? block(`<p style="margin:0;font-size:13px;line-height:1.6;color:${MUTED};">${lines(e.footnote)}</p>`) : "";
 
   const settings = e.settingsUrl
-    ? `<a href="${escapeHtml(e.settingsUrl)}" style="color:#64748b;text-decoration:underline;">Manage notification settings</a>`
+    ? `<br/><a href="${escapeHtml(e.settingsUrl)}" style="color:${MUTED};text-decoration:underline;">Manage notification settings</a>`
     : "";
-  const site = e.siteUrl
-    ? `<a href="${escapeHtml(e.siteUrl)}" style="color:#64748b;text-decoration:none;font-weight:700;">SR Mall</a>`
-    : "SR Mall";
+  const brand = `<span style="font-family:${SERIF};font-size:20px;font-weight:700;color:${BRAND};">SR Mall</span>`;
+  const header = e.siteUrl ? `<a href="${escapeHtml(e.siteUrl)}" style="text-decoration:none;">${brand}</a>` : brand;
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -98,31 +139,23 @@ export function buildNotificationEmail(e: NotificationEmail) {
   <meta name="color-scheme" content="light" />
   <title>${title}</title>
 </head>
-<body style="margin:0;padding:0;background:#f1f5f9;font-family:Inter,'Segoe UI',Helvetica,Arial,sans-serif;color:#334155;">
+<body style="margin:0;padding:0;background:${SOFT};font-family:${SANS};color:${TEXT};">
   <div style="display:none;max-height:0;overflow:hidden;opacity:0;">${preview}</div>
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f5f9;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${SOFT};">
     <tr><td align="center" style="padding:32px 12px;">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 8px 24px rgba(15,23,42,.08);">
-        <tr><td style="background:${BRAND};padding:20px 32px;">
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
-            <td style="font-size:20px;font-weight:800;color:#ffffff;letter-spacing:.02em;">SR MALL</td>
-            <td align="right" style="font-size:11px;font-weight:700;color:rgba(255,255,255,.8);text-transform:uppercase;letter-spacing:.12em;">Notification</td>
-          </tr></table>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border:1px solid ${LINE};border-radius:12px;border-collapse:separate;overflow:hidden;">
+        <tr><td style="padding:20px 32px;border-bottom:1px solid ${LINE};">${header}</td></tr>
+        <tr><td style="padding:28px 32px 0;">
+          ${e.eyebrow ? `<div style="font-size:13px;color:${MUTED};margin-bottom:6px;">${escapeHtml(e.eyebrow)}</div>` : ""}
+          <h1 style="margin:0 0 12px;font-family:${SERIF};font-size:22px;line-height:1.3;font-weight:600;color:${INK};">${title}</h1>
+          ${paragraphs}
         </td></tr>
-        <tr><td style="padding:32px 32px 12px;">
-          ${e.eyebrow ? `<div style="font-size:11px;font-weight:800;color:${BRAND};text-transform:uppercase;letter-spacing:.12em;margin-bottom:8px;">${escapeHtml(e.eyebrow)}</div>` : ""}
-          <h1 style="margin:0 0 12px;font-size:22px;line-height:1.3;color:#0f172a;">${title}</h1>
-          <p style="margin:0;font-size:15px;line-height:1.6;color:#475569;">${message}</p>
-        </td></tr>
-        ${quote}
-        ${button}
-        <tr><td style="padding:28px 32px 0;"><div style="height:1px;background:#e2e8f0;"></div></td></tr>
-        <tr><td style="padding:18px 32px 28px;font-size:12px;line-height:1.6;color:#94a3b8;text-align:center;">
-          This is an automated message from ${site}. Replies to this email aren&rsquo;t read.<br/>
-          ${settings}
+        ${code}${details}${note}${quote}${button}${footnote}
+        <tr><td style="padding:28px 32px 0;"><div style="height:1px;background:${LINE};"></div></td></tr>
+        <tr><td style="padding:16px 32px 24px;font-size:12px;line-height:1.7;color:${MUTED};">
+          SR Mall Management Office. This is an automated email, replies are not read.${settings}
         </td></tr>
       </table>
-      <div style="font-size:11px;color:#94a3b8;padding-top:14px;">SR Mall Management Office</div>
     </td></tr>
   </table>
 </body>
@@ -132,14 +165,18 @@ export function buildNotificationEmail(e: NotificationEmail) {
 /** Plain-text version (shown by clients that don't render HTML, and helps deliverability). */
 export function buildNotificationText(e: NotificationEmail) {
   return [
-    e.eyebrow ? e.eyebrow.toUpperCase() : null,
+    e.eyebrow || null,
     e.title,
     "",
     e.message,
-    e.quote ? `\n${e.quote.author}: "${e.quote.text}"` : null,
+    e.code ? `\nCode: ${e.code}` : null,
+    shownDetails(e).length ? `\n${shownDetails(e).map(([label, value]) => `${label}: ${value}`).join("\n")}` : null,
+    e.note?.text?.trim() ? `\n${e.note.label}: ${e.note.text.trim()}` : null,
+    e.quote ? `\n${e.quote.author} wrote: "${e.quote.text}"` : null,
     e.link ? `\n${e.ctaLabel || defaultCtaLabel(e.link)}: ${e.link}` : null,
+    e.footnote ? `\n${e.footnote}` : null,
     "",
-    "SR Mall (automated message, replies aren't read)",
+    "SR Mall Management Office (automated email, replies are not read)",
     e.settingsUrl ? `Manage notification settings: ${e.settingsUrl}` : null,
   ]
     .filter((l) => l !== null)

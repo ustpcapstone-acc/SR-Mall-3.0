@@ -30,7 +30,7 @@ const toCharges = (rows: Charge[]) => rows.map((c) => ({ description: c.descript
  * charges (utilities and fees) are added here first.
  */
 export function BillsToReview({ version, onSent }: { version: number; onSent: () => void }) {
-  const { data, error, loading, reload } = useServerData(null, getBillsToReviewAction);
+  const { data, error, loading, reload } = useServerData(null, getBillsToReviewAction, null, { live: true });
   // Charges typed but not yet sent, per draft.
   const [charges, setCharges] = useState<Record<string, Charge[]>>({});
   const [busy, setBusy] = useState<string | null>(null);

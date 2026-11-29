@@ -8,6 +8,8 @@ import { loginAction, requestPasswordResetAction } from "@/app/actions/auth";
 import { useAuth } from "@/app/providers";
 import { supabase } from "@/utils/supabase";
 import { rememberGooglePortal } from "@/lib/google-portal";
+import { Recaptcha, captchaOn } from "@/components/recaptcha";
+import { CAPTCHA_MESSAGES } from "@/lib/login-limits";
 
 // The staff sign-in. Customers and tenants share /login (components/login-modal.tsx).
 const AREA = "/admindashboard";
@@ -34,6 +36,14 @@ function PortalLoginForm() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState<"password" | "google" | "reset" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The "I'm not a robot" answer, and a count that clears the box.
+  const [captchaToken, setCaptchaToken] = useState("");
+  const [captchaRound, setCaptchaRound] = useState(0);
+  /** An answer works once, so a refused sign-in needs a new one. */
+  const newCaptcha = () => {
+    setCaptchaToken("");
+    setCaptchaRound((n) => n + 1);
+  };
 
   // Return to the page that sent the visitor here, but only inside the staff area.
   const next = params.get("next");
@@ -45,13 +55,18 @@ function PortalLoginForm() {
       setError("Enter your email and password.");
       return;
     }
+    if (captchaOn && !captchaToken) {
+      setError(CAPTCHA_MESSAGES.missing);
+      return;
+    }
     setBusy("password");
     setError(null);
     try {
-      const res = await loginAction({ email, password }, "ADMIN");
+      const res = await loginAction({ email, password, captchaToken }, "ADMIN");
       if (!res.success || !res.data) {
         setError(res.error || "Invalid email or password.");
         setBusy(null);
+        newCaptcha();
         return;
       }
       login(res.data.id, res.data.name, res.data.email, res.data.role, res.data.avatarUrl);
@@ -59,6 +74,7 @@ function PortalLoginForm() {
     } catch {
       setError(NO_REPLY);
       setBusy(null);
+      newCaptcha();
     }
   };
 
@@ -134,7 +150,8 @@ function PortalLoginForm() {
                 Forgot password?
               </button>
             </div>
-            <Button type="submit" variant="primary" className="w-full" loading={busy === "password"} disabled={busy !== null}>
+            <Recaptcha onToken={setCaptchaToken} resetKey={captchaRound} />
+            <Button type="submit" variant="primary" className="w-full justify-center" loading={busy === "password"} disabled={busy !== null}>
               Sign in
             </Button>
           </form>
@@ -145,7 +162,7 @@ function PortalLoginForm() {
           <Button
             type="button"
             variant="secondary"
-            className="w-full"
+            className="w-full justify-center"
             icon={<GoogleIcon />}
             loading={busy === "google"}
             disabled={busy !== null}

@@ -2,11 +2,12 @@
 
 import React, { useEffect, useState } from "react";
 import { Button, InputArea, Table, cn } from "@cloudflare/kumo";
-import { ArrowClockwise, CaretLeft, CaretRight, FileText } from "@phosphor-icons/react";
+import { CaretLeft, CaretRight, FileText } from "@phosphor-icons/react";
 import { AdminDialog, AdminPage, EmptyNote, Panel, Person, Stat, StatRow, PageTabs } from "@/components/admin/page-kit";
 import {
   updateInquiryStatusAction,
 } from "@/app/actions/inquiry";
+import { FullImage, ImageDialog, Thumb } from "@/components/admin/media";
 import { getBookingsDataAction } from "@/app/actions/bookings";
 import { useLiveSlots } from "@/lib/slot-live";
 import { DashboardSkeleton } from "@/components/dashboard-skeleton";
@@ -44,7 +45,8 @@ export default function MasterBookingsPage() {
   /** Approved events, with their pictures. */
   const [approvedEvents, setApprovedEvents] = useState<AdminEvent[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [isSyncing, setIsSyncing] = useState(false);
+  /** A request's picture, opened large. */
+  const [viewingImage, setViewingImage] = useState<{ url: string; title: string } | null>(null);
 
   // Check URL query parameters on mount to set active tab
   useEffect(() => {
@@ -80,7 +82,6 @@ export default function MasterBookingsPage() {
 
   const loadData = async (silent = false) => {
     if (!silent) setIsLoading(true);
-    else setIsSyncing(true);
 
     try {
       // One request for all tabs (see getBookingsDataAction).
@@ -100,7 +101,6 @@ export default function MasterBookingsPage() {
       toast.error("Data synchronization failed");
     } finally {
       setIsLoading(false);
-      setIsSyncing(false);
     }
   };
 
@@ -225,11 +225,6 @@ export default function MasterBookingsPage() {
     <AdminPage
       title="Bookings and Reservations"
       description="Manage event inquiries, approved events and space reservations in one place."
-      actions={
-        <Button variant="secondary" icon={<ArrowClockwise />} loading={isSyncing} onClick={() => loadData(true)}>
-          Refresh
-        </Button>
-      }
     >
       <StatRow>
         <Stat
@@ -304,14 +299,13 @@ export default function MasterBookingsPage() {
                         {inq.message || "No message provided."}
                       </p>
                       {inq.imageUrl && (
-                        <a href={inq.imageUrl} target="_blank" rel="noreferrer" className="block max-w-xs">
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={inq.imageUrl}
-                            alt="Image attached to the inquiry"
-                            className="aspect-video w-full rounded-lg border border-kumo-line object-cover"
+                        <div className="max-w-xs overflow-hidden rounded-lg border border-kumo-line">
+                          <Thumb
+                            url={inq.imageUrl}
+                            alt={`${inq.eventType} request`}
+                            onView={() => setViewingImage({ url: inq.imageUrl, title: `${inq.eventType}, ${shortDate(inq.eventDate)}` })}
                           />
-                        </a>
+                        </div>
                       )}
                       <div className="flex justify-end gap-2">
                         <Button variant="secondary-destructive" onClick={() => handleEventActionClick(inq, "REJECTED")}>
@@ -501,6 +495,8 @@ export default function MasterBookingsPage() {
         <DraftNote draft={noteDraft} className="mt-3" />
       </AdminDialog>
 
+      {viewingImage && <ImageDialog url={viewingImage.url} title={viewingImage.title} onClose={() => setViewingImage(null)} />}
+
       <AdminDialog
         open={!!selectedCalendarDate}
         onClose={() => setSelectedCalendarDate(null)}
@@ -516,6 +512,11 @@ export default function MasterBookingsPage() {
                 {ev.eventTime}, {ev.user?.name || "Customer"}
               </p>
               {ev.message && <p className="mt-2 rounded-lg bg-kumo-recessed p-2 text-sm text-kumo-default">{ev.message}</p>}
+              {ev.imageUrl && (
+                <div className="mt-2">
+                  <FullImage url={ev.imageUrl} alt={`Image for ${ev.eventType}`} />
+                </div>
+              )}
             </li>
           ))}
         </ul>

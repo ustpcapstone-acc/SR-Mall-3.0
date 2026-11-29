@@ -2,15 +2,15 @@
  * Pure helpers for SR-Mall chat message state.
  *
  * Every surface (public ChatBox, tenant messenger, admin messenger hub) keeps a
- * flat `messages` array. These helpers make that array safe to touch from four
+ * flat `messages` array. These helpers make that array safe to touch from several
  * directions at once, initial fetch, older-page pagination, optimistic send
- * and Supabase Realtime, without ever producing a duplicate bubble.
+ * and refreshes, without ever producing a duplicate bubble.
  *
  * Rules:
  *  - The database id is the identity of a message. Two entries with the same id
  *    are impossible by construction.
  *  - Optimistic bubbles carry a `temp-…` id and are always kept last.
- *  - A realtime/persisted row adopts (replaces) at most one matching temp.
+ *  - A persisted row adopts (replaces) the matching temp.
  */
 
 export type ChatMessageLike = Record<string, any>;
@@ -114,7 +114,15 @@ export function mergeFetchedMessages(
     (temp) => !history.some((row) => isAdopted(temp, row)),
   );
 
-  const merged = sortChatMessages([...history, ...stillPending]);
+  // A full page is only the newest part of the thread: keep the older messages
+  // already scrolled to. Only when both lists share a message (same thread).
+  const fetched = new Set(history.map((row) => row.id));
+  const older =
+    history.length >= MESSAGE_PAGE_SIZE && existing.some((m) => fetched.has(m.id))
+      ? existing.filter((m) => !isOptimistic(m) && compareMessages(m, history[0]) < 0)
+      : [];
+
+  const merged = sortChatMessages([...older, ...history, ...stillPending]);
 
   const unchanged =
     optimisticMessages.length === 0 &&
@@ -123,37 +131,7 @@ export function mergeFetchedMessages(
   return unchanged ? existing : merged;
 }
 
-/** Fold one realtime row (INSERT) into state without ever duplicating it. */
-export function applyRealtimeMessage(
-  existing: ChatMessageLike[],
-  row: ChatMessageLike,
-): ChatMessageLike[] {
-  if (!row?.id) return existing;
-
-  const index = existing.findIndex((m) => m.id === row.id);
-  if (index >= 0) {
-    // Already displayed (usually the optimistic bubble reconciled by id):
-    // update in place instead of appending a second copy.
-    const next = [...existing];
-    next[index] = {
-      ...next[index],
-      ...row,
-      sender: next[index].sender ?? row.sender,
-      sending: false,
-      failed: false,
-    };
-    return sortChatMessages(next);
-  }
-
-  const matchedTemp = existing.find((m) => isOptimistic(m) && isAdopted(m, row));
-  const withoutMatched = matchedTemp
-    ? existing.filter((m) => m !== matchedTemp)
-    : existing;
-
-  return sortChatMessages([...withoutMatched, row]);
-}
-
-/** Drop a message that was deleted/unsent elsewhere (realtime DELETE). */
+/** Drop a message that was deleted/unsent elsewhere. */
 export function applyRealtimeDelete(
   existing: ChatMessageLike[],
   messageId: string,

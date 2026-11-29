@@ -1,14 +1,14 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Button, Loader, Select, cn } from "@cloudflare/kumo";
-import { ArrowClockwise } from "@phosphor-icons/react";
 import { AdminPage, EmptyNote, Panel, SearchField, Stat, StatRow } from "@/components/admin/page-kit";
 import { toast } from "sonner";
 import { useAuth } from "@/app/providers";
 import { getAdminComplaintsAction, getComplaintAction } from "@/app/actions/complaint";
 import { announceComplaintsChanged } from "@/lib/complaint-unread";
+import { useAutoRefresh } from "@/lib/use-auto-refresh";
 import {
   COMPLAINT_CATEGORIES,
   COMPLAINT_PRIORITIES,
@@ -42,24 +42,33 @@ function AdminComplaints() {
 
   const select = (id: string | null) => router.replace(id ? `${pathname}?id=${id}` : pathname, { scroll: false });
 
-  const loadList = useCallback(async () => {
+  /** `quiet` (the auto refresh) keeps what is on screen if it fails. */
+  const loadList = useCallback(async (quiet = false) => {
     if (!user?.id) return;
     const res = await getAdminComplaintsAction(user.id);
     if (res.success) {
       setComplaints(res.complaints);
       setStats(res.stats);
-    } else toast.error(res.error);
+    } else if (!quiet) toast.error(res.error);
     setLoading(false);
   }, [user?.id]);
 
-  const loadDetail = useCallback(async () => {
+  /** The complaint on screen now, to drop an answer about one left behind. */
+  const openId = useRef(selectedId);
+  useEffect(() => {
+    openId.current = selectedId;
+  }, [selectedId]);
+
+  const loadDetail = useCallback(async (quiet = false) => {
     if (!user?.id || !selectedId) return setDetail(null);
     const res = await getComplaintAction(user.id, selectedId);
+    if (openId.current !== selectedId) return;
     if (res.success) {
       setDetail(res.complaint);
       setComplaints((all) => all.map((c) => (c.id === selectedId ? { ...c, unread: false } : c)));
-      announceComplaintsChanged();
-    } else {
+      // A quiet round only recounts the sidebar when it brought something new.
+      if (!quiet || res.complaint.unread) announceComplaintsChanged();
+    } else if (!quiet) {
       toast.error(res.error);
       setDetail(null);
     }
@@ -78,12 +87,20 @@ function AdminComplaints() {
     await Promise.all([loadList(), loadDetail()]);
   };
 
+  // The open complaint first, so the list already counts it as read.
+  useAutoRefresh(async () => {
+    await loadDetail(true);
+    await loadList(true);
+  });
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return complaints.filter((c) => {
       if (status === "OPEN" && !(c.status === "NEW" || c.status === "IN_PROGRESS")) return false;
       if (status !== "OPEN" && status !== "ALL" && c.status !== status) return false;
-      if (category && c.category !== category) return false;
+      // "Others" also covers what tenants typed themselves.
+      const listed = (COMPLAINT_CATEGORIES as readonly string[]).includes(c.category);
+      if (category && c.category !== category && !(category === "Others" && !listed)) return false;
       if (priority && c.priority !== priority) return false;
       if (q && ![c.subject, c.shopName, c.unitId, c.ownerName || ""].some((s) => s.toLowerCase().includes(q))) return false;
       return true;
@@ -111,11 +128,6 @@ function AdminComplaints() {
     <AdminPage
       title="Tenant Complaints"
       description="Reply to tenants, track each issue and close it out in one thread."
-      actions={
-        <Button variant="secondary" icon={<ArrowClockwise />} onClick={refreshAll}>
-          Refresh
-        </Button>
-      }
     >
       <StatRow>
         <Stat label="New" value={stats.new} onClick={() => setStatus("NEW")} active={status === "NEW"} />

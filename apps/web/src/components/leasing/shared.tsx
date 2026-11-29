@@ -161,12 +161,23 @@ export function PaymentFields({
 }
 
 /** Button that builds and downloads an e-invoice PDF. */
-export function InvoiceButton({ invoiceId, label = "PDF", size = "sm" }: { invoiceId: string; label?: string; size?: "sm" | "base" }) {
+export function InvoiceButton({
+  invoiceId,
+  label = "PDF",
+  size = "sm",
+  className,
+}: {
+  invoiceId: string;
+  label?: string;
+  size?: "sm" | "base";
+  className?: string;
+}) {
   const [busy, setBusy] = useState(false);
   return (
     <Button
       size={size}
       variant="secondary"
+      className={className}
       icon={<DownloadSimple />}
       loading={busy}
       onClick={async () => {

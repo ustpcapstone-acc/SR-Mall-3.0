@@ -147,6 +147,21 @@ export async function shopRef(shopOrTenantId: string): Promise<{ tenantId: strin
   return row ? { tenantId: row.tenantId, shopId: row.id } : { tenantId: shopOrTenantId, shopId: null };
 }
 
+/**
+ * The shop a chat is addressed to: by id when the caller knows it, else by its
+ * exact name (any capitals), a main shop first and then a separate one.
+ */
+export async function findShopRef(shopOrTenantId?: string, shopName?: string) {
+  if (shopOrTenantId) return shopRef(shopOrTenantId);
+  const name = shopName?.trim();
+  if (!name) return null;
+  const named = { equals: name, mode: "insensitive" as const };
+  const main = await prisma.tenant.findFirst({ where: { shopName: named }, select: { id: true } });
+  if (main) return { tenantId: main.id, shopId: null };
+  const extra = await prisma.unitShop.findFirst({ where: { shopName: named }, select: { id: true, tenantId: true } });
+  return extra ? { tenantId: extra.tenantId, shopId: extra.id } : null;
+}
+
 /** One of this tenant's own shops by id (listed or not), or null. */
 export async function ownShop(tenantId: string, shopId: string): Promise<Shop | null> {
   const tenant = await prisma.tenant.findUnique({ where: { id: tenantId } });

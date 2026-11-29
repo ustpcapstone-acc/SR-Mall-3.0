@@ -4,7 +4,6 @@ import { useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
 import { Button, Loader } from "@cloudflare/kumo";
-import { ArrowClockwise } from "@phosphor-icons/react";
 import { AdminPage, EmptyNote, Panel, Person, Stat, StatRow } from "@/components/admin/page-kit";
 import { BillReasonDialog } from "@/components/admin/bill-controls";
 import { BillsToReview } from "@/components/admin/bills-to-review";
@@ -12,6 +11,7 @@ import { CollectionReportPanel } from "@/components/admin/collection-report";
 import { RecordCashPaymentModal } from "@/components/admin/record-cash-payment-modal";
 import { RecordPaymentGuide } from "@/components/admin/record-payment-guide";
 import { getPaymentOverviewAction, type PaymentRecord } from "@/app/actions/payment-schedule";
+import { isAdvanceBill } from "@/lib/rent-bills";
 import { peso } from "@/lib/leasing";
 import { formatPHDate, toPHDateInput } from "@/lib/ph-date";
 import { useServerData } from "@/lib/use-server-page";
@@ -41,11 +41,15 @@ const billOf = (r: PaymentRecord) => ({
   status: r.state,
   depositSlipUrl: r.slipUrl,
   paymentMethod: r.method,
+  description: r.description,
+  leaseId: r.leaseId,
+  periodStart: r.periodStart,
+  periodEnd: r.periodEnd,
 });
 
 /** The accountant's home: what is waiting, what came in, and the daily report. */
 export default function PaymentsPage() {
-  const { data, error, loading, reload } = useServerData(null, getPaymentOverviewAction);
+  const { data, error, loading, reload } = useServerData(null, getPaymentOverviewAction, null, { live: true });
   const [task, setTask] = useState<Task | null>(null);
   const [version, setVersion] = useState(0);
 
@@ -73,9 +77,6 @@ export default function PaymentsPage() {
           >
             Payment history
           </Link>
-          <Button variant="secondary" icon={<ArrowClockwise />} loading={loading} onClick={refresh}>
-            Refresh
-          </Button>
         </>
       }
     >
@@ -199,6 +200,7 @@ export default function PaymentsPage() {
 function BillSummary({ bill, detail, late }: { bill: PaymentRecord; detail: string; late?: boolean }) {
   return (
     <div className="flex flex-wrap items-start justify-between gap-3">
+      {isAdvanceBill(bill) && <p className="w-full text-sm font-medium text-kumo-default">{bill.description}</p>}
       <Person
         square
         name={bill.shopName || "New shop"}

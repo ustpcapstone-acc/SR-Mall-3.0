@@ -2,11 +2,14 @@
  * Server-only leasing helpers: settings, e-invoices, ending a lease and the
  * daily renewal sweep. Used by actions/leasing.ts and the lease cron.
  */
+import { auditFacts } from "@/lib/audit";
+import { systemEntry } from "@/lib/audit-server";
 import { randomBytes } from "crypto";
 import { prisma, type Prisma } from "@srmall/database";
 import { logPayment, type Actor } from "@/lib/payments-server";
 import { ensureRentDrafts, paymentStaffIds, removalHold } from "@/lib/rent-bills-server";
 import { OPEN_BILL, sameDay } from "@/lib/rent-bills";
+import { sendContractReminders } from "@/lib/contracts-server";
 import { notify } from "@/lib/notify";
 import { formatPHDate } from "@/lib/ph-date";
 import {
@@ -112,14 +115,19 @@ export async function sendInvoiceNotice(userId: string, inv: { invoiceNumber: st
   try {
     const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true } });
     if (!user?.email) return;
-    const [{ sendGmail }, { buildNotificationEmail, buildNotificationText }, { emailBaseUrl }] = await Promise.all([
-      import("@/lib/gmail"),
-      import("@/lib/email-template"),
-      import("@/utils/get-base-url"),
-    ]);
-    const base = emailBaseUrl();
-    const email = { eyebrow: "E-invoice", title, message, link: `${base}${link}`, ctaLabel: "View e-invoice", siteUrl: base };
-    await sendGmail({ to: user.email, subject: title, html: buildNotificationEmail(email), text: buildNotificationText(email) });
+    const { sendMallEmail } = await import("@/lib/mall-email");
+    await sendMallEmail(user.email, title, {
+      eyebrow: "E-invoice",
+      title: "Your payment was received",
+      message: "Your e-invoice is ready to download.",
+      details: [
+        ["E-invoice", inv.invoiceNumber],
+        ["Unit", unitId],
+        ["Amount", peso(inv.amount)],
+      ],
+      link,
+      ctaLabel: "View e-invoice",
+    });
   } catch (e) {
     console.error("[leasing] invoice email failed:", e);
   }
@@ -152,17 +160,41 @@ export async function syncTenantUnit(tx: Tx, tenantId: string) {
  * quietly so the renewal sweep never chases or removes them.
  */
 export async function reconcileLeases() {
-  return prisma.$executeRawUnsafe(`
-    UPDATE "Lease" l SET "status" = 'ENDED', "endedAt" = NOW(), "updatedAt" = NOW(),
-           "endReason" = 'Space released outside Leasing'
-      FROM "Tenant" t
-     WHERE l."tenantId" = t."id" AND l."status" = 'ACTIVE'
-       AND (t."status" IN ('PAST', 'REJECTED', 'REMOVED')
-            OR NOT EXISTS (SELECT 1 FROM "AreaSlot" s WHERE s."unit_id" = l."unitId" AND s."status" = 'OCCUPIED'))`);
+  return prisma.$transaction(async (tx) => {
+    const ended = await tx.$queryRawUnsafe<{ id: string; unitId: string; shopName: string | null }[]>(`
+      UPDATE "Lease" l SET "status" = 'ENDED', "endedAt" = NOW(), "updatedAt" = NOW(),
+             "endReason" = '${RELEASED_OUTSIDE}'
+        FROM "Tenant" t
+       WHERE l."tenantId" = t."id" AND l."status" = 'ACTIVE'
+         AND (t."status" IN ('PAST', 'REJECTED', 'REMOVED')
+              OR NOT EXISTS (SELECT 1 FROM "AreaSlot" s WHERE s."unit_id" = l."unitId" AND s."status" = 'OCCUPIED'))
+      RETURNING l."id", l."unitId", t."shopName"`);
+    if (ended.length) {
+      await tx.auditLog.createMany({
+        data: ended.map((l) =>
+          systemEntry({
+            area: "LEASES",
+            action: "ENDED",
+            targetId: l.id,
+            summary: `Ended the lease of ${l.shopName || "New shop"} (Unit ${l.unitId}) automatically`,
+            reason: RELEASED_OUTSIDE,
+          }),
+        ),
+      });
+    }
+    return ended.length;
+  });
 }
 
+const RELEASED_OUTSIDE = "Space released outside Leasing";
+
 /** End a lease and free its space. Returns false if it was already ended. */
-export async function endLease(leaseId: string, reason: string) {
+export async function endLease(
+  leaseId: string,
+  reason: string,
+  /** The audit log entry written with it. */
+  audit?: Prisma.AuditLogCreateInput,
+) {
   return prisma.$transaction(async (tx) => {
     const ended = await tx.lease.updateMany({
       where: { id: leaseId, status: "ACTIVE" },
@@ -175,6 +207,7 @@ export async function endLease(leaseId: string, reason: string) {
       data: { status: "AVAILABLE", tenant_id: null },
     });
     await syncTenantUnit(tx, lease.tenantId);
+    if (audit) await tx.auditLog.create({ data: audit });
     return true;
   });
 }
@@ -223,7 +256,18 @@ export async function runRenewalSweep(now: Date = new Date()) {
       continue;
     } else if (days < -s.graceDays) {
       // Grace is over: remove the tenant from the space.
-      if (await endLease(lease.id, NON_PAYMENT_END)) {
+      const entry = systemEntry({
+        area: "LEASES",
+        action: "ENDED",
+        targetId: lease.id,
+        summary: `Ended the lease of ${who} automatically`,
+        changes: auditFacts("before", [
+          ["Monthly rent", peso(lease.monthlyRent)],
+          ["Paid through", due],
+        ]),
+        reason: NON_PAYMENT_END,
+      });
+      if (await endLease(lease.id, NON_PAYMENT_END, entry)) {
         out.removed++;
         await notify("EXPIRING_CONTRACTS", {
           recipients: [lease.tenant.userId],
@@ -299,6 +343,9 @@ export async function runRenewalSweep(now: Date = new Date()) {
     }
     out.notices++;
   }
+
+  // A failure here must not undo or hide the rent work above.
+  await sendContractReminders(now).catch((e) => console.error("[leasing] contract reminders failed:", e));
 
   // Remind the accountant about drafts nobody has reviewed. Never sent for them.
   const waiting = await prisma.rentDraft.count({ where: { status: "PENDING", lease: { status: "ACTIVE" } } });

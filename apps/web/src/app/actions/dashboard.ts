@@ -1,6 +1,8 @@
 "use server";
 
 import { requireStaffAny } from "@/lib/action-guard";
+import { addDays, addMonths, daysUntil, isOverdueBill } from "@/lib/leasing";
+import { phDayStart, toPHDateInput } from "@/lib/ph-date";
 import { prisma } from "@srmall/database";
 
 export async function getRecentActivity(limit = 10) {
@@ -147,8 +149,9 @@ import {
 } from "@/lib/reservation-window";
 const LEASE_LOOKAHEAD_DAYS = 60;
 
+/** The Philippine month, "2026-11", whatever time zone the server runs in. */
 function monthKey(date: Date) {
-  return `${date.getFullYear()}-${date.getMonth()}`;
+  return toPHDateInput(date).slice(0, 7);
 }
 
 function percentChange(current: number, previous: number) {
@@ -168,9 +171,9 @@ function percentChange(current: number, previous: number) {
 export async function getAdminDashboardAction(adminUserId?: string) {
   try {
     await requireStaffAny("dashboard");
-    const { leaseEndDate, daysFromToday } = await import("@/lib/lease");
     const now = new Date();
     const reservationCutoff = new Date(now.getTime() - RESERVATION_WINDOW_MS);
+    const monthStart = phDayStart(`${monthKey(now)}-01`);
 
     const [
       invoices,
@@ -237,7 +240,7 @@ export async function getAdminDashboardAction(adminUserId?: string) {
                 (SELECT COUNT(*)::int FROM "User") AS "totalUsers",
                 (SELECT COUNT(*)::int FROM "User" WHERE "role" = 'CUSTOMER') AS "customerUsers",
                 (SELECT COUNT(*)::int FROM "User" WHERE "createdAt" >= $1) AS "newUsersThisMonth"`,
-        new Date(now.getFullYear(), now.getMonth(), 1),
+        monthStart,
       ),
       adminUserId
         ? prisma.user
@@ -272,23 +275,14 @@ export async function getAdminDashboardAction(adminUserId?: string) {
 
     // ── Money ────────────────────────────────────────────────────────────────
     const thisMonth = monthKey(now);
-    const lastMonth = monthKey(new Date(now.getFullYear(), now.getMonth() - 1, 1));
+    const lastMonth = monthKey(addMonths(monthStart, -1));
 
     let collectedThisMonth = 0;
     let collectedLastMonth = 0;
     // Same point last month (e.g. Oct 3 → Sep 1–3), so early-month trends
     // compare like with like instead of a few days against a whole month.
     let collectedLastMonthToDate = 0;
-    const lastMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-    const daysInLastMonth = new Date(now.getFullYear(), now.getMonth(), 0).getDate();
-    const lastMonthCutoff = new Date(
-      lastMonthStart.getFullYear(),
-      lastMonthStart.getMonth(),
-      Math.min(now.getDate(), daysInLastMonth),
-      now.getHours(),
-      now.getMinutes(),
-      now.getSeconds(),
-    );
+    const lastMonthCutoff = addMonths(now, -1);
     let billedThisMonth = 0;
     let outstanding = 0;
     let overdueAmount = 0;
@@ -310,8 +304,8 @@ export async function getAdminDashboardAction(adminUserId?: string) {
 
     // 12 monthly buckets, oldest → newest
     const buckets = Array.from({ length: 12 }, (_, i) => {
-      const d = new Date(now.getFullYear(), now.getMonth() - (11 - i), 1);
-      return { key: monthKey(d), label: MONTHS[d.getMonth()], billed: 0, collected: 0 };
+      const key = monthKey(addMonths(monthStart, i - 11));
+      return { key, label: MONTHS[Number(key.slice(5)) - 1], billed: 0, collected: 0 };
     });
     const bucketByKey = new Map(buckets.map((b) => [b.key, b]));
 
@@ -341,10 +335,7 @@ export async function getAdminDashboardAction(adminUserId?: string) {
       unpaidInvoices++;
       if (inv.status === "REVIEWING") awaitingVerification++;
 
-      const isOverdue =
-        inv.status === "OVERDUE" ||
-        (inv.status === "PENDING" && new Date(inv.dueDate) < now);
-      if (isOverdue) {
+      if (isOverdueBill(inv.status, inv.dueDate, now)) {
         overdueAmount += amount;
         overdueTenantIds.add(inv.tenantId);
         overdueInvoices.push({
@@ -354,7 +345,7 @@ export async function getAdminDashboardAction(adminUserId?: string) {
           amount,
           status: inv.status,
           dueDate: new Date(inv.dueDate).toISOString(),
-          daysLate: Math.max(0, -daysFromToday(new Date(inv.dueDate))),
+          daysLate: Math.max(0, -daysUntil(inv.dueDate, now)),
           shopName: inv.tenant?.shopName || "Unknown tenant",
           unitId: inv.tenant?.unitId || "",
           logoUrl: inv.tenant?.logoUrl || null,
@@ -378,16 +369,27 @@ export async function getAdminDashboardAction(adminUserId?: string) {
       (t) => monthKey(new Date(t.createdAt)) === thisMonth,
     ).length;
 
-    const leasesEnding = activeTenants
-      .map((t) => {
-        const end = leaseEndDate(new Date(t.createdAt));
+    // Contracts running out with no newer one after them.
+    const contracted = await prisma.lease.findMany({
+      where: { status: "ACTIVE", contracts: { some: { cancelledAt: null } } },
+      select: {
+        id: true,
+        unitId: true,
+        tenant: { select: { shopName: true, logoUrl: true } },
+        contracts: { where: { cancelledAt: null }, orderBy: { endDate: "desc" }, take: 1, select: { endDate: true } },
+      },
+    });
+    const leasesEnding = contracted
+      .map((l) => {
+        // The last day covered, not the day after it.
+        const end = addDays(l.contracts[0].endDate, -1);
         return {
-          id: t.id,
-          shopName: t.shopName,
-          unitId: t.unitId,
-          logoUrl: t.logoUrl,
+          id: l.id,
+          shopName: l.tenant.shopName,
+          unitId: l.unitId,
+          logoUrl: l.tenant.logoUrl,
           endDate: end.toISOString(),
-          daysLeft: daysFromToday(end),
+          daysLeft: daysUntil(end, now),
         };
       })
       .filter((l) => l.daysLeft <= LEASE_LOOKAHEAD_DAYS)

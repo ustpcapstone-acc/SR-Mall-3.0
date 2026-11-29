@@ -13,6 +13,7 @@ import {
 import { STAGE_LABEL, TERM_CHOICES, peso } from "@/lib/leasing";
 import { formatPHDate } from "@/lib/ph-date";
 import { DialogHeader, InvoiceButton, StatusText } from "@/components/leasing/shared";
+import { ContractButton } from "@/components/leasing/contract-dialog";
 import { useFloors } from "@/lib/use-floors";
 import { useDraft } from "@/lib/drafts/use-draft";
 import { DraftNote } from "@/components/drafts/draft-note";
@@ -132,15 +133,18 @@ export default function RentASpacePage() {
                   <div className="mt-4">
                     <Banner
                       variant="error"
-                      description={`Rent was due ${formatPHDate(l.endDate)}. Pay at the management office by ${formatPHDate(l.graceEnds)} to keep this space.`}
+                      description={`Rent was due ${formatPHDate(l.endDate)}. Pay by ${formatPHDate(l.graceEnds)}, online under Payments or at the management office, to keep this space.`}
                     />
                   </div>
                 )}
                 {l.stage === "UPCOMING" && (
                   <p className="mt-4 text-sm text-kumo-subtle">
-                    Renew by paying at the management office on or before {formatPHDate(l.endDate)}.
+                    Renew on or before {formatPHDate(l.endDate)}: pay online under Payments or at the management office.
                   </p>
                 )}
+                <div className="mt-4 flex justify-end">
+                  <ContractButton leaseId={l.id} label="My contract" />
+                </div>
               </li>
             ))}
           </ul>

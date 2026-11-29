@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import { skipDuplicateCron } from "@/lib/cron-guard";
 import { prisma } from "@srmall/database";
-import { emailBaseUrl } from "@/utils/get-base-url";
+import { sendMallEmail } from "@/lib/mall-email";
+import { signalChat } from "@/lib/chat-signal";
+import { peso } from "@/lib/leasing";
+import { formatPHDate } from "@/lib/ph-date";
 import { notify, resolveChannels } from "@/lib/notify";
 
 export async function GET(req: Request) {
@@ -55,12 +58,12 @@ export async function GET(req: Request) {
 
       if (diffDays === 10 || diffDays === 5 || diffDays === 3 || diffDays === 1) {
         reminderType = `REMINDER_${diffDays}_DAYS`;
-        emailSubject = `Reminder: Monthly Bill Due in ${diffDays} Day${diffDays > 1 ? "s" : ""}`;
-        messageContent = `Hello ${invoice.tenant.user.name || "Sir/Ma'am"}, please don't forget your balance of ₱${invoice.amount} for the month of ${invoice.month}. It is due on ${dueDate.toLocaleDateString()}.`;
+        emailSubject = `Your bill is due in ${diffDays} day${diffDays > 1 ? "s" : ""}`;
+        messageContent = `Hello ${invoice.tenant.user.name || "Sir/Ma'am"}, please don't forget your balance of ${peso(invoice.amount)} for ${invoice.month}. It is due on ${formatPHDate(invoice.dueDate)}.`;
       } else if (diffDays === -1) {
         reminderType = "OVERDUE_WARNING";
-        emailSubject = `URGENT WARNING: Payment Overdue`;
-        messageContent = `Hello ${invoice.tenant.user.name || "Sir/Ma'am"}, your payment of ₱${invoice.amount} for the month of ${invoice.month} is currently DELAYED by 1 day. Please settle your balance immediately to avoid penalties.`;
+        emailSubject = "Your payment is overdue";
+        messageContent = `Hello ${invoice.tenant.user.name || "Sir/Ma'am"}, your payment of ${peso(invoice.amount)} for ${invoice.month} is 1 day late. Please settle your balance as soon as you can.`;
       } else {
         // Not a target day, skip
         continue;
@@ -104,13 +107,14 @@ export async function GET(req: Request) {
             });
           }
 
-          await prisma.message.create({
+          const message = await prisma.message.create({
             data: {
               content: messageContent,
               conversationId: conversation.id,
               senderId: admin.id,
             },
           });
+          await signalChat({ id: message.id, conversationId: message.conversationId });
           chatsSent++;
         }
       } catch (err) {
@@ -128,26 +132,17 @@ export async function GET(req: Request) {
 
       if (tenantEmail && wantsEmail) {
         try {
-          const { sendGmail } = await import("@/lib/gmail");
-          await sendGmail({
-            to: tenantEmail,
-            subject: emailSubject,
-            html: `
-              <div style="font-family: sans-serif; padding: 20px; border: 1px solid #eee; border-radius: 10px; max-width: 600px;">
-                <h2 style="color: ${diffDays < 0 ? "#be1e2d" : "#0f172a"};">SR Mall Billing System</h2>
-                <p style="font-size: 16px; color: #334155;">Hello <strong>${invoice.tenant.user.name || "Merchant"}</strong>,</p>
-                <div style="background-color: ${diffDays < 0 ? "#fff1f2" : "#f8fafc"}; border-left: 4px solid ${diffDays < 0 ? "#be1e2d" : "#3b82f6"}; padding: 16px; margin: 20px 0;">
-                  <p style="margin: 0; font-size: 15px;">${messageContent}</p>
-                </div>
-                <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;" />
-                <p><strong>Invoice Number:</strong> ${invoice.invoiceNumber}</p>
-                <p><strong>Amount Due:</strong> ₱${invoice.amount}</p>
-                <p><strong>Due Date:</strong> ${dueDate.toLocaleDateString()}</p>
-                <div style="text-align: center; margin-top: 25px;">
-                  <a href="${emailBaseUrl()}/tenantdashboard/payments" style="display: inline-block; padding: 12px 25px; background-color: #be1e2d; color: white; text-decoration: none; border-radius: 6px; font-weight: bold;">Pay Now</a>
-                </div>
-              </div>
-            `,
+          await sendMallEmail(tenantEmail, emailSubject, {
+            eyebrow: isOverdue ? "Overdue bill" : "Bill reminder",
+            title: isOverdue ? "Your payment is overdue" : `Your bill is due in ${diffDays} day${diffDays > 1 ? "s" : ""}`,
+            message: messageContent,
+            details: [
+              ["Bill", invoice.invoiceNumber],
+              ["Amount due", peso(invoice.amount)],
+              ["Due date", formatPHDate(invoice.dueDate)],
+            ],
+            link: "/tenantdashboard/payments",
+            ctaLabel: "View my bill",
           });
           emailsSent++;
         } catch (err) {

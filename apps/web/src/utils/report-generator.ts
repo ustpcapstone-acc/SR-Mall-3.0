@@ -2,6 +2,7 @@ import { formatPHDate } from "@/lib/ph-date";
 import type { ReportStatus } from "@/lib/leasing";
 import { NO_METHOD, sumAmounts, totalsByMethod, type CollectionReport } from "@/lib/collections";
 import { phDayStart } from "@/lib/ph-date";
+import { reportMonths, reportNames, reportTotals, type TenantReport } from "@/lib/tenant-report";
 import { periodLabel, periodStatus, periodTotals, sortPeriodRows, type PeriodReport } from "@/lib/period-report";
 
 /**
@@ -127,20 +128,19 @@ export const generateTenantReceiptPDF = async (
   doc.save(`SR-Receipt-${orNumber}.pdf`);
 };
 
-export const generateTenantPDF = async (
-  data: any[],
-  reportTitle?: string,
-  filename?: string,
-) => {
+/**
+ * Monthly, yearly, all-time and single tenant reports: totals, the tenants by
+ * floor from A to Z, a month by month summary, then every payment and bill.
+ */
+export const generateTenantPDF = async (report: TenantReport) => {
   if (typeof window === "undefined") return;
 
   const { jsPDF } = await import("jspdf");
   const { default: autoTable } = await import("jspdf-autotable");
 
-  const doc = new jsPDF("l", "mm", "a4"); // Use Landscape for more columns
-  const timestamp = new Date().toLocaleString();
+  const doc = new jsPDF("l", "mm", "a4");
+  const names = reportNames(report);
 
-  // 1. Report Header
   try {
     const logoBase64 = await getBase64ImageFromURL(LOGO_URL);
     doc.addImage(logoBase64, "JPEG", 14, 10, 15, 15);
@@ -149,159 +149,172 @@ export const generateTenantPDF = async (
     doc.rect(14, 10, 15, 15, "F");
   }
 
-  doc.setTextColor(190, 30, 45); // Crimson
+  doc.setTextColor(190, 30, 45);
   doc.setFontSize(20);
   doc.setFont("helvetica", "bold");
-  doc.text("SR-MANAGE", 32, 22);
+  doc.text("SR-MANAGE", 32, 20);
 
   doc.setTextColor(40, 40, 40);
-  doc.setFontSize(22);
-  doc.text(reportTitle || "Official Tenant Summary Report", 14, 40);
+  doc.setFontSize(18);
+  doc.text(names.title, 14, 37);
 
   doc.setFontSize(10);
   doc.setFont("helvetica", "normal");
-  doc.text(`Generated on: ${timestamp}`, 14, 48);
-  doc.text(
-    "Confidential Administrative Document - Tenant Intelligence Suite",
-    14,
-    53,
-  );
+  doc.text(`Period: ${names.period}`, 14, 45);
+  doc.text("Paid bills are counted on the date paid, unpaid bills on their due date. Cancelled bills are left out.", 14, 50);
+  doc.text("Unit, monthly rent and paid through date are as of today. Confidential.", 14, 55);
+  doc.text(`Generated on: ${formatPHDate(new Date())}`, 283, 45, { align: "right" });
 
-  // 2. Summary Statistics
-  const totalTenants = data.length;
-  const totalSQM = data.reduce((sum, t) => sum + (t.sqmSize || 0), 0);
-  const totalMonthlyRent = data.reduce(
-    (sum, t) => sum + (t.monthlyRent || 0),
-    0,
-  );
-  const totalBalance = data.reduce((sum, t) => sum + (t.balance || 0), 0);
-
+  const totals = reportTotals(report);
+  const boxes: [string, string, string][] = [
+    ["TENANTS LISTED", `${totals.tenants}`, `${totals.active} active`],
+    ["OCCUPIED AREA", `${totals.sqm.toLocaleString("en-PH", { maximumFractionDigits: 1 })} sqm`, "of the tenants listed"],
+    ["MONTHLY RENT", pesos(totals.monthlyRent), "per month, as of today"],
+    ["PAID", pesos(totals.paid.amount), `${totals.paid.count} payment${totals.paid.count === 1 ? "" : "s"}`],
+    ["NOT YET PAID", pesos(totals.unpaid.amount), `${totals.unpaid.count} bill${totals.unpaid.count === 1 ? "" : "s"}`],
+  ];
   doc.setFillColor(245, 245, 245);
-  doc.rect(14, 60, 270, 25, "F");
+  doc.rect(14, 60, 269, 24, "F");
+  boxes.forEach(([label, value, hint], i) => {
+    const x = 19 + i * 53.5;
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8);
+    doc.setTextColor(100, 100, 100);
+    doc.text(label, x, 67);
+    doc.setFontSize(12);
+    doc.setTextColor(190, 30, 45);
+    doc.text(value, x, 74);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8);
+    doc.setTextColor(100, 100, 100);
+    doc.text(hint, x, 80);
+  });
 
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(9);
-  doc.setTextColor(100, 100, 100);
-  doc.text("ACTIVE TENANTS", 20, 70);
-  doc.text("OCCUPIED AREA", 70, 70);
-  doc.text("MONTHLY REVENUE", 130, 70);
-  doc.text("TOTAL OUTSTANDING", 200, 70);
+  const red: [number, number, number] = [190, 30, 45];
+  const green: [number, number, number] = [4, 120, 87];
+  const shared = {
+    headStyles: { fillColor: red, textColor: [255, 255, 255] as [number, number, number], fontStyle: "bold" as const },
+    footStyles: { fillColor: [235, 235, 235] as [number, number, number], textColor: [40, 40, 40] as [number, number, number], fontStyle: "bold" as const },
+    styles: { fontSize: 7.5, cellPadding: 2, valign: "middle" as const },
+    // A row is never cut across two pages.
+    rowPageBreak: "avoid" as const,
+    showFoot: "lastPage" as const,
+  };
+  /** Money columns line up on the right, headings and totals included. */
+  const alignRight = (cell: any, columns: number[]) => {
+    if (columns.includes(cell.column.index)) cell.cell.styles.halign = "right";
+  };
 
-  doc.setFontSize(14);
-  doc.setTextColor(190, 30, 45);
-  doc.text(totalTenants.toString(), 20, 80);
-  doc.text(`${totalSQM.toFixed(1)} m²`, 70, 80);
-  doc.text(`PHP ${totalMonthlyRent.toLocaleString()}`, 130, 80);
-  doc.text(`PHP ${totalBalance.toLocaleString()}`, 200, 80);
+  const after = () => (doc as any).lastAutoTable.finalY as number;
+  /** A section heading, moved to a new page when there is no room under it. */
+  const section = (title: string, y: number) => {
+    if (y > 170) {
+      doc.addPage();
+      y = 18;
+    }
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(12);
+    doc.setTextColor(40, 40, 40);
+    doc.text(title, 14, y);
+    return y + 4;
+  };
 
-  // 3. The Main Table
-  const tableRows = data.map((t) => [
-    t.lastReceiptNo ? `${t.shopName}\n(Rec: ${t.lastReceiptNo.replace("#INV-", "")})` : t.shopName,
-    t.tenantOwner || "N/A",
-    t.category || "Retail",
-    t.unitId,
-    `PHP ${Number(t.monthlyRent).toLocaleString()}`,
-    `PHP ${Number(t.balance).toLocaleString()}`,
-    t.status || "PENDING",
-    t.nextDueDate
-      ? new Date(t.nextDueDate).toLocaleDateString("en-US", {
-          year: "numeric",
-          month: "short",
-          day: "numeric",
-        })
-      : "N/A",
-    t.leaseExpiryDate
-      ? new Date(t.leaseExpiryDate).toLocaleDateString("en-US", {
-          year: "numeric",
-          month: "short",
-          day: "numeric",
-        })
-      : "No lease",
-  ]);
-
+  // Tenants, under a heading for each floor.
+  const tenantRows: any[] = [];
+  report.tenants.forEach((t, i) => {
+    if (i === 0 || t.floor !== report.tenants[i - 1].floor) {
+      tenantRows.push([{ content: t.floor, colSpan: 11, styles: { fillColor: [253, 236, 238], fontStyle: "bold" } }]);
+    }
+    tenantRows.push([
+      String(i + 1),
+      t.accountStatus === "ACTIVE" ? t.shopName : `${t.shopName}\n(${t.accountStatus.toLowerCase()})`,
+      t.owner,
+      t.category,
+      t.unit,
+      pesos(t.monthlyRent),
+      pesos(t.paid),
+      pesos(t.unpaid),
+      t.standing,
+      t.unpaidSince ? formatPHDate(t.unpaidSince) : "-",
+      t.paidThrough ? formatPHDate(t.paidThrough) : "No lease",
+    ]);
+  });
   autoTable(doc, {
-    startY: 95,
-    head: [
-      [
-        "Shop Name",
-        "Owner",
-        "Category",
-        "Unit",
-        "Monthly Rent",
-        "Balance",
-        "Status",
-        "Due Date",
-        "Lease Expiry",
-      ],
-    ],
-    body: tableRows,
-    headStyles: {
-      fillColor: [190, 30, 45],
-      textColor: [255, 255, 255],
-      fontSize: 9,
-      fontStyle: "bold",
-    },
-    alternateRowStyles: {
-      fillColor: [248, 248, 248],
-    },
-    didParseCell: (dataCell) => {
-      // Expiry Date Warning
-      if (dataCell.section === "body" && dataCell.column.index === 7) {
-        const expiryDateStr = dataCell.cell.raw as string;
-        const expiryDate = new Date(expiryDateStr);
-        const today = new Date();
-        const diffDays = Math.ceil(
-          (expiryDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24),
-        );
-
-        if (diffDays <= 30 && diffDays >= 0) {
-          dataCell.cell.styles.fillColor = [255, 230, 230];
-          dataCell.cell.styles.textColor = [190, 30, 45];
-          dataCell.cell.styles.fontStyle = "bold";
-        }
+    ...shared,
+    startY: section("Tenants, by floor and shop name", 93),
+    head: [["No.", "Shop name", "Owner", "Category", "Unit", "Monthly rent", "Paid", "Not yet paid", "Payment status", "Unpaid since", "Paid through"]],
+    body: tenantRows.length ? tenantRows : [[{ content: "No tenants in this period.", colSpan: 11 }]],
+    foot: [[{ content: "Total", colSpan: 5 }, pesos(totals.monthlyRent), pesos(totals.paid.amount), pesos(totals.unpaid.amount), "", "", ""]],
+    columnStyles: { 0: { cellWidth: 9 }, 1: { fontStyle: "bold", cellWidth: 36 }, 2: { cellWidth: 30 } },
+    didParseCell: (cell) => {
+      alignRight(cell, [5, 6, 7]);
+      if (cell.section === "foot" && cell.column.index === 0) cell.cell.styles.halign = "left";
+      if (cell.section !== "body") return;
+      if (cell.column.index === 8) {
+        if (cell.cell.raw === "Paid") cell.cell.styles.textColor = green;
+        if (cell.cell.raw === "Overdue" || cell.cell.raw === "Rejected") cell.cell.styles.textColor = red;
       }
-      // Status Coloring
-      if (dataCell.section === "body" && dataCell.column.index === 5) {
-        const status = dataCell.cell.raw as string;
-        if (status === "OVERDUE") {
-          dataCell.cell.styles.textColor = [190, 30, 45];
-          dataCell.cell.styles.fontStyle = "bold";
-        } else if (status === "PAID") {
-          dataCell.cell.styles.textColor = [16, 185, 129];
-          dataCell.cell.styles.fontStyle = "bold";
-        }
-      }
-    },
-    styles: {
-      fontSize: 8,
-      cellPadding: 3,
-      valign: "middle",
-    },
-    columnStyles: {
-      0: { fontStyle: "bold", cellWidth: 40 },
-      3: { halign: "right" },
-      4: { halign: "right", fontStyle: "bold" },
-      5: { halign: "center" },
     },
   });
 
-  const pageCount = doc.getNumberOfPages();
-  for (let i = 1; i <= pageCount; i++) {
-    doc.setPage(i);
-    doc.setFontSize(8);
-    doc.setTextColor(150, 150, 150);
-    doc.text(`Page ${i} of ${pageCount}`, 14, 200);
-    doc.text(
-      "SR-Mall Property Management - Official Intelligence Report",
-      200,
-      200,
-    );
+  // Month by month, for reports that cover more than one month.
+  if (report.filter.month === undefined) {
+    const months = reportMonths(report);
+    if (months.length) {
+      autoTable(doc, {
+        ...shared,
+        startY: section("By month", after() + 10),
+        head: [["Month", "Payments", "Paid", "Unpaid bills", "Not yet paid"]],
+        body: months.map((m) => [m.label, String(m.paid.count), pesos(m.paid.amount), String(m.unpaid.count), pesos(m.unpaid.amount)]),
+        foot: [["Total", String(totals.paid.count), pesos(totals.paid.amount), String(totals.unpaid.count), pesos(totals.unpaid.amount)]],
+        tableWidth: 180,
+        didParseCell: (cell) => alignRight(cell, [1, 2, 3, 4]),
+      });
+    }
   }
 
-  doc.save(
-    filename ||
-      `Tenant_Intelligence_Report_${new Date().toISOString().split("T")[0]}.pdf`,
-  );
+  autoTable(doc, {
+    ...shared,
+    startY: section("Payments and bills", after() + 10),
+    head: [["Invoice", "Shop", "Date paid", "Unit", "For", "Due date", "Method and reference", "Status", "Amount"]],
+    body: report.payments.length
+      ? report.payments.map((p) => [
+          p.invoiceNumber,
+          p.shopName,
+          p.paidAt ? formatPHDate(p.paidAt) : "-",
+          p.unitId || "-",
+          p.billedFor,
+          formatPHDate(p.dueDate),
+          [p.method, p.referenceNo && `Ref ${p.referenceNo}`].filter(Boolean).join("\n") || "-",
+          PAYMENT_STATUS[p.status],
+          pesos(p.amount),
+        ])
+      : [[{ content: "No payments or bills in this period.", colSpan: 9 }]],
+    foot: [
+      [{ content: `Paid (${totals.paid.count})`, colSpan: 8 }, pesos(totals.paid.amount)],
+      [{ content: `Not yet paid (${totals.unpaid.count})`, colSpan: 8 }, pesos(totals.unpaid.amount)],
+    ],
+    alternateRowStyles: { fillColor: [248, 248, 248] },
+    columnStyles: { 1: { cellWidth: 45 } },
+    didParseCell: (cell) => {
+      alignRight(cell, [8]);
+      if (cell.section !== "body" || cell.column.index !== 7) return;
+      if (cell.cell.raw === "Paid") cell.cell.styles.textColor = green;
+      if (cell.cell.raw === "Overdue" || cell.cell.raw === "Rejected") cell.cell.styles.textColor = red;
+    },
+  });
+
+  const pages = doc.getNumberOfPages();
+  for (let page = 1; page <= pages; page++) {
+    doc.setPage(page);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8);
+    doc.setTextColor(150, 150, 150);
+    doc.text(`Page ${page} of ${pages}`, 14, 202);
+    doc.text("SR Mall Property Management", 283, 202, { align: "right" });
+  }
+
+  doc.save(names.file);
 };
 
 export const generateVoucherPDF = async (data: {

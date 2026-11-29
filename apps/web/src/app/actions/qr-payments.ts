@@ -1,5 +1,7 @@
 "use server";
 
+import { auditChanges } from "@/lib/audit";
+import { audited } from "@/lib/audit-server";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@srmall/database";
 import { requireAccount, requireStaffAny } from "@/lib/action-guard";
@@ -34,11 +36,22 @@ export async function saveQrPaymentsAction(items: QrPayment[]): Promise<{ succes
     if (typeof checked === "string") return { success: false, error: checked };
     const by = await staffActor(staff.id);
     const qrPayments = { items: checked, updatedAt: new Date().toISOString(), updatedBy: by.name };
-    await prisma.leaseSettings.upsert({
-      where: { id: "singleton" },
-      update: { qrPayments },
-      create: { id: "singleton", qrPayments },
-    });
+    const saved = await prisma.leaseSettings.findUnique({ where: { id: "singleton" }, select: { qrPayments: true } });
+    const ways = (list: QrPayment[]) => list.map((q) => `${q.method}, ${q.accountName}, ${q.accountNumber}`);
+    await audited(
+      staff.id,
+      {
+        area: "PAYMENTS",
+        action: "CHANGED",
+        summary: "Changed the payment QR codes",
+        changes: auditChanges([["Ways to pay", ways(parseQrPayments(saved?.qrPayments).items), ways(checked)]]),
+      },
+      prisma.leaseSettings.upsert({
+        where: { id: "singleton" },
+        update: { qrPayments },
+        create: { id: "singleton", qrPayments },
+      }),
+    );
     revalidatePath("/tenantdashboard/payments");
     return { success: true };
   } catch (e) {

@@ -31,6 +31,16 @@ export type QrPaymentList = {
 /** After a proof is rejected, how long a late lease is kept so it can be sent again. */
 export const RESEND_DAYS = 3;
 
+/** What a tenant agrees to before sending a proof of payment. */
+export const PROOF_TERMS = [
+  "Your receipt must be clear and show the amount, date and reference number.",
+  "The amount must match your bill.",
+  "If your receipt is not accurate, your payment will be rejected. You will see the reason on your bill.",
+  "You can pay again: send a new receipt for the same bill. If your money already arrived, do not send money twice.",
+  `If your rent is already late, send the new receipt within ${RESEND_DAYS} days to keep your space.`,
+  "Your bill is paid only after the mall office approves your receipt.",
+];
+
 export const REJECT_REASONS = [
   "Wrong picture.",
   "The picture is not clear.",

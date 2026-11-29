@@ -86,7 +86,7 @@ export function TenantHistory() {
 
   const search = useDebounced(query.trim());
   const [page, setPage] = usePageFor(search, reason, year);
-  const { data, error, loading, reload } = useServerData({ search, reason, year, page }, getPastTenantsAction);
+  const { data, error, loading, reload } = useServerData({ search, reason, year, page }, getPastTenantsAction, null, { live: true });
   const rows: TenantHistoryRow[] = data?.rows ?? [];
   const everyone = data?.all ?? 0;
   const years = data?.years ?? [];

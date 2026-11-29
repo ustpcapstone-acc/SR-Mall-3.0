@@ -1,5 +1,6 @@
 "use server";
 
+import { recordAudit } from "@/lib/audit-server";
 import { requireStaff } from "@/lib/auth-server";
 import { prisma } from "@srmall/database";
 
@@ -9,12 +10,16 @@ import { prisma } from "@srmall/database";
  */
 export async function fixUserRolesAction() {
   try {
-    await requireStaff("users");
+    const staff = await requireStaff("users");
     // Update all users with 'USER' role to 'CUSTOMER'
     const result = await prisma.user.updateMany({
       where: { role: "USER" },
       data: { role: "CUSTOMER" },
     });
+
+    if (result.count) {
+      await recordAudit(staff.id, { area: "USERS", action: "CHANGED", summary: `Changed ${result.count} accounts from USER to CUSTOMER` });
+    }
 
     return {
       success: true,

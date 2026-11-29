@@ -100,8 +100,8 @@ export async function notifyChatMessage(opts: {
       shopId,
       title: `New message from ${opts.senderName}`,
       message,
-      // Email: "💬 Demo Shop sent you a message" + the message quoted, "Reply to message" button.
-      subject: `💬 ${opts.senderName} sent you a message`,
+      // Email: "Demo Shop sent you a message" + the message quoted, "Reply to message" button.
+      subject: `${opts.senderName} sent you a message`,
       emailMessage: `You have a new message on SR Mall. Open the chat to read the whole conversation and reply.`,
       quote: { author: opts.senderName, text: opts.excerpt },
       ctaLabel: "Reply to message",

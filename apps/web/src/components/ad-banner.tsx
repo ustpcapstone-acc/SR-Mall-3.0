@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { Search, X, Navigation, Tag } from "lucide-react";
 import Link from "next/link";
-import { optimizedImage } from "@/lib/media";
+import { optimizedImage, realPicture } from "@/lib/media";
 
 // Default SR-MANAGE Ad when nothing is live
 const DEFAULT_AD = {
@@ -259,7 +259,13 @@ export const AdBanner = ({
                           .map((s: any) => (
                             <Link key={s.id} href={`/shop/${s.id}`} className="flex items-center gap-3 p-2 hover:bg-kumo-tint rounded-xl transition-all group/item">
                               <div className="w-8 h-8 rounded-lg bg-kumo-recessed overflow-hidden shrink-0">
-                                <img src={s.logo_url || "/images/logo/logoshop.jpg"} className="w-full h-full object-cover" alt="" />
+                                {realPicture(s.logo_url) ? (
+                                  <img src={optimizedImage(s.logo_url, 160)} className="w-full h-full object-cover" alt="" />
+                                ) : (
+                                  <span aria-hidden className="flex h-full w-full items-center justify-center text-xs font-semibold text-kumo-subtle">
+                                    {s.shop_name.trim().charAt(0).toUpperCase() || "?"}
+                                  </span>
+                                )}
                               </div>
                               <div className="flex-1 min-w-0">
                                 <p className="text-xs font-semibold text-kumo-default truncate">{s.shop_name}</p>

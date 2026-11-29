@@ -1,10 +1,14 @@
 "use server";
 
+import { auditChanges, auditFacts } from "@/lib/audit";
+import { auditEntry, audited, systemEntry } from "@/lib/audit-server";
+import { formatPHDate } from "@/lib/ph-date";
 import { requireSelf, requireStaffAny } from "@/lib/action-guard";
 import { prisma } from "@srmall/database";
-import { emailBaseUrl } from "@/utils/get-base-url";
 import { safeUserSelect } from "@/lib/user-select";
+import { signalChat } from "@/lib/chat-signal";
 import { revalidatePath } from "next/cache";
+import { cleanCategory } from "@/lib/shop-categories";
 
 export async function submitInquiryAction(data: {
   userId: string;
@@ -20,7 +24,7 @@ export async function submitInquiryAction(data: {
     const inquiry = await prisma.eventInquiry.create({
       data: {
         userId: data.userId,
-        eventType: data.eventType,
+        eventType: cleanCategory(data.eventType, "Others"),
         eventDate: data.eventDate,
         eventTime: data.eventTime,
         message: data.message,
@@ -72,23 +76,18 @@ export async function submitInquiryAction(data: {
     // Transactional confirmation to the person who submitted the inquiry
     if (user && user.email) {
       try {
-        const { sendGmail } = await import("@/lib/gmail");
-        await sendGmail({
-          to: user.email,
-          subject: "Confirmation: Your SR Mall Strategic Inquiry",
-          html: `
-            <div style="font-family: sans-serif; padding: 20px; border: 1px solid #eee; border-radius: 10px;">
-              <h2 style="color: #be1e2d;">Inquiry Received</h2>
-              <p>Hello ${user.name || "Valued Merchant"},</p>
-              <p>Thank you for your interest in SR Mall. We have received your inquiry for a <strong>${data.eventType}</strong>.</p>
-              <hr />
-              <p><strong>Scheduled Date:</strong> ${new Date(data.eventDate).toLocaleDateString()}</p>
-              <p><strong>Scheduled Time:</strong> ${data.eventTime}</p>
-              <hr />
-              <p>Our leasing and events team will review your request and get back to you within 12-24 hours. You can monitor the status of your inquiry in your account dashboard.</p>
-              <a href="${emailBaseUrl()}/?recipient=admin" style="display: inline-block; padding: 10px 20px; background-color: #be1e2d; color: white; text-decoration: none; border-radius: 5px;">Open Messenger</a>
-            </div>
-          `,
+        const { sendMallEmail } = await import("@/lib/mall-email");
+        await sendMallEmail(user.email, "We received your event inquiry", {
+          eyebrow: "Event inquiry",
+          title: "We received your inquiry",
+          message: `Hello ${user.name || "there"}, the events team will review it and reply within 12 to 24 hours.`,
+          details: [
+            ["Event", data.eventType],
+            ["Date", formatPHDate(data.eventDate)],
+            ["Time", data.eventTime],
+          ],
+          link: "/?chat=open&recipient=admin",
+          ctaLabel: "Message the mall office",
         });
       } catch (err) {
         console.error("Failed to send User Gmail notification for inquiry:", err);
@@ -133,25 +132,35 @@ export async function updateInquiryStatusAction(
   feedback?: string,
 ) {
   try {
-    await requireStaffAny("bookings");
-    const inquiry = await prisma.eventInquiry.update({
+    const staff = await requireStaffAny("bookings");
+    const before = await prisma.eventInquiry.findUnique({
       where: { id },
-      data: { status },
-      include: { user: { select: safeUserSelect } },
+      select: { status: true, eventType: true, eventName: true, eventDate: true, user: { select: { name: true, email: true } } },
     });
+    // The 72 hour job rejects first and records it as the system, so nothing changes here for it.
+    const entry =
+      before && before.status !== status
+        ? await auditEntry(staff.id, {
+            area: "BOOKINGS",
+            action: status === "ACCEPTED" ? "APPROVED" : "REJECTED",
+            targetId: id,
+            summary: `${status === "ACCEPTED" ? "Approved" : "Rejected"} the event booking "${before.eventName || before.eventType}" of ${before.user?.name || before.user?.email || "a customer"}`,
+            changes: auditFacts("after", [["Event date", formatPHDate(before.eventDate)]]),
+            reason: feedback?.trim(),
+          })
+        : null;
+    const [inquiry] = await prisma.$transaction([
+      prisma.eventInquiry.update({
+        where: { id },
+        data: { status },
+        include: { user: { select: safeUserSelect } },
+      }),
+      ...(entry ? [prisma.auditLog.create({ data: entry })] : []),
+    ]);
 
-    // Create a message from Admin to User
-    let admin = await prisma.user.findFirst({ where: { role: "ADMIN" } });
-    if (!admin) {
-      admin = await prisma.user.create({
-        data: {
-          email: "jerickaradilla76@gmail.com",
-          password: "hash",
-          role: "ADMIN",
-          name: "Mall Admin",
-        },
-      });
-    }
+    // Create a message from Admin to User. With no admin account the chat message
+    // is skipped; the notice and email below still go out.
+    const admin = await prisma.user.findFirst({ where: { role: "ADMIN" } });
 
     if (admin && inquiry.user) {
       let conversation = await prisma.conversation.findFirst({
@@ -173,13 +182,14 @@ export async function updateInquiryStatusAction(
 
       const messageContent = `[Inquiry Status: ${status}] Your event: ${inquiry.eventType} on ${new Date(inquiry.eventDate).toLocaleDateString()} at ${inquiry.eventTime}. \n\n${feedback ? `Feedback from Admin: ${feedback}` : ""}`;
 
-      await prisma.message.create({
+      const message = await prisma.message.create({
         data: {
           content: messageContent,
           conversationId: conversation.id,
           senderId: admin.id,
         },
       });
+      await signalChat({ id: message.id, conversationId: message.conversationId });
     }
 
     // Bell notice for the customer (approved / declined / expired after 72h).
@@ -209,23 +219,23 @@ export async function updateInquiryStatusAction(
     // Gmail Notification to User about Approval/Rejection
     if (inquiry.user && inquiry.user.email) {
       try {
-        const { sendGmail } = await import("@/lib/gmail");
-        const isApproved = status === "ACCEPTED";
+        const { sendMallEmail } = await import("@/lib/mall-email");
         
-        await sendGmail({
-          to: inquiry.user.email,
-          subject: `Update on your SR Mall Inquiry: ${status}`,
-          html: `
-            <div style="font-family: sans-serif; padding: 20px; border: 1px solid #eee; border-radius: 10px;">
-              <h2 style="color: ${isApproved ? "#10b981" : "#be1e2d"};">Inquiry ${status}</h2>
-              <p>Hello ${inquiry.user.name || "Valued Merchant"},</p>
-              <p>Your inquiry for <strong>${inquiry.eventType}</strong> on ${new Date(inquiry.eventDate).toLocaleDateString()} has been <strong>${status.toLowerCase()}</strong> by the mall administration.</p>
-              ${feedback ? `<div style="background: #f8fafc; padding: 15px; border-radius: 8px; margin: 15px 0; border-left: 4px solid ${isApproved ? "#10b981" : "#be1e2d"};"><strong>Admin Feedback:</strong> ${feedback}</div>` : ""}
-              <hr />
-              <p>${isApproved ? "Our team will contact you shortly to finalize the details and logistics." : "If you have questions regarding this decision, please reach out to us via the mall messenger."}</p>
-              <a href="${emailBaseUrl()}/?recipient=admin" style="display: inline-block; padding: 10px 20px; background-color: #334155; color: white; text-decoration: none; border-radius: 5px;">View Message Thread</a>
-            </div>
-          `,
+        const approved = status === "ACCEPTED";
+        await sendMallEmail(inquiry.user.email, `Your event booking was ${approved ? "approved" : "declined"}`, {
+          eyebrow: "Event booking",
+          title: `Your event booking was ${approved ? "approved" : "declined"}`,
+          message: approved
+            ? "The mall office will contact you to arrange the details."
+            : "If you have questions about this decision, send the mall office a message.",
+          details: [
+            ["Event", inquiry.eventType],
+            ["Date", formatPHDate(inquiry.eventDate)],
+            ["Time", inquiry.eventTime],
+          ],
+          note: { label: "Note from the mall office", text: feedback },
+          link: "/?chat=open&recipient=admin",
+          ctaLabel: "Open the conversation",
         });
       } catch (err) {
         console.error("Failed to send status update email:", err);
@@ -274,6 +284,15 @@ export async function processExpiredEventBookingsAction() {
         data: { status: "REJECTED" },
       });
       if (flipped.count === 0) continue; // already decided by an admin
+      await prisma.auditLog.create({
+        data: systemEntry({
+          area: "BOOKINGS",
+          action: "REJECTED",
+          targetId: id,
+          summary: "Rejected an event booking automatically",
+          reason: AUTO_REJECT_REASON,
+        }),
+      });
 
       // Existing rejection flow: message thread + email, no new UI.
       await updateInquiryStatusAction(id, "REJECTED", AUTO_REJECT_REASON);
@@ -355,14 +374,13 @@ export async function updateInquiryImageAction(
   storageKey?: string,
 ) {
   try {
-    await requireStaffAny("bookings", "cms");
-    const inquiry = await prisma.eventInquiry.update({
-      where: { id },
-      data: {
-        imageUrl,
-        storageKey,
-      },
-    });
+    const staff = await requireStaffAny("bookings", "cms");
+    const before = await prisma.eventInquiry.findUnique({ where: { id }, select: { eventName: true, eventType: true } });
+    const inquiry = await audited(
+      staff.id,
+      { area: "BOOKINGS", action: "CHANGED", targetId: id, summary: `Changed the picture of the event "${before?.eventName || before?.eventType || "Untitled"}"` },
+      prisma.eventInquiry.update({ where: { id }, data: { imageUrl, storageKey } }),
+    );
     
     revalidatePath("/");
     return { success: true, data: inquiry };
@@ -385,12 +403,12 @@ export async function updateEventInfoAction(
   },
 ) {
   try {
-    await requireStaffAny("bookings", "cms");
+    const staff = await requireStaffAny("bookings", "cms");
     const patch: Record<string, any> = {};
     if (data.fbAccount !== undefined) patch.fbAccount = data.fbAccount;
     if (data.contactNumber !== undefined) patch.contactNumber = data.contactNumber;
     if (data.eventName !== undefined) patch.eventName = data.eventName;
-    if (data.eventType !== undefined) patch.eventType = data.eventType;
+    if (data.eventType !== undefined) patch.eventType = cleanCategory(data.eventType, "Others");
     if (data.eventTime !== undefined) patch.eventTime = data.eventTime;
     if (data.message !== undefined) patch.message = data.message;
     if (data.eventDate !== undefined) {
@@ -401,10 +419,31 @@ export async function updateEventInfoAction(
       patch.eventDate = nextDate;
     }
 
-    const inquiry = await prisma.eventInquiry.update({
-      where: { id },
-      data: patch,
-    });
+    const before = await prisma.eventInquiry.findUniqueOrThrow({ where: { id } });
+    const day = (value: unknown) => (value ? formatPHDate(value as Date) : null);
+    const changes = auditChanges(
+      (
+        [
+          ["Event name", "eventName"],
+          ["Event type", "eventType"],
+          ["Event time", "eventTime"],
+          ["Message", "message"],
+          ["FB account", "fbAccount"],
+          ["Contact number", "contactNumber"],
+        ] as const
+      )
+        .filter(([, key]) => key in patch)
+        .map(([label, key]): [string, string | null, string | null] => [label, before[key] ?? null, patch[key] ?? null])
+        .concat("eventDate" in patch ? [["Event date", day(before.eventDate), day(patch.eventDate)]] : []),
+    );
+    const save = prisma.eventInquiry.update({ where: { id }, data: patch });
+    const inquiry = changes.length
+      ? await audited(
+          staff.id,
+          { area: "BOOKINGS", action: "CHANGED", targetId: id, summary: `Changed the event "${before.eventName || before.eventType}"`, changes },
+          save,
+        )
+      : await save;
 
     revalidatePath("/");
     revalidatePath("/admindashboard/bookings");
@@ -417,8 +456,8 @@ export async function updateEventInfoAction(
 
 export async function deleteInquiryAction(id: string) {
   try {
-    await requireStaffAny("bookings", "cms");
-    const inquiry = await prisma.eventInquiry.findUnique({ where: { id } });
+    const staff = await requireStaffAny("bookings", "cms");
+    const inquiry = await prisma.eventInquiry.findUnique({ where: { id }, include: { user: { select: { name: true, email: true } } } });
     if (inquiry && inquiry.storageKey) {
       try {
         const { destroyFile } = await import("@/lib/upload-server");
@@ -429,9 +468,19 @@ export async function deleteInquiryAction(id: string) {
       }
     }
 
-    await prisma.eventInquiry.delete({
-      where: { id },
+    const entry = await auditEntry(staff.id, {
+      area: "BOOKINGS",
+      action: "DELETED",
+      targetId: id,
+      summary: `Deleted the event booking "${inquiry?.eventName || inquiry?.eventType || "Untitled"}" of ${inquiry?.user?.name || inquiry?.user?.email || "a customer"}`,
+      changes: inquiry
+        ? auditFacts("before", [
+            ["Event date", formatPHDate(inquiry.eventDate)],
+            ["Status", inquiry.status],
+          ])
+        : [],
     });
+    await prisma.$transaction([prisma.eventInquiry.delete({ where: { id } }), prisma.auditLog.create({ data: entry })]);
     
     revalidatePath("/admin/inquiry");
     revalidatePath("/admindashboard/bookings");

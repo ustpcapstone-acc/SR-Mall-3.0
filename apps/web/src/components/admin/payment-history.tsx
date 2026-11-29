@@ -3,8 +3,9 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button, Loader, Select, Table, cn } from "@cloudflare/kumo";
-import { ArrowClockwise, DownloadSimple } from "@phosphor-icons/react";
+import { DownloadSimple, Eye } from "@phosphor-icons/react";
 import { EmptyNote, Pager, Panel, Person, SearchField } from "@/components/admin/page-kit";
+import { PaymentDetailsDialog } from "@/components/admin/payment-details-dialog";
 import { StatusText } from "@/components/leasing/shared";
 import { getPaymentHistoryAction, type PaymentRecord, type PaymentState } from "@/app/actions/payment-schedule";
 import { peso } from "@/lib/leasing";
@@ -18,7 +19,8 @@ const STATUS_ITEMS: Record<string, string> = {
   DUE: "Due",
   OVERDUE: "Overdue",
   REJECTED: "Rejected",
-  VOID: "Voided",
+  // A voided payment leaves the bill unpaid; VOID is a bill that was cancelled.
+  VOID: "Cancelled",
   ALL: "All statuses",
 };
 
@@ -35,10 +37,12 @@ export function PaymentHistory() {
   const [status, setStatus] = useState("PAID");
   const [month, setMonth] = useState("ALL");
   const [receipt, setReceipt] = useState<string | null>(null);
+  /** The bill whose details are open. */
+  const [viewing, setViewing] = useState<PaymentRecord | null>(null);
 
   const search = useDebounced(query.trim());
   const [page, setPage] = usePageFor(search, status, month);
-  const { data, error, loading, reload } = useServerData({ search, status, month, page }, getPaymentHistoryAction);
+  const { data, error, loading, reload } = useServerData({ search, status, month, page }, getPaymentHistoryAction, null, { live: true });
   const rows = data?.rows ?? [];
   const everything = data?.all ?? 0;
   const monthItems: Record<string, string> = {
@@ -63,11 +67,6 @@ export function PaymentHistory() {
       flush
       title="Payment history"
       description={data ? `${everything} invoice${everything === 1 ? "" : "s"} on record` : "Every tenant's invoices and payments"}
-      actions={
-        <Button variant="secondary" icon={<ArrowClockwise />} loading={loading} onClick={reload}>
-          Refresh
-        </Button>
-      }
     >
       <div className="flex flex-wrap items-center gap-2 border-b border-kumo-line p-4 sm:px-5">
         <SearchField value={query} onChange={setQuery} placeholder="Search shop, unit, invoice or reference" className="sm:w-80" />
@@ -88,6 +87,7 @@ export function PaymentHistory() {
         {data && data.total > 0 && (
           <p className="ml-auto text-sm text-kumo-subtle">
             Total of this list: <span className="font-semibold tabular-nums text-kumo-default">{peso(data.amount)}</span>
+            {status === "ALL" ? " (cancelled bills not counted)" : ""}
           </p>
         )}
       </div>
@@ -134,31 +134,31 @@ export function PaymentHistory() {
           <Table>
             <Table.Header>
               <Table.Row>
-                <Table.Head>Date paid</Table.Head>
-                <Table.Head>Shop</Table.Head>
                 <Table.Head>Invoice</Table.Head>
+                <Table.Head>Shop</Table.Head>
+                <Table.Head>Date paid</Table.Head>
                 <Table.Head className="text-right">Amount</Table.Head>
                 <Table.Head>Method</Table.Head>
                 <Table.Head>Status</Table.Head>
-                <Table.Head className="text-right">Receipt</Table.Head>
+                <Table.Head className="text-right">Actions</Table.Head>
               </Table.Row>
             </Table.Header>
             <Table.Body>
               {rows.map((r) => (
                 <Table.Row key={r.id}>
+                  <Table.Cell className="whitespace-nowrap">
+                    <p className="text-sm font-medium text-kumo-default">{r.invoiceNumber}</p>
+                    <p className="text-sm text-kumo-subtle">{r.month}</p>
+                  </Table.Cell>
+                  <Table.Cell>
+                    <Person square name={r.shopName || "New shop"} detail={r.unitId ? `Unit ${r.unitId}` : "No unit"} image={r.logoUrl} />
+                  </Table.Cell>
                   <Table.Cell className="whitespace-nowrap text-sm">
                     {r.paidAt ? (
                       <span className="text-kumo-default">{formatPHDate(r.paidAt)}</span>
                     ) : (
                       <span className="text-kumo-subtle">Due {formatPHDate(r.dueDate)}</span>
                     )}
-                  </Table.Cell>
-                  <Table.Cell>
-                    <Person square name={r.shopName || "New shop"} detail={r.unitId ? `Unit ${r.unitId}` : "No unit"} image={r.logoUrl} />
-                  </Table.Cell>
-                  <Table.Cell className="whitespace-nowrap">
-                    <p className="text-sm font-medium text-kumo-default">{r.invoiceNumber}</p>
-                    <p className="text-sm text-kumo-subtle">{r.month}</p>
                   </Table.Cell>
                   <Table.Cell className="whitespace-nowrap text-right text-sm font-medium tabular-nums text-kumo-default">
                     {peso(r.amount)}
@@ -171,18 +171,23 @@ export function PaymentHistory() {
                   <Table.Cell className="whitespace-nowrap">
                     <StatusText status={TONE_KEY[r.state] ?? r.state} label={STATUS_ITEMS[r.state]} />
                   </Table.Cell>
-                  <Table.Cell className="text-right">
-                    {r.state === "PAID" && (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        icon={<DownloadSimple />}
-                        loading={receipt === r.id}
-                        onClick={() => downloadReceipt(r)}
-                      >
-                        Receipt
+                  <Table.Cell>
+                    <div className="flex justify-end gap-2">
+                      <Button size="sm" variant="secondary" icon={<Eye />} onClick={() => setViewing(r)}>
+                        View details
                       </Button>
-                    )}
+                      {r.state === "PAID" && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          icon={<DownloadSimple />}
+                          loading={receipt === r.id}
+                          onClick={() => downloadReceipt(r)}
+                        >
+                          Receipt
+                        </Button>
+                      )}
+                    </div>
                   </Table.Cell>
                 </Table.Row>
               ))}
@@ -192,6 +197,17 @@ export function PaymentHistory() {
       )}
 
       {data && <Pager page={loading ? page : data.page} total={data.total} onChange={setPage} />}
+
+      {viewing && (
+        <PaymentDetailsDialog
+          row={viewing}
+          statusLabel={STATUS_ITEMS[viewing.state]}
+          statusTone={TONE_KEY[viewing.state] ?? viewing.state}
+          downloading={receipt === viewing.id}
+          onDownload={() => downloadReceipt(viewing)}
+          onClose={() => setViewing(null)}
+        />
+      )}
     </Panel>
   );
 }

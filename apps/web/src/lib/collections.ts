@@ -3,6 +3,7 @@
  * cash on hand and the bank record. Safe to import from client and server code.
  */
 import { PAYMENT_METHODS } from "@/lib/leasing";
+import { phDayStart, toPHDateInput } from "@/lib/ph-date";
 
 export type CollectionRow = {
   id: string;
@@ -52,6 +53,32 @@ export function totalsByMethod(rows: CollectionRow[]) {
       return { method, count: list.length, amount: sumAmounts(list) };
     })
     .filter((line) => line.count > 0 || line.method === "Cash");
+}
+
+export type CollectedPeriod = "daily" | "weekly" | "monthly" | "yearly";
+
+/**
+ * The first Philippine day a Tenant Monitoring period counts from: today, the
+ * last 7 days, this calendar month or this year.
+ */
+export function periodStartDay(period: CollectedPeriod, today: string) {
+  if (period === "weekly") return toPHDateInput(new Date(phDayStart(today).getTime() - 6 * 86400000));
+  if (period === "monthly") return `${today.slice(0, 7)}-01`;
+  if (period === "yearly") return `${today.slice(0, 4)}-01-01`;
+  return today;
+}
+
+type Bill = { status: string; amount: number; paidAt?: string | Date | null; updatedAt: string | Date };
+
+/** The paid bills whose payment date falls in the period. Older paid bills have no paidAt, so their last update stands in. */
+export function paidInPeriod<B extends Bill>(bills: B[], period: CollectedPeriod, now: Date = new Date()) {
+  const today = toPHDateInput(now);
+  const from = periodStartDay(period, today);
+  return bills.filter((b) => {
+    if (b.status !== "PAID") return false;
+    const day = toPHDateInput(b.paidAt || b.updatedAt);
+    return day >= from && day <= today;
+  });
 }
 
 /** One spreadsheet cell. Text that a spreadsheet would run as a formula is kept as text. */

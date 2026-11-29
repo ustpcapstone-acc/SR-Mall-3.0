@@ -1,13 +1,16 @@
 "use server";
 
+import { audited } from "@/lib/audit-server";
 import { billsInWorkspace } from "@/lib/workspace-server";
 import { requireStaffAny, requireStore, requireTenantRecord } from "@/lib/action-guard";
 import { AccessDenied } from "@/lib/auth-server";
-import { REASON_LIMITS, checkReceipt, type PaymentAction, type PaymentLogEntry, type ReceiptForm } from "@/lib/payments";
+import { REASON_LIMITS, checkReceipt, toLogEntry, type PaymentAction, type ReceiptForm } from "@/lib/payments";
 import { PROOF_FOLDER, QR_METHODS, RESEND_DAYS, isOwnUpload } from "@/lib/payment-proof";
+import { TERMS_ERROR } from "@/lib/terms";
 import { PAYMENT_STAFF, logPayment, staffActor } from "@/lib/payments-server";
 import { peso } from "@/lib/leasing";
 import { RentBillError, applyRentPayment, reverseRentPayment } from "@/lib/rent-bills-server";
+import { isAdvanceBill } from "@/lib/rent-bills";
 import { formatPHDate } from "@/lib/ph-date";
 import { prisma } from "@srmall/database";
 import { safeUserSelect } from "@/lib/user-select";
@@ -39,8 +42,11 @@ export async function submitDepositSlip(
   storageKey?: string,
   /** The QR code they paid with, when they used one. */
   method?: string,
+  /** The tenant ticked the payment proof terms. */
+  acceptedTerms?: boolean,
 ) {
   try {
+    if (acceptedTerms !== true) return { success: false, error: TERMS_ERROR };
     const owner = await (prisma as any).invoice.findUnique({ where: { id: invoiceId }, select: { tenantId: true, leaseId: true } });
     const account = await requireTenantRecord(owner?.tenantId ?? "", { sections: ["payments"] });
     if (account.tenantStaff && owner?.leaseId && owner.leaseId !== account.tenantStaff.leaseId) {
@@ -138,6 +144,7 @@ const BILL = {
   leaseId: true,
   periodStart: true,
   periodEnd: true,
+  description: true,
   tenant: { select: { shopName: true, unitId: true, userId: true, user: { select: safeUserSelect } } },
 } as const;
 
@@ -345,7 +352,7 @@ export async function rejectSlipAction(invoiceId: string, why: string): Promise<
       "Payment proof rejected",
       `Your proof for ${bill.invoiceNumber} (${bill.month}) was not accepted: ${reason} Please send it again or pay at the office.${
         bill.periodStart && bill.leaseId ? ` If your rent is already late, send it within ${RESEND_DAYS} days to keep your space.` : ""
-      }`,
+      }${isAdvanceBill(bill) ? " You can also cancel this advance payment under Payments." : ""}`,
     );
     refresh();
     return { success: true };
@@ -403,20 +410,7 @@ export async function getPaymentLogAction(tenantId: string) {
       orderBy: { createdAt: "desc" },
       take: 500,
     });
-    const data = rows.map((r): PaymentLogEntry => ({
-      id: r.id,
-      invoiceId: r.invoiceId,
-      action: r.action as PaymentAction,
-      amount: r.amount,
-      method: r.method,
-      referenceNo: r.referenceNo,
-      paidOn: r.paidOn?.toISOString() ?? null,
-      reason: r.reason,
-      slipUrl: r.slipUrl,
-      actorName: r.actorName,
-      createdAt: r.createdAt.toISOString(),
-    }));
-    return { success: true as const, data };
+    return { success: true as const, data: rows.map(toLogEntry) };
   } catch (e) {
     console.error("[PAYMENT_LOG]", e);
     return { success: false as const, error: "Couldn't load the payment history of these bills." };
@@ -431,9 +425,10 @@ export async function generateInvoice(data: {
   description?: string;
 }) {
   try {
-    await requireStaffAny(...PAYMENT_STAFF);
+    const staff = await requireStaffAny(...PAYMENT_STAFF);
     const invoiceNumber = `#INV-${Date.now().toString().slice(-6)}`;
-    const invoice = await (prisma as any).invoice.create({
+    const shop = await prisma.tenant.findUnique({ where: { id: data.tenantId }, select: { shopName: true } });
+    const added = (prisma as any).invoice.create({
       data: {
         invoiceNumber,
         tenantId: data.tenantId,
@@ -451,6 +446,15 @@ export async function generateInvoice(data: {
         },
       },
     });
+    const invoice: any = await audited(
+      staff.id,
+      {
+        area: "PAYMENTS",
+        action: "SENT",
+        summary: `Added bill ${invoiceNumber} of ${shop?.shopName || "New shop"} for ${data.month}, PHP ${Number(data.amount).toLocaleString("en-PH", { minimumFractionDigits: 2 })}`,
+      },
+      added,
+    );
 
     // Bell notice for the tenant (the "bill posted" email is sent below).
     if (invoice?.tenant?.userId) {

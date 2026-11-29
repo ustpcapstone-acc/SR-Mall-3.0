@@ -1,13 +1,16 @@
 "use server";
 
+import { formatPHDate } from "@/lib/ph-date";
+import { auditChanges, auditFacts } from "@/lib/audit";
+import { auditEntry, audited } from "@/lib/audit-server";
 import { currentAccount } from "@/lib/auth-server";
 import { listPublicShops, ownShop, shopKey, shopOfLease, shopRef, type Shop } from "@/lib/shops";
 import { resolveWorkspace } from "@/lib/workspace-server";
 import { holds, requireAccount, requireStaffAny, requireStore, requireTenantRecord, worksFor } from "@/lib/action-guard";
 import { prisma } from "@srmall/database";
-import { emailBaseUrl } from "@/utils/get-base-url";
 import { revalidatePath } from "next/cache";
 import { destroyFile } from "@/lib/upload-server";
+import { cleanCategory } from "@/lib/shop-categories";
 
 const PRIORITY_RANK: Record<string, number> = { HIGH: 0, MEDIUM: 1, LOW: 2 };
 
@@ -76,7 +79,7 @@ export async function createMallAd(data: {
   storageKey?: string | null;
 }) {
   try {
-    await requireStaffAny("ads");
+    const staff = await requireStaffAny("ads");
     console.log("[ADS_ACTION]: Attempting to create Mall Ad with data:", {
       ...data,
       adminId: data.adminId,
@@ -97,7 +100,7 @@ export async function createMallAd(data: {
 
     // Using any cast to bypass stale generated client types while dev server holds files
     // Using any cast to ensure compatibility with all client versions
-    const ad = await (prisma as any).mallAd.create({
+    const add = (prisma as any).mallAd.create({
       data: {
         title: data.title,
         description: data.description || "",
@@ -111,6 +114,20 @@ export async function createMallAd(data: {
         isGlobal: true,
       },
     });
+    const ad: any = await audited(
+      staff.id,
+      {
+        area: "ADS",
+        action: "CREATED",
+        summary: `Added the mall ad "${data.title}"`,
+        changes: auditFacts("after", [
+          ["Priority", data.priority],
+          ["Starts", formatPHDate(data.startDate)],
+          ["Ends", formatPHDate(data.endDate)],
+        ]),
+      },
+      add,
+    );
     console.log("[ADS_ACTION]: Mall Ad created successfully:", ad.id);
 
     revalidatePath("/admindashboard/ad-scheduler");
@@ -125,14 +142,18 @@ export async function createMallAd(data: {
   }
 }
 
+async function findAllMallAds() {
+  return sortAds(await (prisma as any).mallAd.findMany({
+    where: {
+      isGlobal: true,
+    },
+  }));
+}
+
 // Debug function to get all ads (Admin use)
 export async function getAllMallAds() {
   try {
-    return sortAds(await (prisma as any).mallAd.findMany({
-      where: {
-        isGlobal: true,
-      },
-    }));
+    return await findAllMallAds();
   } catch (error) {
     console.error("[GET_ALL_MALL_ADS_ERROR]:", error);
     return [];
@@ -214,7 +235,7 @@ export async function createTenantPromo(data: {
         description: data.description,
         promoImage: data.promoImage || null,
         promoVideo: data.promoVideo || null,
-        category: data.category,
+        category: cleanCategory(data.category, "Others"),
         startDate: data.startDate,
         endDate: data.endDate,
         tenantId: data.tenantId,
@@ -253,11 +274,14 @@ export async function updatePromoStatus(
   reason?: string,
 ) {
   try {
-    await requireStaffAny("ads");
-    const before = await (prisma as any).tenantPromo.findUnique({ where: { id: promoId }, select: { status: true } });
+    const staff = await requireStaffAny("ads");
+    const before = await (prisma as any).tenantPromo.findUnique({
+      where: { id: promoId },
+      select: { status: true, title: true, tenant: { select: { shopName: true } } },
+    });
     const takenDown = status === "REJECTED" && before?.status === "APPROVED";
     const note = reason?.trim();
-    const promo = await (prisma as any).tenantPromo.update({
+    const save = (prisma as any).tenantPromo.update({
       where: { id: promoId },
       data: { status },
       include: {
@@ -274,6 +298,21 @@ export async function updatePromoStatus(
         },
       },
     });
+    const verb = status === "APPROVED" ? "Approved" : takenDown ? "Took down" : "Rejected";
+    const promo: any =
+      before && before.status !== status
+        ? await audited(
+            staff.id,
+            {
+              area: "ADS",
+              action: status === "APPROVED" ? "APPROVED" : "REJECTED",
+              targetId: promoId,
+              summary: `${verb} the promo "${before.title}" of ${before.tenant?.shopName || "a shop"}`,
+              reason: note,
+            },
+            save,
+          )
+        : await save;
 
     // ⚡ In-app alert for the decision, then the bespoke email only if the
     // tenant has the EMAIL channel enabled for this alert.
@@ -303,23 +342,20 @@ export async function updatePromoStatus(
 
       if (wantsEmail && promo.tenant?.user?.email) {
         try {
-          const { sendGmail } = await import("@/lib/gmail");
-          await sendGmail({
-            to: promo.tenant.user.email,
-            subject: `Campaign Update: Your Promo is ${takenDown ? "Taken Down" : status}`,
-            html: `
-            <div style="font-family: sans-serif; padding: 20px; border: 1px solid #eee; border-radius: 10px;">
-              <h2 style="color: ${isApproved ? "#10b981" : "#be1e2d"};">Campaign ${status}</h2>
-              <p>Hello ${promo.tenant.user.name || "Merchant"},</p>
-              <p>The administration has reviewed your promotional campaign <strong>"${promo.title}"</strong>.</p>
-              <hr />
-              <p><strong>Status:</strong> ${status}</p>
-              <hr />
-              <p>${isApproved ? "Your campaign is now live or scheduled for its start date. Good luck with your promotion!" : takenDown ? "Your campaign was removed from the site by the mall office." : "Unfortunately, your campaign did not meet our guidelines at this time."}</p>
-              ${note && !isApproved ? `<div style="background:#fef2f2;padding:12px 15px;border-radius:8px;border-left:4px solid #be1e2d;"><strong>Reason:</strong> ${note}</div>` : ""}
-              <a href="${emailBaseUrl()}/tenantdashboard/ad-promo-manager" style="display: inline-block; padding: 10px 20px; background-color: #334155; color: white; text-decoration: none; border-radius: 5px;">Go to Campaign Manager</a>
-            </div>
-          `,
+          const { sendMallEmail } = await import("@/lib/mall-email");
+          const outcome = isApproved ? "approved" : takenDown ? "taken down" : "rejected";
+          await sendMallEmail(promo.tenant.user.email, `Your promo was ${outcome}`, {
+            eyebrow: "Ad and promo decision",
+            title: `Your promo was ${outcome}`,
+            message: isApproved
+              ? "It is now live, or scheduled for its start date."
+              : takenDown
+                ? "The mall office removed it from the site."
+                : "The mall office did not approve it.",
+            details: [["Promo", promo.title]],
+            note: isApproved ? null : { label: "Reason", text: note },
+            link: "/tenantdashboard/ad-promo-manager",
+            ctaLabel: "View my promos",
           });
         } catch (err) {
           console.error("Failed to send promo status update email:", err);
@@ -337,15 +373,62 @@ export async function updatePromoStatus(
   }
 }
 
+async function findLivePromos() {
+  return (prisma as any).tenantPromo.findMany({
+    where: { status: "APPROVED", endDate: { gte: new Date() } },
+    include: { tenant: { select: { shopName: true, unitId: true } }, shop: { select: SHOP_ON_PROMO } },
+    orderBy: { startDate: "asc" },
+  }).then(withShopDetails);
+}
+
+async function findPromoHistory() {
+  const now = new Date();
+  return (prisma as any).tenantPromo.findMany({
+    where: {
+      OR: [
+        { status: "REJECTED" },
+        { status: "APPROVED", endDate: { lt: now } },
+      ],
+    },
+    include: { tenant: { select: { shopName: true, unitId: true } }, shop: { select: SHOP_ON_PROMO } },
+    orderBy: { endDate: "desc" },
+    take: 100,
+  }).then(withShopDetails);
+}
+
+async function findPendingPromos() {
+  return (prisma as any).tenantPromo.findMany({
+    where: { status: "PENDING" },
+    include: { tenant: true, shop: { select: SHOP_ON_PROMO } },
+    orderBy: { createdAt: "desc" },
+  }).then(withShopDetails);
+}
+
+/**
+ * Ad Scheduler: every list in one answer. It fails as a whole, so a refresh
+ * never shows a list as empty by mistake.
+ */
+export async function getAdSchedulerAction() {
+  try {
+    await requireStaffAny("ads");
+    const [mallAds, pending, live, history] = await Promise.all([
+      findAllMallAds(),
+      findPendingPromos(),
+      findLivePromos(),
+      findPromoHistory(),
+    ]);
+    return { success: true as const, data: { mallAds, pending, live, history } };
+  } catch (error) {
+    console.error("[GET_AD_SCHEDULER_ERROR]:", error);
+    return { success: false as const };
+  }
+}
+
 /** Approved tenant promos that haven't ended (live now or scheduled). */
 export async function getLivePromosAction() {
   try {
     await requireStaffAny("ads");
-    return await (prisma as any).tenantPromo.findMany({
-      where: { status: "APPROVED", endDate: { gte: new Date() } },
-      include: { tenant: { select: { shopName: true, unitId: true } }, shop: { select: SHOP_ON_PROMO } },
-      orderBy: { startDate: "asc" },
-    }).then(withShopDetails);
+    return await findLivePromos();
   } catch (error) {
     console.error("[GET_LIVE_PROMOS_ERROR]:", error);
     return [];
@@ -356,18 +439,7 @@ export async function getLivePromosAction() {
 export async function getPromoHistoryAction() {
   try {
     await requireStaffAny("ads");
-    const now = new Date();
-    return await (prisma as any).tenantPromo.findMany({
-      where: {
-        OR: [
-          { status: "REJECTED" },
-          { status: "APPROVED", endDate: { lt: now } },
-        ],
-      },
-      include: { tenant: { select: { shopName: true, unitId: true } }, shop: { select: SHOP_ON_PROMO } },
-      orderBy: { endDate: "desc" },
-      take: 100,
-    }).then(withShopDetails);
+    return await findPromoHistory();
   } catch (error) {
     console.error("[GET_PROMO_HISTORY_ERROR]:", error);
     return [];
@@ -377,11 +449,7 @@ export async function getPromoHistoryAction() {
 export async function getPendingPromos() {
   try {
     await requireStaffAny("ads");
-    return await (prisma as any).tenantPromo.findMany({
-      where: { status: "PENDING" },
-      include: { tenant: true, shop: { select: SHOP_ON_PROMO } },
-      orderBy: { createdAt: "desc" },
-    }).then(withShopDetails);
+    return await findPendingPromos();
   } catch (error) {
     return [];
   }
@@ -409,7 +477,7 @@ export async function deletePromo(id: string, _userId?: string) {
     const account = await requireAccount();
     const promo = await (prisma.tenantPromo as any).findUnique({
       where: { id },
-      include: { tenant: { select: { userId: true } } },
+      include: { tenant: { select: { userId: true, shopName: true } } },
     });
     if (!promo) return { success: false, error: "This promotion no longer exists." };
     // A tenant can only delete their own campaigns.
@@ -421,7 +489,20 @@ export async function deletePromo(id: string, _userId?: string) {
       await destroyFile(promo.storageKey, ["tenant-promos"]);
     }
 
-    await (prisma as any).tenantPromo.delete({ where: { id } });
+    // Recorded when mall staff delete it; a shop removing its own promo is not.
+    const entry =
+      account.type === "ADMIN"
+        ? await auditEntry(account.id, {
+            area: "ADS",
+            action: "DELETED",
+            targetId: id,
+            summary: `Deleted the promo "${promo.title}" of ${promo.tenant?.shopName || "a shop"}`,
+          })
+        : null;
+    await prisma.$transaction([
+      prisma.tenantPromo.delete({ where: { id } }),
+      ...(entry ? [prisma.auditLog.create({ data: entry })] : []),
+    ]);
     revalidatePath("/tenantdashboard/ad-promo-manager");
     revalidatePath("/");
     return { success: true };
@@ -445,7 +526,7 @@ export async function updateMallAd(
   },
 ) {
   try {
-    await requireStaffAny("ads");
+    const staff = await requireStaffAny("ads");
     const existing = await (prisma.mallAd as any).findUnique({ where: { id } });
     const updateData: any = { ...data };
     
@@ -457,10 +538,27 @@ export async function updateMallAd(
       }
     }
 
-    const ad = await (prisma.mallAd as any).update({
+    const day = (value: unknown) => (value ? formatPHDate(value as Date) : null);
+    const changes = auditChanges([
+      ["Title", existing?.title, updateData.title ?? existing?.title],
+      ["Description", existing?.description, updateData.description ?? existing?.description],
+      ["Link", existing?.linkUrl, updateData.linkUrl ?? existing?.linkUrl],
+      ["Priority", existing?.priority, updateData.priority ?? existing?.priority],
+      ["Starts", day(existing?.startDate), day(updateData.startDate ?? existing?.startDate)],
+      ["Ends", day(existing?.endDate), day(updateData.endDate ?? existing?.endDate)],
+      ["Picture or video", "As before", updateData.imageUrl && updateData.imageUrl !== existing?.imageUrl ? "Replaced" : "As before"],
+    ]);
+    const save = (prisma.mallAd as any).update({
       where: { id },
       data: updateData,
     });
+    const ad: any = changes.length
+      ? await audited(
+          staff.id,
+          { area: "ADS", action: "CHANGED", targetId: id, summary: `Changed the mall ad "${existing?.title || "Untitled"}"`, changes },
+          save,
+        )
+      : await save;
 
     revalidatePath("/admindashboard/ad-scheduler");
     revalidatePath("/");
@@ -476,7 +574,7 @@ export async function updateMallAd(
 
 export async function deleteMallAd(id: string) {
   try {
-    await requireStaffAny("ads");
+    const staff = await requireStaffAny("ads");
     const ad = await (prisma.mallAd as any).findUnique({ where: { id } });
     if (!ad) {
       return { success: false, error: "Ad not found." };
@@ -491,9 +589,8 @@ export async function deleteMallAd(id: string) {
       await destroyFile(ad.storageKey);
     }
 
-    await (prisma as any).mallAd.delete({
-      where: { id },
-    });
+    const entry = await auditEntry(staff.id, { area: "ADS", action: "DELETED", targetId: id, summary: `Deleted the mall ad "${ad.title}"` });
+    await prisma.$transaction([prisma.mallAd.delete({ where: { id } }), prisma.auditLog.create({ data: entry })]);
 
     revalidatePath("/admindashboard/ad-scheduler");
     revalidatePath("/");
@@ -550,11 +647,24 @@ export async function updateTenantPromoStatus(
   status: "APPROVED" | "REJECTED",
 ) {
   try {
-    await requireStaffAny("ads");
-    await (prisma as any).tenantPromo.update({
+    const staff = await requireStaffAny("ads");
+    const before = await prisma.tenantPromo.findUnique({ where: { id }, select: { status: true, title: true } });
+    const save = (prisma as any).tenantPromo.update({
       where: { id },
       data: { status },
     });
+    if (before && before.status !== status) {
+      await audited(
+        staff.id,
+        {
+          area: "ADS",
+          action: status === "APPROVED" ? "APPROVED" : "REJECTED",
+          targetId: id,
+          summary: `${status === "APPROVED" ? "Approved" : "Rejected"} the promo "${before.title}"`,
+        },
+        save,
+      );
+    } else await save;
 
     // Revalidate the cache for public view and admin scheduler
     revalidatePath("/");
@@ -569,18 +679,23 @@ export async function updateTenantPromoStatus(
 
 export async function deleteTenantPromo(id: string) {
   try {
-    await requireStaffAny("ads");
+    const staff = await requireStaffAny("ads");
     const promo = await (prisma.tenantPromo as any).findUnique({
       where: { id },
+      include: { tenant: { select: { shopName: true } } },
     });
     if (promo?.storageKey) {
       // The key was saved from the tenant's browser: promo media only.
       await destroyFile(promo.storageKey, ["tenant-promos"]);
     }
 
-    await (prisma as any).tenantPromo.delete({
-      where: { id },
+    const entry = await auditEntry(staff.id, {
+      area: "ADS",
+      action: "DELETED",
+      targetId: id,
+      summary: `Deleted the promo "${promo?.title}" of ${promo?.tenant?.shopName || "a shop"}`,
     });
+    await prisma.$transaction([prisma.tenantPromo.delete({ where: { id } }), prisma.auditLog.create({ data: entry })]);
 
     revalidatePath("/tenantdashboard/ad-promo-manager");
     revalidatePath("/admindashboard/ad-scheduler");

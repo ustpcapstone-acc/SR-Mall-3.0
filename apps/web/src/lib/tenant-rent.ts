@@ -3,7 +3,7 @@
  * monthly rent and dates. A current tenant with a unit but no lease (older
  * records) shows that unit's listed rent and no dates. Nothing is guessed.
  */
-export type RentLease = { unitId: string; startDate: Date | string; endDate: Date | string; monthlyRent: number };
+export type RentLease = { id: string; unitId: string; startDate: Date | string; endDate: Date | string; monthlyRent: number };
 export type RentSlot = { unit_id: string; base_rent: number | null; sqm_size: number | null };
 
 export function rentOf(

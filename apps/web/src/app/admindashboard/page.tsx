@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Button, Loader, cn } from "@cloudflare/kumo";
-import { ArrowClockwise, CaretRight } from "@phosphor-icons/react";
+import { CaretRight } from "@phosphor-icons/react";
 import { AdminDialog, AdminPage, EmptyNote, Panel, Person, Stat } from "@/components/admin/page-kit";
 import {
   Area,
@@ -59,7 +59,6 @@ export default function AdminDashboard() {
   const { user } = useAuth();
   const [data, setData] = useState<AdminDashboardData | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
   const [revenueRange, setRevenueRange] = useState<6 | 12>(6);
   const [payingInvoice, setPayingInvoice] = useState<
     AdminDashboardData["overdueInvoices"][number] | null
@@ -68,10 +67,9 @@ export default function AdminDashboard() {
   const inFlight = useRef(false);
 
   const load = useCallback(
-    async (manual = false) => {
+    async () => {
       if (inFlight.current) return;
       inFlight.current = true;
-      if (manual) setRefreshing(true);
       try {
         const res = await getAdminDashboardAction(user?.id);
         if (res.success) {
@@ -84,7 +82,6 @@ export default function AdminDashboard() {
         setError(err?.message || "Failed to load dashboard");
       } finally {
         inFlight.current = false;
-        setRefreshing(false);
       }
     },
     [user?.id],
@@ -114,7 +111,7 @@ export default function AdminDashboard() {
             <EmptyNote
               title="Couldn't load the dashboard"
               action={
-                <Button variant="primary" onClick={() => load(true)}>
+                <Button variant="primary" onClick={() => load()}>
                   Try again
                 </Button>
               }
@@ -143,15 +140,10 @@ export default function AdminDashboard() {
       actions={
         <>
           <p className="mr-1 text-sm text-kumo-subtle" aria-live="polite">
-            {refreshing
-              ? "Updating..."
-              : `Updated ${updatedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`}
+            Updated {updatedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
           </p>
           <RecordPaymentGuide />
           <PaymentScheduleButton adminId={user?.id} />
-          <Button variant="secondary" icon={<ArrowClockwise />} loading={refreshing} onClick={() => load(true)}>
-            Refresh
-          </Button>
         </>
       }
     >
@@ -278,7 +270,7 @@ export default function AdminDashboard() {
 
         <Panel
           flush
-          title="Leases ending soon"
+          title="Contracts ending soon"
           description="Next 60 days"
           actions={
             data.leasesEndingCount > data.leasesEnding.length ? (
@@ -287,7 +279,7 @@ export default function AdminDashboard() {
           }
         >
           {data.leasesEnding.length === 0 ? (
-            <EmptyNote title="No leases end in the next 60 days" />
+            <EmptyNote title="No contracts end in the next 60 days" />
           ) : (
             <ul className="divide-y divide-kumo-line">
               {data.leasesEnding.map((lease) => (
@@ -299,7 +291,7 @@ export default function AdminDashboard() {
                       lease.daysLeft <= 0 ? "text-kumo-danger" : lease.daysLeft <= 30 ? "text-kumo-warning" : "text-kumo-subtle",
                     )}
                   >
-                    {lease.daysLeft <= 0 ? "Expired" : `${lease.daysLeft} days left`}
+                    {lease.daysLeft < 0 ? "Ended" : lease.daysLeft === 0 ? "Ends today" : `${lease.daysLeft} days left`}
                   </span>
                 </li>
               ))}

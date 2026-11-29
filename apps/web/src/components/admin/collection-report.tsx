@@ -30,7 +30,7 @@ export function CollectionReportPanel({
 }) {
   const [date, setDate] = useState(todayPH);
   const [making, setMaking] = useState(false);
-  const { data, error, loading, reload } = useServerData({ date }, getCollectionReportAction);
+  const { data, error, loading, reload } = useServerData({ date }, getCollectionReportAction, null, { live: true });
   useEffect(() => {
     if (version) void reload();
   }, [version, reload]);

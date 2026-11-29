@@ -1,5 +1,7 @@
 "use server";
 
+import { auditChanges } from "@/lib/audit";
+import { recordAudit } from "@/lib/audit-server";
 /**
  * Tenant complaints: a ticket per complaint plus a comment thread between the
  * tenant and the mall admin. Tables come from migration
@@ -32,6 +34,7 @@ import {
   type ComplaintStatus,
   type ComplaintSummary,
 } from "@/lib/complaints";
+import { cleanCategory } from "@/lib/shop-categories";
 
 type Result<T = {}> = ({ success: true } & T) | { success: false; error: string };
 
@@ -202,7 +205,7 @@ export async function createComplaintAction(
     const actor = await getActor(userId);
     if (!actor || actor.role !== "TENANT" || !actor.tenant) return { success: false, error: "Only tenants can file complaints." };
 
-    const category = (COMPLAINT_CATEGORIES as readonly string[]).includes(input.category) ? input.category : null;
+    const category = cleanCategory(input.category, "");
     const subject = (input.subject || "").trim();
     const details = (input.details || "").trim();
     const priority = (COMPLAINT_PRIORITIES as string[]).includes(input.priority) ? input.priority : "NORMAL";
@@ -305,6 +308,13 @@ export async function updateComplaintPriorityAction(userId: string, id: string, 
     const row = await loadComplaint(actor, id);
     if (!row) return { success: false, error: "Complaint not found." };
     await prisma.$executeRawUnsafe(`UPDATE "Complaint" SET "priority" = $2, "updatedAt" = $3 WHERE "id" = $1`, id, priority, new Date());
+    await recordAudit(actor.id, {
+      area: "COMPLAINTS",
+      action: "CHANGED",
+      targetId: id,
+      summary: `Changed the priority of the complaint "${excerpt(row.subject, 80)}" of ${row.shopName}`,
+      changes: auditChanges([["Priority", row.priority, priority]]),
+    });
     return { success: true };
   } catch (error) {
     console.error("Complaint priority error:", error);
@@ -393,6 +403,16 @@ export async function addComplaintCommentAction(
     const now = new Date();
     await insertComment(id, { authorId: actor.id, authorRole: actor.role, authorName: actor.role === "ADMIN" ? "SR Mall Admin" : row.shopName, message, photoUrl, isInternal }, now);
 
+    if (actor.role === "ADMIN") {
+      // That a reply was posted, never what it said.
+      await recordAudit(actor.id, {
+        area: "COMPLAINTS",
+        action: "SENT",
+        targetId: id,
+        summary: `${isInternal ? "Added an internal note to" : "Replied to"} the complaint "${excerpt(row.subject, 80)}" of ${row.shopName}`,
+      });
+    }
+
     if (isInternal) {
       await prisma.$executeRawUnsafe(`UPDATE "Complaint" SET "adminReadAt" = $2 WHERE "id" = $1`, id, now);
       return { success: true };
@@ -462,6 +482,13 @@ export async function updateComplaintStatusAction(userId: string, id: string, st
     await touch(id, actor.role, now, `, "status" = $3, "resolvedAt" = $4`, [next, next === "RESOLVED" ? now : null]);
 
     if (actor.role === "ADMIN") {
+      await recordAudit(actor.id, {
+        area: "COMPLAINTS",
+        action: "CHANGED",
+        targetId: id,
+        summary: `Marked the complaint "${excerpt(row.subject, 80)}" of ${row.shopName} ${label}`,
+        changes: auditChanges([["Status", STATUS_META[row.status as ComplaintStatus]?.label ?? row.status, label]]),
+      });
       await notify("COMPLAINT_UPDATE", {
         recipients: [row.userId],
         unitId: row.unitId,

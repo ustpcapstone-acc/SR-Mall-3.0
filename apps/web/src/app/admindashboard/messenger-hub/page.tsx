@@ -18,12 +18,11 @@ import { ChatAvatar, ChatImage, bubblePadding } from "@/components/chat/chat-med
 import {
   subscribeToConversation,
   subscribeToInbox,
-  type ChatRealtimeStatus,
 } from "@/lib/chat-realtime";
+import { CHAT_POLL_MS } from "@/lib/chat-topics";
 import {
   MESSAGE_PAGE_SIZE,
   applyRealtimeDelete,
-  applyRealtimeMessage,
   conversationIdsOf,
   conversationKey,
   isOptimistic,
@@ -106,8 +105,6 @@ function MessengerHubContent() {
 
   // Realtime + pagination state
   const [conversationIds, setConversationIds] = useState<string[]>([]);
-  const [realtimeStatus, setRealtimeStatus] =
-    useState<ChatRealtimeStatus>("connecting");
   const [hasOlderMessages, setHasOlderMessages] = useState(true);
 
   activeChatIdRef.current = activeChatId;
@@ -373,33 +370,25 @@ function MessengerHubContent() {
     }
   }, [activeChatId, fetchMessages]);
 
-  // Supabase Realtime: exactly one channel for the open chat, disposed when the
-  // chat changes or the page unmounts.
+  // Live: a message sent or taken back in the open chat loads it again.
   useEffect(() => {
     if (conversationIds.length === 0) return;
 
-    const unsubscribe = subscribeToConversation(conversationIds, {
-      onMessage: (row) => {
-        setMessages((prev) => applyRealtimeMessage(prev, row));
-        if (isNearBottomRef.current) scrollToEnd();
-      },
-      onDelete: (messageId) => {
-        setMessages((prev) => applyRealtimeDelete(prev, messageId));
-      },
-      onStatus: setRealtimeStatus,
+    return subscribeToConversation(conversationIds, (signal) => {
+      if (signal.removed) setMessages((prev) => applyRealtimeDelete(prev, signal.id));
+      const chatId = activeChatIdRef.current;
+      if (chatId) void fetchMessages(chatId, false);
     });
+  }, [conversationIds, fetchMessages]);
 
-    return unsubscribe;
-  }, [conversationIds]);
-
-  // Fallback only: polls while realtime is not connected (never when it is).
+  // The timer catches anything a signal missed.
   useEffect(() => {
-    if (!activeChatId || realtimeStatus === "subscribed") return;
+    if (!activeChatId) return;
     const interval = setInterval(() => {
-      void fetchMessages(activeChatId, false);
-    }, 15000);
+      if (!document.hidden) void fetchMessages(activeChatId, false);
+    }, CHAT_POLL_MS);
     return () => clearInterval(interval);
-  }, [activeChatId, realtimeStatus, fetchMessages]);
+  }, [activeChatId, fetchMessages]);
 
   const handleSelectChat = (chat: any) => {
     if (chat.id === activeChatId) return;

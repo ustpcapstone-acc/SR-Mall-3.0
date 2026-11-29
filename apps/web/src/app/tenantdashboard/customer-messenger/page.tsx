@@ -9,15 +9,11 @@ import { AdminDialog, EmptyNote, SearchField } from "@/components/admin/page-kit
 import { useAuth } from "@/app/providers";
 import { ChatAvatar, ChatImage, bubblePadding } from "@/components/chat/chat-media";
 import { refreshChatUnread, setViewingChats } from "@/lib/chat-unread";
-import {
-  subscribeToConversation,
-  subscribeToInbox,
-  type ChatRealtimeStatus,
-} from "@/lib/chat-realtime";
+import { subscribeToConversation, subscribeToInbox } from "@/lib/chat-realtime";
+import { CHAT_POLL_MS } from "@/lib/chat-topics";
 import {
   MESSAGE_PAGE_SIZE,
   applyRealtimeDelete,
-  applyRealtimeMessage,
   conversationIdsOf,
   conversationKey,
   isOptimistic,
@@ -91,10 +87,8 @@ function CustomerMessenger({ inbox }: { inbox: Inbox }) {
   const pendingFilesRef = useRef<Map<string, File>>(new Map());
   const loadingOlderRef = useRef(false);
 
-  // Realtime + pagination state
+  // Live update + pagination state
   const [conversationIds, setConversationIds] = useState<string[]>([]);
-  const [realtimeStatus, setRealtimeStatus] =
-    useState<ChatRealtimeStatus>("connecting");
   const [hasOlderMessages, setHasOlderMessages] = useState(true);
 
   // One unfinished reply per conversation. Text that failed to send stays in the
@@ -185,11 +179,10 @@ function CustomerMessenger({ inbox }: { inbox: Inbox }) {
 
   useEffect(() => {
     fetchConversations();
-    // Conversation previews refresh every 15s; live messages arrive through
-    // Supabase Realtime instead of hammering this endpoint.
+    // Conversation previews also refresh on a timer, in case a signal was missed.
     const interval = setInterval(() => {
       if (!document.hidden) fetchConversations();
-    }, 15000);
+    }, CHAT_POLL_MS);
     return () => clearInterval(interval);
   }, [fetchConversations]);
 
@@ -313,39 +306,30 @@ function CustomerMessenger({ inbox }: { inbox: Inbox }) {
       conversationKey(prev) === conversationKey(baseIds) ? prev : baseIds,
     );
 
-    if (messagesCacheRef.current[currentChatId]) {
-      setMessages(normalizeMessages(messagesCacheRef.current[currentChatId]));
-    }
+    // Never leave the previous chat's messages on screen.
+    setMessages(normalizeMessages(messagesCacheRef.current[currentChatId] ?? []));
     fetchMessages(currentChatId, true);
   }, [activeChat?.id, fetchMessages]);
 
-  // Supabase Realtime: exactly one channel for the open chat, disposed when the
-  // chat changes or the page unmounts.
+  // Live: a message sent or taken back in the open chat loads it again.
   useEffect(() => {
     if (conversationIds.length === 0) return;
 
-    const unsubscribe = subscribeToConversation(conversationIds, {
-      onMessage: (row) => {
-        setMessages((prev) => applyRealtimeMessage(prev, row));
-        if (isNearBottomRef.current) scrollToEnd();
-      },
-      onDelete: (messageId) => {
-        setMessages((prev) => applyRealtimeDelete(prev, messageId));
-      },
-      onStatus: setRealtimeStatus,
+    return subscribeToConversation(conversationIds, (signal) => {
+      if (signal.removed) setMessages((prev) => applyRealtimeDelete(prev, signal.id));
+      const chatId = activeChatIdRef.current;
+      if (chatId) void fetchMessages(chatId, false);
     });
+  }, [conversationIds, fetchMessages]);
 
-    return unsubscribe;
-  }, [conversationIds]);
-
-  // Fallback only: polls while realtime is not connected (never when it is).
+  // The timer catches anything a signal missed.
   useEffect(() => {
-    if (!activeChat?.id || realtimeStatus === "subscribed") return;
+    if (!activeChat?.id) return;
     const interval = setInterval(() => {
-      void fetchMessages(activeChat.id, false);
-    }, 15000);
+      if (!document.hidden) void fetchMessages(activeChat.id, false);
+    }, CHAT_POLL_MS);
     return () => clearInterval(interval);
-  }, [activeChat?.id, realtimeStatus, fetchMessages]);
+  }, [activeChat?.id, fetchMessages]);
 
   const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

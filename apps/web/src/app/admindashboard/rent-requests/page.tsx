@@ -22,6 +22,7 @@ import {
   toPaymentForm,
   todayPH,
 } from "@/components/leasing/shared";
+import { ContractButton, ContractTermFields } from "@/components/leasing/contract-dialog";
 import { useFloors } from "@/lib/use-floors";
 import { useDraft } from "@/lib/drafts/use-draft";
 import { DraftNote } from "@/components/drafts/draft-note";
@@ -292,22 +293,29 @@ function ApproveForm({ request: r, onCancel, onDone }: { request: RentRequestRow
   const [startOn, setStartOn] = useState(todayPH());
   const [rent, setRent] = useState(String(listed));
   const [payment, setPayment] = useState(() => initialPayment(r.months, listed));
+  // The contract length starts at the term the tenant asked for.
+  const [contractMonths, setContractMonths] = useState(String(r.months));
+  // The deposit follows one month of rent until staff type their own.
+  const [typedDeposit, setTypedDeposit] = useState<string | null>(null);
+  const deposit = typedDeposit ?? rent;
   const [comment, setComment] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [invoiceId, setInvoiceId] = useState<string | null>(null);
+  const [approved, setApproved] = useState<{ invoiceId: string; leaseId: string } | null>(null);
 
   // Payment details are never kept on this device, only the lease terms and note.
   const draft = useDraft({
     form: "admin.rent-approval",
     scope: [r.id],
-    value: { startOn, rent, comment },
-    initial: { startOn: todayPH(), rent: String(listed), comment: "" },
+    value: { startOn, rent, comment, contractMonths, typedDeposit },
+    initial: { startOn: todayPH(), rent: String(listed), comment: "", contractMonths: String(r.months), typedDeposit: null as string | null },
     onRestore: (saved) => {
       setStartOn(saved.startOn);
       setRent(saved.rent);
       setPayment((p) => ({ ...p, amount: String((Number(p.months) || 0) * (Number(saved.rent) || 0)) }));
       setComment(saved.comment);
+      setContractMonths(saved.contractMonths ?? String(r.months));
+      setTypedDeposit(saved.typedDeposit ?? null);
     },
   });
 
@@ -319,24 +327,33 @@ function ApproveForm({ request: r, onCancel, onDone }: { request: RentRequestRow
     setSaving(true);
     setError(null);
     const res = await draft.send(() =>
-      approveRentRequestAction(r.id, { ...toPaymentForm(payment), startOn, monthlyRent: Number(rent), comment }),
+      approveRentRequestAction(r.id, {
+        ...toPaymentForm(payment),
+        startOn,
+        monthlyRent: Number(rent),
+        contractMonths: Number(contractMonths),
+        deposit: deposit === "" ? NaN : Number(deposit),
+        comment,
+      }),
     );
     setSaving(false);
     if (!res) return;
     if (!res.success) return setError(res.error);
     draft.clear();
     toast.success(`Unit ${r.unitId} assigned to ${r.tenant.shopName}. The e-invoice was sent.`);
-    setInvoiceId(res.invoiceId);
+    setApproved({ invoiceId: res.invoiceId, leaseId: res.leaseId });
   };
 
-  if (invoiceId) {
+  if (approved) {
     return (
       <section className="space-y-4 rounded-lg border border-kumo-line p-4">
         <p className="text-sm text-kumo-default">
-          Approved. {r.tenant.shopName} now rents Unit {r.unitId}, and the paid e-invoice was sent to them.
+          Approved. {r.tenant.shopName} now rents Unit {r.unitId}, and the paid e-invoice was sent to them. Print the
+          contract, have it signed, then upload the signed copy.
         </p>
-        <div className="flex justify-end gap-2">
-          <InvoiceButton invoiceId={invoiceId} label="Download e-invoice" size="base" />
+        <div className="flex flex-wrap justify-end gap-2">
+          <ContractButton leaseId={approved.leaseId} size="base" />
+          <InvoiceButton invoiceId={approved.invoiceId} label="Download e-invoice" size="base" />
           <Button variant="primary" onClick={onDone}>
             Done
           </Button>
@@ -367,6 +384,12 @@ function ApproveForm({ request: r, onCancel, onDone }: { request: RentRequestRow
           description={listed ? `Listed at ${peso(listed)}` : undefined}
           required
         />
+      </div>
+      <div>
+        <h3 className="mb-3 text-sm font-semibold text-kumo-default">Contract</h3>
+        <div className="grid items-start gap-4 sm:grid-cols-2">
+          <ContractTermFields months={contractMonths} deposit={deposit} onMonths={setContractMonths} onDeposit={setTypedDeposit} />
+        </div>
       </div>
       <PaymentFields value={payment} onChange={setPayment} monthlyRent={Number(rent) || 0} />
       {paidThrough && <p className="text-sm text-kumo-subtle">Paid through {paidThrough}. The next renewal is due that day.</p>}

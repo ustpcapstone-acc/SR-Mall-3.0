@@ -20,6 +20,7 @@ import { LoginModal } from "./login-modal";
 import { useDraft } from "@/lib/drafts/use-draft";
 import { DraftNote } from "@/components/drafts/draft-note";
 import { isOffline } from "@/lib/drafts/online";
+import { CATEGORY_MAX } from "@/lib/shop-categories";
 
 const FEATURES = [
   { icon: Wifi, label: "Connectivity" },
@@ -92,7 +93,12 @@ export const EventInquiryForm = ({
     "Fitness & Active Events",
     "Trade Shows & Exhibitions",
     "Community Gatherings",
+    "Others",
   ];
+
+  /** The visitor is writing their own kind of event. */
+  const [typingOwn, setTypingOwn] = useState(false);
+  const ownType = typingOwn || !eventTypes.includes(eventType) || eventType === "Others";
 
   // Preview the selected image without touching the upload payload.
   useEffect(() => {
@@ -122,6 +128,7 @@ export const EventInquiryForm = ({
     value: { eventType, eventDate, eventTime, message, imageFile },
     initial: { eventType: eventTypes[0], eventDate: "", eventTime: "", message: "", imageFile: null as File | null },
     onRestore: (saved) => {
+      setTypingOwn(false);
       setEventType(saved.eventType);
       setEventDate(saved.eventDate);
       setEventTime(saved.eventTime);
@@ -195,6 +202,7 @@ export const EventInquiryForm = ({
       setEventTime("");
       setMessage("");
       setImageFile(null);
+      setTypingOwn(false);
       setEventType(eventTypes[0]);
     } else {
       setSubmitMessage({
@@ -301,23 +309,52 @@ export const EventInquiryForm = ({
               <div>
                 <p className={FIELD_LABEL}>Kind of event</p>
                 <div className="flex flex-wrap gap-2.5">
-                  {eventTypes.map((type) => (
-                    <button
-                      suppressHydrationWarning
-                      key={type}
-                      type="button"
-                      onClick={() => setEventType(type)}
-                      aria-pressed={eventType === type}
-                      className={clsx(
-                        "cursor-pointer rounded-lg border px-3 py-2 text-sm font-semibold leading-none transition-colors",
-                        eventType === type
-                          ? "border-primary bg-primary text-white shadow-xs shadow-primary/25"
-                          : "border-kumo-line bg-kumo-base text-kumo-default hover:border-primary/40 hover:text-primary",
-                      )}
-                    >
-                      {type}
-                    </button>
-                  ))}
+                  {eventTypes
+                    .filter((type) => type !== "Others")
+                    .map((type) => (
+                      <button
+                        suppressHydrationWarning
+                        key={type}
+                        type="button"
+                        onClick={() => {
+                          setTypingOwn(false);
+                          setEventType(type);
+                        }}
+                        aria-pressed={!ownType && eventType === type}
+                        className={clsx(
+                          "cursor-pointer rounded-lg border px-3 py-2 text-sm font-semibold leading-none transition-colors",
+                          !ownType && eventType === type
+                            ? "border-primary bg-primary text-white shadow-xs shadow-primary/25"
+                            : "border-kumo-line bg-kumo-base text-kumo-default hover:border-primary/40 hover:text-primary",
+                        )}
+                      >
+                        {type}
+                      </button>
+                    ))}
+                  {/* "Others" is typed straight into this choice. */}
+                  <input
+                    suppressHydrationWarning
+                    type="text"
+                    aria-label="Others: type your kind of event"
+                    placeholder="Others (type here)"
+                    value={ownType && eventType !== "Others" ? eventType : ""}
+                    onFocus={() => {
+                      if (ownType) return;
+                      setTypingOwn(true);
+                      setEventType("Others");
+                    }}
+                    onChange={(e) => {
+                      setTypingOwn(true);
+                      setEventType(e.target.value || "Others");
+                    }}
+                    maxLength={CATEGORY_MAX}
+                    className={clsx(
+                      "w-56 max-w-full rounded-lg border px-3 py-2 text-sm font-semibold leading-none outline-hidden transition-colors focus:ring-2 focus:ring-primary/25",
+                      ownType
+                        ? "border-primary bg-kumo-base text-kumo-default"
+                        : "border-kumo-line bg-kumo-base text-kumo-default placeholder:text-kumo-default hover:border-primary/40",
+                    )}
+                  />
                 </div>
               </div>
 

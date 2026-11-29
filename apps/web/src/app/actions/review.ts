@@ -1,5 +1,8 @@
 "use server";
 
+import { auditChanges, auditFacts } from "@/lib/audit";
+import { auditEntry, audited, recordAudit } from "@/lib/audit-server";
+import { formatPHDate } from "@/lib/ph-date";
 import { ownShop, shopRef } from "@/lib/shops";
 import { workspaceScope } from "@/lib/workspace-server";
 import { currentAccount, requireStaff } from "@/lib/auth-server";
@@ -739,16 +742,31 @@ async function notifyReviewModeration(
 /**
  * Admin: toggle spam flag on a review
  */
+/** "the review of Shop by Name", for the audit log. */
+async function reviewLine(reviewId: string) {
+  const r = await prisma.review.findUnique({
+    where: { id: reviewId },
+    select: { user: { select: { name: true, email: true } }, tenant: { select: { shopName: true } }, shop: { select: { shopName: true } } },
+  });
+  return `the review of ${r?.shop?.shopName || r?.tenant?.shopName || "the mall"} by ${r?.user.name || r?.user.email || "a removed account"}`;
+}
+
 export async function markReviewSpamAction(reviewId: string, isSpam: boolean) {
   try {
-    await requireStaff("users");
+    const staff = await requireStaff("users");
     const parties = await reviewParties(reviewId);
     // Flagging hides the review; clearing the flag publishes it again. That
     // keeps every review in exactly one moderation bucket.
-    await (prisma as any).review.update({
-      where: { id: reviewId },
-      data: { isSpam, isApproved: !isSpam },
-    });
+    await audited(
+      staff.id,
+      {
+        area: "USERS",
+        action: "CHANGED",
+        targetId: reviewId,
+        summary: `${isSpam ? "Flagged as spam" : "Restored"} ${await reviewLine(reviewId)}`,
+      },
+      prisma.review.update({ where: { id: reviewId }, data: { isSpam, isApproved: !isSpam } }),
+    );
     // The admin has decided, a shop's report on this review is resolved.
     await prisma.$executeRawUnsafe(
       `UPDATE "Review" SET "reportedAt" = NULL, "reportReason" = NULL WHERE "id" = $1`,
@@ -774,7 +792,7 @@ export async function setCommentStatusAction(
   days?: number,
 ) {
   try {
-    await requireStaff("users");
+    const staff = await requireStaff("users");
     // RESTRICTED was enforced exactly like MUTED, fold it in.
     const normalized = status === "RESTRICTED" ? "MUTED" : status;
     const muteDays = days && days > 0 ? days : 7;
@@ -783,13 +801,25 @@ export async function setCommentStatusAction(
         ? new Date(Date.now() + muteDays * 24 * 60 * 60 * 1000)
         : null;
 
-    await (prisma as any).user.update({
+    const target = await prisma.user.findUniqueOrThrow({
       where: { id: userId },
-      data: {
-        commentStatus: normalized,
-        commentRestrictedUntil: until,
-      },
+      select: { name: true, email: true, commentStatus: true },
     });
+    const words: Record<string, string> = { ACTIVE: "Allowed", MUTED: "Muted", BANNED: "Banned" };
+    const entry = await auditEntry(staff.id, {
+      area: "USERS",
+      action: normalized === "ACTIVE" ? "UNBLOCKED" : "BLOCKED",
+      targetId: userId,
+      summary: `${normalized === "ACTIVE" ? "Allowed" : "Limited"} reviews and comments of ${target.name || target.email}`,
+      changes: auditChanges([
+        ["Commenting", words[target.commentStatus] ?? target.commentStatus, words[normalized] ?? normalized],
+        ["Until", null, until ? formatPHDate(until) : null],
+      ]),
+    });
+    await prisma.$transaction([
+      prisma.user.update({ where: { id: userId }, data: { commentStatus: normalized, commentRestrictedUntil: until } }),
+      prisma.auditLog.create({ data: entry }),
+    ]);
 
     revalidatePath("/admindashboard/user-management");
     return { success: true };
@@ -801,14 +831,18 @@ export async function setCommentStatusAction(
 
 export async function approveReviewAction(reviewId: string) {
   try {
-    await requireStaff("users");
-    const review = await prisma.review.update({
-      where: { id: reviewId },
-      data: { isApproved: true, isSpam: false },
-      include: {
-        user: { select: { name: true, email: true } },
-      },
-    });
+    const staff = await requireStaff("users");
+    const review = await audited(
+      staff.id,
+      { area: "USERS", action: "APPROVED", targetId: reviewId, summary: `Published ${await reviewLine(reviewId)}` },
+      prisma.review.update({
+        where: { id: reviewId },
+        data: { isApproved: true, isSpam: false },
+        include: {
+          user: { select: { name: true, email: true } },
+        },
+      }),
+    );
     revalidatePath("/");
     revalidatePath("/admindashboard");
     return { success: true, data: review, message: "Review approved" };
@@ -820,12 +854,13 @@ export async function approveReviewAction(reviewId: string) {
 
 export async function unpublishReviewAction(reviewId: string) {
   try {
-    await requireStaff("users");
+    const staff = await requireStaff("users");
     const parties = await reviewParties(reviewId);
-    await prisma.review.update({
-      where: { id: reviewId },
-      data: { isApproved: false },
-    });
+    await audited(
+      staff.id,
+      { area: "USERS", action: "CHANGED", targetId: reviewId, summary: `Hid ${await reviewLine(reviewId)}` },
+      prisma.review.update({ where: { id: reviewId }, data: { isApproved: false } }),
+    );
     await notifyReviewModeration(parties, "hidden");
     revalidatePath("/");
     return { success: true };
@@ -837,9 +872,23 @@ export async function unpublishReviewAction(reviewId: string) {
 
 export async function deleteReviewAction(reviewId: string) {
   try {
-    await requireStaff("users");
+    const staff = await requireStaff("users");
     const parties = await reviewParties(reviewId);
-    await prisma.review.delete({ where: { id: reviewId } });
+    const review = await prisma.review.findUniqueOrThrow({
+      where: { id: reviewId },
+      select: { rating: true, comment: true, user: { select: { name: true, email: true } }, tenant: { select: { shopName: true } }, shop: { select: { shopName: true } } },
+    });
+    const entry = await auditEntry(staff.id, {
+      area: "USERS",
+      action: "DELETED",
+      targetId: reviewId,
+      summary: `Deleted a review of ${review.shop?.shopName || review.tenant?.shopName || "the mall"} by ${review.user.name || review.user.email}`,
+      changes: auditFacts("before", [
+        ["Rating", `${review.rating} out of 5`],
+        ["Comment", review.comment],
+      ]),
+    });
+    await prisma.$transaction([prisma.review.delete({ where: { id: reviewId } }), prisma.auditLog.create({ data: entry })]);
     await notifyReviewModeration(parties, "deleted");
     revalidatePath("/");
     revalidatePath("/admindashboard");
@@ -1073,6 +1122,7 @@ export async function dismissReviewReportAction(adminUserId: string, reviewId: s
       `UPDATE "Review" SET "reportedAt" = NULL, "reportReason" = NULL WHERE "id" = $1`,
       reviewId,
     );
+    await recordAudit(adminUserId, { area: "USERS", action: "CHANGED", targetId: reviewId, summary: `Dismissed the report on ${await reviewLine(reviewId)}` });
     await notifyReviewModeration(parties, "report-dismissed");
     return { success: true };
   } catch (error: any) {

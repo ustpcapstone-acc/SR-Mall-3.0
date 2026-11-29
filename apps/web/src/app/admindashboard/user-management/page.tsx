@@ -3,7 +3,6 @@
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { Button, Loader, Select, Table, cn } from "@cloudflare/kumo";
-import { ArrowClockwise } from "@phosphor-icons/react";
 import { AdminDialog, AdminPage, EmptyNote, Pager, Panel, Person, SearchField, Stat, PageTabs } from "@/components/admin/page-kit";
 import { toast } from "sonner";
 import { FixUserRolesBanner } from "@/components/admin/fix-user-roles-banner";
@@ -45,7 +44,7 @@ export default function UserManagement() {
 
   const search = useDebounced(searchQuery.trim());
   const [page, setPage] = usePageFor(search, roleFilter);
-  const { data, setData, error, loading, reload } = useServerData({ page, search, filter: roleFilter }, fetchUsers);
+  const { data, setData, error, loading, reload } = useServerData({ page, search, filter: roleFilter }, fetchUsers, null, { live: true });
   const users = data?.rows ?? [];
   /** Shows the change at once, then asks the server for the page and counts again. */
   const patchUser = (id: string, change: { isBlacklisted?: boolean; role?: string }) => {
@@ -108,11 +107,6 @@ export default function UserManagement() {
     <AdminPage
       title="User Management"
       description="Manage registered users, update roles and permissions, and review customer feedback."
-      actions={
-        <Button variant="secondary" icon={<ArrowClockwise />} loading={loading} onClick={reload}>
-          Refresh
-        </Button>
-      }
     >
       <FixUserRolesBanner onFixed={reload} />
 

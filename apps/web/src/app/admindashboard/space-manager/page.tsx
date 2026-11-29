@@ -40,6 +40,7 @@ import { MAX_UNIT_RENT, NO_HOLD, twinMessage, unitKey, unitLock, type UnitHold }
 import Link from "next/link";
 import { getMyStaffAccessAction } from "@/app/actions/staff";
 import { canOpen } from "@/lib/permissions";
+import { EditableSelect } from "@/components/editable-select";
 
 // Define the slot type based on Prisma schema
 interface AreaSlot {
@@ -69,7 +70,9 @@ const FLOOR_CATEGORIES = [
   { id: "tech", name: "Technology", icon: Smartphone },
   { id: "services", name: "Services", icon: Store },
   { id: "parking", name: "Parking", icon: Car },
+  { id: "others", name: "Others", icon: Store },
 ];
+const CATEGORY_IDS = FLOOR_CATEGORIES.map((c) => c.id);
 
 const CATEGORY_ITEMS: Record<string, string> = {
   all: "All categories",
@@ -367,7 +370,10 @@ export default function SpaceManagerPage() {
   const query = searchQuery.trim().toLowerCase();
   const matches = slots.filter(
     (s) =>
-      (selectedCategory === "all" || s.category === selectedCategory) &&
+      (selectedCategory === "all" ||
+        s.category === selectedCategory ||
+        // "Others" also covers what staff typed themselves.
+        (selectedCategory === "others" && !!s.category && !CATEGORY_IDS.includes(s.category))) &&
       (!query || [s.unit_id, shopOn(s) ?? ""].some((v) => v.toLowerCase().includes(query))),
   );
   const filteredSlots = query ? matches : matches.filter((s) => s.floor === activeFloor);
@@ -773,19 +779,13 @@ export default function SpaceManagerPage() {
                 </Select.Option>
               ))}
             </Select>
-            <Select
+            <EditableSelect
               label="Category"
-              value={activeSlot?.category || "retail"}
-              items={Object.fromEntries(FLOOR_CATEGORIES.map((c) => [c.id, c.name]))}
-              onValueChange={(v) => v != null && setActiveSlot({ ...activeSlot!, category: v as string })}
+              options={FLOOR_CATEGORIES.map((c) => ({ value: c.id, label: c.name }))}
+              value={activeSlot?.category ?? "retail"}
+              onChange={(category) => setActiveSlot((slot) => slot && { ...slot, category })}
               className="w-full"
-            >
-              {FLOOR_CATEGORIES.map((cat) => (
-                <Select.Option key={cat.id} value={cat.id}>
-                  {cat.name}
-                </Select.Option>
-              ))}
-            </Select>
+            />
           </div>
           <div className="grid items-start gap-4 sm:grid-cols-2">
             <Input

@@ -11,7 +11,8 @@ import { prisma } from "@srmall/database";
 import { requireStaffAny, requireStore } from "@/lib/action-guard";
 import { PAYMENT_STAFF } from "@/lib/payments-server";
 import type { CollectionReport } from "@/lib/collections";
-import { NON_PAYMENT_END } from "@/lib/leasing";
+import { NON_PAYMENT_END, invoiceStatus, type InvoiceLine } from "@/lib/leasing";
+import { toLogEntry, type PaymentLogEntry } from "@/lib/payments";
 import { sameDay } from "@/lib/rent-bills";
 import type { PeriodReport, PeriodRow } from "@/lib/period-report";
 import { phDayEnd, phDayStart, toPHDateInput } from "@/lib/ph-date";
@@ -63,8 +64,7 @@ function statusOf(r: Row, now: Date): ScheduleStatus {
   if (r.status === "PAID") return "PAID";
   if (r.status === "REVIEWING") return "VERIFYING";
   if (r.status === "REJECTED") return "REJECTED";
-  if (r.status === "OVERDUE" || new Date(r.dueDate) < now) return "OVERDUE";
-  return "DUE";
+  return invoiceStatus(r.status, r.dueDate, now) === "OVERDUE" ? "OVERDUE" : "DUE";
 }
 
 /** One tenant's invoices as a numbered schedule (oldest first). */
@@ -146,6 +146,11 @@ export interface PaymentRecord {
   slipUrl: string | null;
   /** Covers a rent period of a lease. */
   rentBill: boolean;
+  /** With the period below, tells an advance payment apart. */
+  description: string | null;
+  leaseId: string | null;
+  periodStart: string | null;
+  periodEnd: string | null;
   shopName: string;
   logoUrl: string | null;
   unitId: string | null;
@@ -162,6 +167,7 @@ const PAYMENTS_SQL = `
     SELECT i."id", i."invoiceNumber", i."month", i."amount"::float AS "amount", i."dueDate",
       i."paymentMethod" AS "method", i."referenceNo", i."depositSlipUrl" AS "slipUrl",
       (i."leaseId" IS NOT NULL AND i."periodStart" IS NOT NULL) AS "rentBill",
+      i."description", i."leaseId", i."periodStart", i."periodEnd", i."updatedAt" AS "changedAt",
       CASE WHEN i."status" = 'PAID' THEN (
         SELECT g."actorName" FROM "PaymentLog" g
          WHERE g."invoiceId" = i."id" AND g."action" IN ('RECORDED', 'SLIP_APPROVED')
@@ -185,12 +191,19 @@ const PAYMENTS_SQL = `
 
 const MONTH_SQL = `to_char(${inPH('"date"')}, 'YYYY-MM')`;
 
-type RawPayment = Omit<PaymentRecord, "dueDate" | "paidAt"> & { dueDate: Date; paidAt: Date | null };
+type RawPayment = Omit<PaymentRecord, "dueDate" | "paidAt" | "periodStart" | "periodEnd"> & {
+  dueDate: Date;
+  paidAt: Date | null;
+  periodStart: Date | null;
+  periodEnd: Date | null;
+};
 
 const toRecord = (r: RawPayment): PaymentRecord => ({
   ...r,
   dueDate: new Date(r.dueDate).toISOString(),
   paidAt: r.paidAt ? new Date(r.paidAt).toISOString() : null,
+  periodStart: r.periodStart ? new Date(r.periodStart).toISOString() : null,
+  periodEnd: r.periodEnd ? new Date(r.periodEnd).toISOString() : null,
 });
 
 /** How many bills the home screen lists in each queue. */
@@ -210,7 +223,8 @@ export async function getPaymentOverviewAction() {
     const now = `(now() AT TIME ZONE 'Asia/Manila')`;
     const groups = {
       slips: `"state" = 'VERIFYING'`,
-      overdue: `"state" = 'OVERDUE'`,
+      // A rejected bill past its due day is still owed.
+      overdue: `("state" = 'OVERDUE' OR ("state" = 'REJECTED' AND ${inPH('"dueDate"')}::date < ${now}::date))`,
       today: `"state" = 'PAID' AND ${inPH('"paidAt"')}::date = ${now}::date`,
       month: `"state" = 'PAID' AND to_char(${inPH('"paidAt"')}, 'YYYY-MM') = to_char(${now}, 'YYYY-MM')`,
     };
@@ -220,13 +234,13 @@ export async function getPaymentOverviewAction() {
           `COUNT(*) FILTER (WHERE ${when})::int AS "${name}Count", COALESCE(SUM("amount") FILTER (WHERE ${when}), 0)::float AS "${name}Amount"`,
       )
       .join(", ");
-    // The longest waiting first.
-    const queue = (when: string) =>
-      prisma.$queryRawUnsafe<RawPayment[]>(`${PAYMENTS_SQL} SELECT * FROM d WHERE ${when} ORDER BY "dueDate", "id" LIMIT ${QUEUE_SIZE}`);
+    // The longest waiting first: proofs by when they were sent, bills by due day.
+    const queue = (when: string, oldest: string) =>
+      prisma.$queryRawUnsafe<RawPayment[]>(`${PAYMENTS_SQL} SELECT * FROM d WHERE ${when} ORDER BY "${oldest}", "id" LIMIT ${QUEUE_SIZE}`);
     const [[t], slips, overdue] = await Promise.all([
       prisma.$queryRawUnsafe<Record<string, number>[]>(`${PAYMENTS_SQL} SELECT ${columns} FROM d`),
-      queue(groups.slips),
-      queue(groups.overdue),
+      queue(groups.slips, "changedAt"),
+      queue(groups.overdue, "dueDate"),
     ]);
     const data: PaymentOverview = {
       slips: { count: t.slipsCount, amount: t.slipsAmount, rows: slips.map(toRecord) },
@@ -406,7 +420,9 @@ export async function getPaymentHistoryAction(input: { search?: string; status?:
 
     const [[matching], months] = await Promise.all([
       prisma.$queryRawUnsafe<{ total: number; amount: number }[]>(
-        `${PAYMENTS_SQL} SELECT COUNT(*)::int AS "total", COALESCE(SUM("amount"), 0)::float AS "amount" FROM d ${where}`,
+        // Cancelled bills only add up when they are what is being listed.
+        `${PAYMENTS_SQL} SELECT COUNT(*)::int AS "total",
+           COALESCE(SUM("amount")${input.status === "VOID" ? "" : ` FILTER (WHERE "state" <> 'VOID')`}, 0)::float AS "amount" FROM d ${where}`,
         ...params,
       ),
       prisma.$queryRawUnsafe<{ month: string; count: number }[]>(
@@ -432,6 +448,38 @@ export async function getPaymentHistoryAction(input: { search?: string; status?:
   } catch (error) {
     console.error("[PAYMENT_HISTORY_ERROR]:", error);
     return { success: false as const, error: "Couldn't load the payment history." };
+  }
+}
+
+/** What Payment history shows about one bill beyond its row. */
+export type PaymentDetails = {
+  periodStart: string | null;
+  periodEnd: string | null;
+  lines: InvoiceLine[];
+  /** What was done to this bill, newest first. */
+  log: PaymentLogEntry[];
+};
+
+/** Admin: the charges and history of one bill. */
+export async function getPaymentDetailsAction(invoiceId: string) {
+  try {
+    await requireStaffAny(...PAYMENT_STAFF);
+    const id = String(invoiceId ?? "");
+    const [bill, log] = await Promise.all([
+      prisma.invoice.findUnique({ where: { id }, select: { periodStart: true, periodEnd: true, lineItems: true } }),
+      prisma.paymentLog.findMany({ where: { invoiceId: id }, orderBy: { createdAt: "desc" }, take: 100 }),
+    ]);
+    if (!bill) return { success: false as const, error: "This bill no longer exists." };
+    const data: PaymentDetails = {
+      periodStart: bill.periodStart?.toISOString() ?? null,
+      periodEnd: bill.periodEnd?.toISOString() ?? null,
+      lines: Array.isArray(bill.lineItems) ? (bill.lineItems as InvoiceLine[]) : [],
+      log: log.map(toLogEntry),
+    };
+    return { success: true as const, data };
+  } catch (error) {
+    console.error("[PAYMENT_DETAILS_ERROR]:", error);
+    return { success: false as const, error: "Couldn't load the details of this bill." };
   }
 }
 

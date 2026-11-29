@@ -1,6 +1,6 @@
 "use client";
 
-import { optimizedImage } from "@/lib/media";
+import { optimizedImage, realPicture } from "@/lib/media";
 import React, { useState, useEffect, useRef } from "react";
 import { Navbar } from "@/components/navbar";
 import { Footer } from "@/components/footer";
@@ -20,7 +20,6 @@ import {
   MessageCircle,
   X,
   Loader2,
-  RefreshCw,
   Tag,
   ShoppingBag,
   Sparkles,
@@ -841,11 +840,17 @@ export default function PublicDigitalConcierge() {
                               className="w-full p-3 sm:p-4 flex items-center gap-3 sm:gap-4 hover:bg-kumo-tint transition-colors border-b border-kumo-line last:border-0 text-left group/item"
                             >
                               <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-lg sm:rounded-xl bg-kumo-recessed overflow-hidden shrink-0 border border-kumo-line">
-                                <img loading="lazy" decoding="async"
-                                  src={optimizedImage(s.logo_url || "/images/logo/logoshop.jpg", 160)}
-                                  className="w-full h-full object-cover group-hover/item:scale-110 transition-transform"
-                                  alt="Shop Logo"
-                                />
+                                {realPicture(s.logo_url) ? (
+                                  <img loading="lazy" decoding="async"
+                                    src={optimizedImage(s.logo_url, 160)}
+                                    className="w-full h-full object-cover group-hover/item:scale-110 transition-transform"
+                                    alt=""
+                                  />
+                                ) : (
+                                  <span aria-hidden className="flex h-full w-full items-center justify-center text-sm font-semibold text-kumo-subtle">
+                                    {s.shop_name.trim().charAt(0).toUpperCase() || "?"}
+                                  </span>
+                                )}
                               </div>
                               <div className="flex-1">
                                 <p className="text-xs font-semibold text-kumo-default line-clamp-1">

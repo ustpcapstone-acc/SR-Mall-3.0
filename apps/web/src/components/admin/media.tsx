@@ -1,9 +1,11 @@
 "use client";
 
+import { AdminDialog } from "@/components/admin/page-kit";
+
 const isVideoUrl = (url: string) => url.startsWith("data:video") || /\.(mp4|webm|ogg)$/i.test(url);
 
-/** A card's picture or video, or a note that there is none. */
-export function Thumb({ url, alt, empty = "No image" }: { url?: string | null; alt: string; empty?: string }) {
+/** A card's picture or video, or a note that there is none. With `onView`, pressing the picture opens it. */
+export function Thumb({ url, alt, empty = "No image", onView }: { url?: string | null; alt: string; empty?: string; onView?: () => void }) {
   return (
     <div className="relative aspect-video w-full overflow-hidden bg-kumo-recessed">
       {!url ? (
@@ -14,7 +16,38 @@ export function Thumb({ url, alt, empty = "No image" }: { url?: string | null; a
         // eslint-disable-next-line @next/next/no-img-element
         <img src={url} alt={alt} className="absolute inset-0 size-full object-cover" />
       )}
+      {url && onView && (
+        <button
+          type="button"
+          onClick={onView}
+          aria-label={`View image of ${alt}`}
+          className="absolute inset-0 cursor-zoom-in focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-brand"
+        />
+      )}
     </div>
+  );
+}
+
+/** The whole picture, uncropped, with a way to open it on its own. */
+export function FullImage({ url, alt }: { url: string; alt: string }) {
+  return (
+    <figure className="space-y-2">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={url} alt={alt} className="max-h-[60svh] w-full rounded-lg border border-kumo-line bg-kumo-recessed object-contain" />
+      <figcaption>
+        <a href={url} target="_blank" rel="noopener noreferrer" className="text-sm font-medium text-kumo-link hover:underline">
+          Open full size in a new tab
+        </a>
+      </figcaption>
+    </figure>
+  );
+}
+
+export function ImageDialog({ url, title, onClose }: { url: string; title: string; onClose: () => void }) {
+  return (
+    <AdminDialog open onClose={onClose} size="lg" title={title}>
+      <FullImage url={url} alt={title} />
+    </AdminDialog>
   );
 }
 

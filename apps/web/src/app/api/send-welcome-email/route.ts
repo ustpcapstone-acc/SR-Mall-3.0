@@ -1,8 +1,5 @@
 import { NextResponse } from 'next/server';
-import { sendGmail } from '@/lib/gmail';
-
-const escapeHtml = (value: string) =>
-  value.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+import { sendMallEmail } from '@/lib/mall-email';
 
 /**
  * Target of a Supabase database webhook. The webhook must send the header
@@ -42,22 +39,12 @@ export async function POST(req: Request) {
                  email.split('@')[0];
 
     // Send the Welcome Email
-    await sendGmail({
-      to: email,
-      subject: 'Welcome to SR-MANAGE!',
-      text: `Hello ${name}, thank you for logging in to SR-MANAGE. You can now access your dashboard.`,
-      html: `
-        <div style="font-family: sans-serif; padding: 20px; color: #333;">
-          <h2 style="color: #BE1E2D;">Welcome to SR-MANAGE!</h2>
-          <p>Hello <strong>${escapeHtml(String(name))}</strong>,</p>
-          <p>Thank you for logging in to SR-MANAGE. We're excited to have you on board!</p>
-          <p>You can now access your dashboard and explore all the features we offer for property and mall management.</p>
-          <div style="margin-top: 30px; border-top: 1px solid #eee; padding-top: 20px; font-size: 12px; color: #777;">
-            <p>This is an automated message. Please do not reply to this email.</p>
-            <p>SR Mall Management Team</p>
-          </div>
-        </div>
-      `
+    await sendMallEmail(email, 'Welcome to SR Mall', {
+      eyebrow: 'Your account',
+      title: 'Welcome to SR Mall',
+      message: `Hello ${String(name)}, thank you for signing in. You can now use your account.`,
+      link: '/',
+      ctaLabel: 'Visit SR Mall',
     });
 
     console.log(`[WELCOME_EMAIL]: Sent successfully to ${email}`);

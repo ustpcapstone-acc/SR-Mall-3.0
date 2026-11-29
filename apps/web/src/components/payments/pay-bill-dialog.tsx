@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Banner, Button, Loader, cn } from "@cloudflare/kumo";
+import { Banner, Button, Checkbox, Loader, cn } from "@cloudflare/kumo";
 import { Copy, UploadSimple } from "@phosphor-icons/react";
 import { toast } from "sonner";
 import { AdminDialog } from "@/components/admin/page-kit";
@@ -9,7 +9,7 @@ import { submitDepositSlip } from "@/app/actions/finance";
 import { getQrPaymentsAction } from "@/app/actions/qr-payments";
 import type { BillToPay } from "@/app/actions/workspace";
 import { peso } from "@/lib/leasing";
-import { PROOF_FOLDER, type QrPayment } from "@/lib/payment-proof";
+import { PROOF_FOLDER, PROOF_TERMS, type QrPayment } from "@/lib/payment-proof";
 
 /** The choice for a bank deposit made without any of the QR codes. */
 const SLIP = "slip";
@@ -24,17 +24,56 @@ async function copy(value: string, what: string) {
   }
 }
 
-/**
- * Pay one bill online: pick a QR code, pay in your own app or bank, then send a
- * picture of the proof. The office checks it before the bill counts as paid.
- */
+/** Pay one bill online with a proof picture. */
 export function PayBillDialog({ bill, onClose, onSent }: { bill: BillToPay; onClose: () => void; onSent: () => void }) {
+  return (
+    <ProofDialog
+      title={bill.officeNote ? "Send proof again" : "Pay bill"}
+      description={`${bill.invoiceNumber}, ${bill.description}`}
+      amount={bill.amount}
+      officeNote={bill.officeNote}
+      // The window only sends once the terms are ticked.
+      submit={(proof) => submitDepositSlip(bill.id, proof.url, proof.storageKey, proof.method, true)}
+      onClose={onClose}
+      onSent={onSent}
+    />
+  );
+}
+
+/** The uploaded proof, ready to be saved. */
+export type SentProof = { url: string; storageKey: string; method?: string };
+
+/**
+ * Pay online: pick a QR code, pay in your own app or bank, then send a picture
+ * of the proof. The office checks it before the payment counts.
+ */
+export function ProofDialog({
+  title,
+  description,
+  amount,
+  officeNote,
+  children,
+  submit,
+  onClose,
+  onSent,
+}: {
+  title: string;
+  description: string;
+  amount: number;
+  officeNote?: string | null;
+  /** Shown above the amount, for choices that change it. */
+  children?: React.ReactNode;
+  submit: (proof: SentProof) => Promise<{ success: boolean; error?: string }>;
+  onClose: () => void;
+  onSent: () => void;
+}) {
   const [ways, setWays] = useState<QrPayment[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [choice, setChoice] = useState<string | null>(null);
   const [photo, setPhoto] = useState<{ file: File; preview: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [agreed, setAgreed] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -56,14 +95,14 @@ export function PayBillDialog({ bill, onClose, onSent }: { bill: BillToPay; onCl
   const way = ways?.find((w) => w.id === choice) ?? null;
 
   const send = async () => {
-    if (!photo || sending) return;
+    if (!photo || !agreed || sending) return;
     setSending(true);
     setError(null);
     try {
       const { getCloudStorageProvider } = await import("@/lib/cloud-storage");
       const { shrinkImage } = await import("@/lib/shrink-image");
       const stored = await getCloudStorageProvider().uploadFile(await shrinkImage(photo.file), PROOF_FOLDER);
-      const res = await submitDepositSlip(bill.id, stored.url, stored.key, way?.method);
+      const res = await submit({ url: stored.url, storageKey: stored.key, method: way?.method });
       if (!res.success) {
         setError(res.error || "Couldn't send the proof.");
         return;
@@ -82,27 +121,28 @@ export function PayBillDialog({ bill, onClose, onSent }: { bill: BillToPay; onCl
     <AdminDialog
       open
       onClose={() => !sending && onClose()}
-      title={bill.officeNote ? "Send proof again" : "Pay bill"}
-      description={`${bill.invoiceNumber}, ${bill.description}`}
+      title={title}
+      description={description}
       footer={
         <>
           <Button variant="secondary" disabled={sending} onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="primary" loading={sending} disabled={!photo || !ways} onClick={send}>
+          <Button variant="primary" loading={sending} disabled={!photo || !ways || !agreed} onClick={send}>
             Send proof
           </Button>
         </>
       }
     >
       <div className="space-y-5">
-        {bill.officeNote && <Banner variant="error" description={bill.officeNote} />}
+        {officeNote && <Banner variant="error" description={officeNote} />}
+        {children}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-kumo-line bg-kumo-recessed p-4">
           <div>
             <p className="text-sm text-kumo-subtle">Amount to pay</p>
-            <p className="text-2xl font-semibold tabular-nums text-kumo-default">{peso(bill.amount)}</p>
+            <p className="text-2xl font-semibold tabular-nums text-kumo-default">{peso(amount)}</p>
           </div>
-          <Button size="sm" variant="secondary" icon={<Copy />} onClick={() => copy(bill.amount.toFixed(2), "Amount")}>
+          <Button size="sm" variant="secondary" icon={<Copy />} onClick={() => copy(amount.toFixed(2), "Amount")}>
             Copy amount
           </Button>
         </div>
@@ -176,6 +216,30 @@ export function PayBillDialog({ bill, onClose, onSent }: { bill: BillToPay; onCl
                   e.target.value = "";
                   if (file) setPhoto({ file, preview: URL.createObjectURL(file) });
                 }}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <h3 id="proof-terms" className="text-sm font-semibold text-kumo-default">
+                Terms and Conditions
+              </h3>
+              <div
+                role="region"
+                aria-labelledby="proof-terms"
+                tabIndex={0}
+                className="max-h-44 overflow-y-auto rounded-lg border border-kumo-line p-3 focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                <ol className="list-decimal space-y-2 pl-5 text-sm text-kumo-subtle">
+                  {PROOF_TERMS.map((term) => (
+                    <li key={term}>{term}</li>
+                  ))}
+                </ol>
+              </div>
+              <Checkbox
+                label="I have read and agree to the Terms and Conditions."
+                checked={agreed}
+                disabled={sending}
+                onCheckedChange={(v) => setAgreed(v === true)}
               />
             </div>
             {error && <Banner variant="error" description={error} />}

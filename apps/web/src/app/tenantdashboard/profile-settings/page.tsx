@@ -31,6 +31,7 @@ import {
 import { NotificationsCard, PasswordCard, PhotoPicker } from "@/components/settings/settings-cards";
 import { ProfileCard } from "@/components/settings/profile-card";
 import { useMyAccount } from "@/components/settings/use-my-account";
+import { EditableSelect } from "@/components/editable-select";
 
 type Tab = "profile" | "shop" | "password" | "notifications";
 
@@ -229,14 +230,13 @@ export default function TenantProfileSettings() {
                   <input value={sf.shopName} onChange={(e) => myShop.set({ shopName: e.target.value })} className={INPUT_CLASS} maxLength={80} />
                 </Field>
                 <Field label="Category">
-                  <select value={sf.category} onChange={(e) => myShop.set({ category: e.target.value })} className={INPUT_CLASS}>
-                    {!(SHOP_CATEGORIES as readonly string[]).includes(sf.category) && <option value={sf.category}>{sf.category}</option>}
-                    {SHOP_CATEGORIES.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
+                  <EditableSelect
+                    ariaLabel="Category"
+                    options={SHOP_CATEGORIES}
+                    value={sf.category}
+                    onChange={(category) => myShop.set({ category })}
+                    inputClassName={`${INPUT_CLASS} h-auto pr-9`}
+                  />
                 </Field>
                 <Field label="Shop phone" hint="Customers can tap to call from your shop page.">
                   <input

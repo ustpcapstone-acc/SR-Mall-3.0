@@ -1,15 +1,16 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Button, Input, InputArea, Loader, Select, cn } from "@cloudflare/kumo";
-import { ArrowClockwise, Camera, Plus } from "@phosphor-icons/react";
+import { Button, Input, InputArea, Loader, cn } from "@cloudflare/kumo";
+import { Camera, Plus } from "@phosphor-icons/react";
 import { toast } from "sonner";
 import { useAuth } from "@/app/providers";
 import { useDraft } from "@/lib/drafts/use-draft";
 import { DraftNote } from "@/components/drafts/draft-note";
 import { createComplaintAction, getComplaintAction, getMyComplaintsAction } from "@/app/actions/complaint";
 import { announceComplaintsChanged } from "@/lib/complaint-unread";
+import { useAutoRefresh } from "@/lib/use-auto-refresh";
 import {
   COMPLAINT_CATEGORIES,
   COMPLAINT_PRIORITIES,
@@ -29,6 +30,7 @@ import {
   uploadComplaintPhoto,
 } from "@/components/complaints/complaint-view";
 import { AdminDialog, AdminPage, EmptyNote, PageTabs, Panel } from "@/components/admin/page-kit";
+import { EditableSelect } from "@/components/editable-select";
 
 function NewComplaintModal({ userId, onClose, onCreated }: { userId: string; onClose: () => void; onCreated: (id: string) => void }) {
   const [category, setCategory] = useState("");
@@ -96,20 +98,14 @@ function NewComplaintModal({ userId, onClose, onCreated }: { userId: string; onC
       }
     >
       <div className="space-y-4">
-        <Select
+        <EditableSelect
           label="Category"
+          placeholder="Choose or type a category"
+          options={COMPLAINT_CATEGORIES}
           value={category}
-          items={{ "": "Select a category", ...Object.fromEntries(COMPLAINT_CATEGORIES.map((c) => [c, c])) }}
-          onValueChange={(v) => setCategory((v as string) ?? "")}
+          onChange={setCategory}
           className="w-full"
-        >
-          <Select.Option value="">Select a category</Select.Option>
-          {COMPLAINT_CATEGORIES.map((c) => (
-            <Select.Option key={c} value={c}>
-              {c}
-            </Select.Option>
-          ))}
-        </Select>
+        />
 
         <div className="space-y-1">
           <Input
@@ -232,23 +228,32 @@ function TenantComplaints() {
 
   const select = (id: string | null) => router.replace(id ? `${pathname}?id=${id}` : pathname, { scroll: false });
 
-  const loadList = useCallback(async () => {
+  /** `quiet` (the auto refresh) keeps what is on screen if it fails. */
+  const loadList = useCallback(async (quiet = false) => {
     if (!user?.id) return;
     const res = await getMyComplaintsAction(user.id);
     if (res.success) setComplaints(res.complaints);
-    else toast.error(res.error);
+    else if (!quiet) toast.error(res.error);
     setLoading(false);
   }, [user?.id]);
 
-  const loadDetail = useCallback(async () => {
+  /** The complaint on screen now, to drop an answer about one left behind. */
+  const openId = useRef(selectedId);
+  useEffect(() => {
+    openId.current = selectedId;
+  }, [selectedId]);
+
+  const loadDetail = useCallback(async (quiet = false) => {
     if (!user?.id || !selectedId) return setDetail(null);
     const res = await getComplaintAction(user.id, selectedId);
+    if (openId.current !== selectedId) return;
     if (res.success) {
       setDetail(res.complaint);
       // Opening it marks it read.
       setComplaints((all) => all.map((c) => (c.id === selectedId ? { ...c, unread: false } : c)));
-      announceComplaintsChanged();
-    } else {
+      // A quiet round only recounts the sidebar when it brought something new.
+      if (!quiet || res.complaint.unread) announceComplaintsChanged();
+    } else if (!quiet) {
       toast.error(res.error);
       setDetail(null);
     }
@@ -278,6 +283,12 @@ function TenantComplaints() {
     await Promise.all([loadList(), loadDetail()]);
   };
 
+  // The open complaint first, so the list already counts it as read.
+  useAutoRefresh(async () => {
+    await loadDetail(true);
+    await loadList(true);
+  });
+
   if (!user?.id) return null;
 
   return (
@@ -285,12 +296,9 @@ function TenantComplaints() {
       title="Complaints"
       description="Report a problem to the mall admin and follow it here, without going to the office."
       actions={
-        <>
-          <Button variant="secondary" shape="square" icon={<ArrowClockwise />} aria-label="Refresh" onClick={refreshAll} />
-          <Button variant="primary" icon={<Plus />} onClick={() => setShowNew(true)}>
-            New complaint
-          </Button>
-        </>
+        <Button variant="primary" icon={<Plus />} onClick={() => setShowNew(true)}>
+          New complaint
+        </Button>
       }
     >
       <div className="grid items-start gap-6 lg:grid-cols-12">
