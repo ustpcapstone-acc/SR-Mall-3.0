@@ -28,6 +28,7 @@ import { DashboardSkeleton } from "@/components/dashboard-skeleton";
 import { RecordCashPaymentModal } from "@/components/admin/record-cash-payment-modal";
 import { RecordPaymentGuide } from "@/components/admin/record-payment-guide";
 import { PaymentScheduleButton } from "@/components/payments/payment-schedule-button";
+import { DashboardAnalytics } from "@/components/admin/dashboard-analytics";
 import { toast } from "sonner";
 
 // ─── Formatting ──────────────────────────────────────────────────────────────
@@ -226,6 +227,8 @@ export default function AdminDashboard() {
           <OccupancyDonut occupancy={occupancy} rate={occupancyRate} />
         </Panel>
       </div>
+
+      <DashboardAnalytics />
 
       <div className="grid items-start gap-6 lg:grid-cols-3">
         <Panel
