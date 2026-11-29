@@ -18,6 +18,12 @@ export const CODE_LIMITS = { emailAndAddress: 5, email: 10, address: 30 };
 /** Requests for a reset code, so nobody's inbox can be flooded. */
 export const SEND_LIMITS = { emailAndAddress: 3, email: 5, address: 30 };
 
+/** "Is this email free?" on public forms. Counted apart from sign-in tries. */
+export const CHECK_LIMITS = { emailAndAddress: 10, email: 30, address: 40 };
+
+export const tooManyChecks = (minutes: number) =>
+  `Too many email checks. Please wait ${minutes} minute${minutes === 1 ? "" : "s"} and try again.`;
+
 const minutesText = (minutes: number) => `${minutes} minute${minutes === 1 ? "" : "s"}`;
 
 export const tooManyCodes = (minutes: number) =>

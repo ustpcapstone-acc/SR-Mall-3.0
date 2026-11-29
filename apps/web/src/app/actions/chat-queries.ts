@@ -1,5 +1,6 @@
 "use server";
 
+import { kindOfRole } from "@/lib/account-roles";
 import { auditEntry } from "@/lib/audit-server";
 import { findShopRef, shopRef } from "@/lib/shops";
 import { signalChat } from "@/lib/chat-signal";
@@ -60,6 +61,8 @@ function asShop<T extends { id: string; tenant?: any }>(
   person: T,
   shop: { id: string; shopName: string; logoUrl: string | null; leases: { unitId: string }[] } | null | undefined,
 ): T {
+  // A customer whose application is still waiting is shown as themself.
+  if (person?.tenant && kindOfRole((person as { role?: string }).role) === "CUSTOMER") return { ...person, tenant: null };
   if (!shop || !person?.tenant) return person;
   const unitId = shop.leases.map((l) => l.unitId).join(", ");
   return { ...person, tenant: { ...person.tenant, id: shop.id, shopName: shop.shopName, unitId, logoUrl: shop.logoUrl } };
@@ -733,11 +736,11 @@ export async function replyToConversation(
     let senderDisplayName = senderUser?.name || "a user";
     if (senderUser?.role === "ADMIN") {
       senderDisplayName = "SR Mall Admin";
-    } else if (senderUser?.tenant?.shopName) {
+    } else if (senderUser?.role === "TENANT" && senderUser.tenant?.shopName) {
       senderDisplayName = senderUser.tenant.shopName;
-    } else if (conversation.user?.tenant?.shopName && conversation.user.id === senderId) {
+    } else if (conversation.user?.role === "TENANT" && conversation.user.tenant?.shopName && conversation.user.id === senderId) {
       senderDisplayName = conversation.user.tenant.shopName;
-    } else if (conversation.target?.tenant?.shopName && conversation.target.id === senderId) {
+    } else if (conversation.target?.role === "TENANT" && conversation.target.tenant?.shopName && conversation.target.id === senderId) {
       senderDisplayName = conversation.target.tenant.shopName;
     }
     senderDisplayName = senderDisplayName.trim();

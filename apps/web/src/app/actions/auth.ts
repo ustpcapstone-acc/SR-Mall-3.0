@@ -26,6 +26,13 @@ import {
 import { staffHomePath } from "@/lib/permissions";
 import { PAGE_SIZE, clampPage, likeText } from "@/lib/paging";
 import { staffHome } from "@/lib/tenant-permissions";
+import { EMAIL_TAKEN_SIGN_IN } from "@/lib/account-roles";
+import {
+  cancelInvitations,
+  findAccountByEmail,
+  joinedAsCustomer,
+  releaseEndedStaff,
+} from "@/lib/account-roles-server";
 import { guardGoogleSignIn, guardPasswordSignIn, guardResetCode, guardResetRequest } from "@/lib/login-guard";
 
 // ─── Portals ─────────────────────────────────────────────────────────────────
@@ -69,6 +76,7 @@ export async function logoutAction() {
 /** Who the signed session belongs to; the browser uses it to drop a stale local session. */
 export async function getSessionUserAction() {
   const account = await currentAccount();
+  // The browser compares both, so a role change signs the old session out.
   return account ? { id: actingUserId(account), type: account.type } : null;
 }
 
@@ -126,6 +134,9 @@ export async function signInWithGoogleAction(accessToken: string, portal: Accoun
     const googleAvatar: string | undefined = meta.avatar_url || meta.picture || undefined;
 
     let user = await prisma.user.findUnique({ where: { email }, include: { tenant: true } });
+    if (user?.role === "TENANT_STAFF" && (await releaseEndedStaff(user.id)).length) {
+      user = await prisma.user.findUnique({ where: { email }, include: { tenant: true } });
+    }
     const staffTry = portal === "ADMIN" || user?.role === "ADMIN";
     const refused = async (why: string) => {
       if (staffTry) await auditSignIn({ userId: user?.id ?? null, email }, { ok: false, how: "Google", why });
@@ -134,7 +145,9 @@ export async function signInWithGoogleAction(accessToken: string, portal: Accoun
       await refused("Wrong sign-in page for this account");
       return { success: false as const, error: wrongPortalError(accountTypeOf(user.role), portal) };
     }
-    if (user?.role === "TENANT_STAFF") {
+    // Staff accounts a store made sign in with their password. Someone who
+    // joined with their own account keeps every way they signed in before.
+    if (user?.role === "TENANT_STAFF" && !(await joinedAsCustomer([user.id])).has(user.id)) {
       return { success: false as const, error: "Store staff sign in with their email and password." };
     }
     if (!user && portal !== "CUSTOMER") {
@@ -175,18 +188,28 @@ export async function signInWithGoogleAction(accessToken: string, portal: Accoun
       };
     }
 
+    // Store staff act for the store owner, as with a password sign-in.
+    let actingId = user.id;
+    if (user.role === "TENANT_STAFF") {
+      forgetAccount(user.id);
+      const account = await loadAccount(user.id);
+      if (!account?.tenantStaff) return { success: false as const, error: STAFF_OFF };
+      actingId = account.tenantStaff.ownerUserId;
+    }
+
     await startSession(user.id, accountTypeOf(user.role));
     if (user.role === "ADMIN") await auditSignIn({ userId: user.id, email }, { ok: true, how: "Google" });
     return {
       success: true as const,
       redirectTo: await homeFor(user.id, accountTypeOf(user.role)),
       data: {
-        id: user.id,
+        id: actingId,
         name: user.name || user.email.split("@")[0],
         email: user.email,
         role: user.role,
         avatarUrl: user.avatarUrl || null,
-        tenantId: user.tenant?.id || null,
+        // A customer waiting on an application isn't a tenant yet.
+        tenantId: user.role === "TENANT" ? user.tenant?.id || null : null,
         isBlacklisted: user.isBlacklisted,
       },
     };
@@ -200,6 +223,8 @@ export async function signInWithGoogleAction(accessToken: string, portal: Accoun
 }
 
 // ─── Email + password ────────────────────────────────────────────────────────
+
+const STAFF_OFF = "Your staff access is turned off. Ask the store owner to turn it back on.";
 
 /** Values stored for accounts that were created through Google (no real password). */
 const PLACEHOLDER_PASSWORDS = new Set([GOOGLE_ACCOUNT_PASSWORD, "OAUTH_USER"]);
@@ -231,7 +256,10 @@ export async function loginAction(
     // The try limit and "I'm not a robot" come before the account is looked at.
     const guard = await guardPasswordSignIn(email, data.captchaToken);
     if (!guard.ok) return { success: false, error: guard.error };
-    const user = await prisma.user.findUnique({ where: { email }, include: { tenant: true } });
+    let user = await prisma.user.findUnique({ where: { email }, include: { tenant: true } });
+    if (user?.role === "TENANT_STAFF" && (await releaseEndedStaff(user.id)).length) {
+      user = await prisma.user.findUnique({ where: { email }, include: { tenant: true } });
+    }
 
     // Tries on the staff portal, or on a staff account, go in the audit log.
     const staffTry = portal === "ADMIN" || user?.role === "ADMIN";
@@ -280,7 +308,7 @@ export async function loginAction(
       forgetAccount(user.id);
       const account = await loadAccount(user.id);
       if (!account?.tenantStaff) {
-        return { success: false, error: "Your staff access is turned off. Ask the store owner to turn it back on." };
+        return { success: false, error: STAFF_OFF };
       }
       actingId = account.tenantStaff.ownerUserId;
     }
@@ -296,7 +324,7 @@ export async function loginAction(
         email: user.email,
         role: user.role,
         avatarUrl: user.avatarUrl || null,
-        tenantId: user.tenant?.id || null,
+        tenantId: user.role === "TENANT" ? user.tenant?.id || null : null,
         isBlacklisted: user.isBlacklisted,
       },
     };
@@ -321,16 +349,9 @@ export async function signUpAction(data: {
     if (!isAllowedEmail(email)) {
       return { success: false, error: "Please use a Gmail address (@gmail.com) to create an account." };
     }
-    // Check if user already exists
-    const existingUser = await prisma.user.findUnique({
-      where: { email },
-    });
-
-    if (existingUser) {
-      return {
-        success: false,
-        error: "A user with this email already exists.",
-      };
+    // One account per email, whatever its role or capitals.
+    if (await findAccountByEmail(email)) {
+      return { success: false, error: EMAIL_TAKEN_SIGN_IN };
     }
 
     // Hash the password
@@ -362,6 +383,7 @@ export async function signUpAction(data: {
       },
     };
   } catch (error: any) {
+    if (error?.code === "P2002") return { success: false, error: EMAIL_TAKEN_SIGN_IN };
     console.error("[SIGNUP_ERROR]:", error);
     return {
       success: false,
@@ -493,6 +515,7 @@ async function deleteUserCascade(
     await tx.user.delete({ where: { id: userId } });
     if (audit) await tx.auditLog.create({ data: audit });
   });
+  if (user.tenant) (await releaseEndedStaff()).forEach(forgetAccount);
   return true;
 }
 
@@ -618,6 +641,7 @@ export async function updateUserRoleAction(userId: string, newRole: string, _act
       if (user.role !== newRole) await tx.auditLog.create({ data: entry });
     });
 
+    if (newRole !== "CUSTOMER") await cancelInvitations(userId);
     forgetAccount(userId);
     revalidatePath("/admindashboard/user-management");
     return { success: true };
@@ -934,8 +958,8 @@ export async function updateMyAccountAction(
         return { success: false, error: "Your account signs in with Google, so its email is your Gmail and can't be changed." };
       }
       if (!isAllowedEmail(wanted)) return { success: false, error: "Your email must be a Gmail address (@gmail.com)." };
-      const taken = await prisma.user.findUnique({ where: { email: wanted }, select: { id: true } });
-      if (taken) return { success: false, error: "That email is already used by another account." };
+      const taken = await findAccountByEmail(wanted);
+      if (taken && taken.id !== userId) return { success: false, error: "That email is already used by another account." };
       email = wanted;
     }
 

@@ -38,6 +38,7 @@ import {
   getAllTenantsAction,
   deleteTenantAction,
   approveTenantAction,
+  rejectTenantApplicationAction,
   getTenantReportDataAction,
   adminUpdateTenantAction,
 } from "@/app/actions/tenant";
@@ -82,6 +83,8 @@ interface Tenant {
     email: string;
     name: string;
   };
+  /** The application is on a customer account, which changes role only on approval. */
+  customerAccount?: boolean;
   category?: string;
   /** Active leases, oldest first, and what they add up to (see lib/tenant-rent). */
   leases: RentLease[];
@@ -241,6 +244,9 @@ export default function TenantMonitoring() {
   const [availableSlots, setAvailableSlots] = useState<any[]>([]);
   const [selectedUnitForApproval, setSelectedUnitForApproval] =
     useState<string>("");
+  /** Why an application is refused, for the tenant it was typed for. */
+  const [refusal, setRefusal] = useState({ id: "", reason: "" });
+  const [isRejecting, setIsRejecting] = useState(false);
   // Floor Spaces and Map links here to one tenant (?tenant=id).
   const wantedTenant = useRef<string | null>(null);
   useEffect(() => {
@@ -508,6 +514,25 @@ export default function TenantMonitoring() {
       setToast({ msg: "Error approving merchant", type: "error" });
     } finally {
       setIsApproving(null);
+    }
+  };
+
+  const handleRejectApplication = async (tenantId: string, reason: string) => {
+    setIsRejecting(true);
+    try {
+      const result = await rejectTenantApplicationAction(tenantId, reason);
+      if (result.success) {
+        setToast({ msg: "Application rejected. The applicant was told why.", type: "success" });
+        setSelectedTenant(null);
+        setRefusal({ id: "", reason: "" });
+        loadTenants();
+      } else {
+        setToast({ msg: result.error || "Couldn't reject the application", type: "error" });
+      }
+    } catch {
+      setToast({ msg: "Couldn't reject the application", type: "error" });
+    } finally {
+      setIsRejecting(false);
     }
   };
 
@@ -1518,7 +1543,9 @@ export default function TenantMonitoring() {
                 <div>
                   <h3 className="text-sm font-semibold text-kumo-default">Approve Application</h3>
                   <p className="text-sm text-kumo-subtle">
-                    Assign a unit to approve this merchant. This changes their account role to Tenant.
+                    {selectedTenant.customerAccount
+                      ? "Applied with a customer account. Approving makes it a tenant account; rejecting keeps it a customer account."
+                      : "Assign a unit to approve this merchant. Rejecting turns the new account into a customer account."}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -1539,6 +1566,25 @@ export default function TenantMonitoring() {
                     onClick={() => handleApproveTenant(selectedTenant.id)}
                   >
                     Approve &amp; Assign Unit
+                  </Button>
+                </div>
+                <div className="space-y-2 border-t border-kumo-line pt-3">
+                  <InputArea
+                    label="Reason for rejecting"
+                    description="The applicant sees this."
+                    rows={2}
+                    maxLength={1000}
+                    value={refusal.id === selectedTenant.id ? refusal.reason : ""}
+                    onValueChange={(v) => setRefusal({ id: selectedTenant.id, reason: v })}
+                    className="w-full"
+                  />
+                  <Button
+                    variant="secondary-destructive"
+                    loading={isRejecting}
+                    disabled={refusal.id !== selectedTenant.id || !refusal.reason.trim()}
+                    onClick={() => handleRejectApplication(selectedTenant.id, refusal.reason)}
+                  >
+                    Reject application
                   </Button>
                 </div>
               </section>

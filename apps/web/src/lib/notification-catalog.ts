@@ -224,6 +224,16 @@ export const NOTIFICATION_CATALOG: NotificationTypeMeta[] = [
     link: { DEFAULT: "/" },
   },
   {
+    type: "STAFF_INVITATION",
+    label: "Staff Invitations",
+    description: "A store invited you to its staff, or someone answered your invitation.",
+    group: "ACTION",
+    audience: ["CUSTOMER", "TENANT"],
+    defaultEnabled: true,
+    defaultChannels: ["IN_APP"],
+    link: { TENANT: "/tenantdashboard/staff", DEFAULT: "/account" },
+  },
+  {
     type: "MERCHANT_APPLICATION_UPDATE",
     label: "Merchant Application Result",
     description: "Your application to open a shop was approved or declined.",

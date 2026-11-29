@@ -29,6 +29,7 @@ const DEFAULT_HOURS = "Mon–Sun: 10:00 AM – 9:00 PM";
 
 const FIND_YOUR_WAY = [
   { href: "/about", label: "About us" },
+  { href: "/#how-to-use", label: "How to use" },
   { href: "/tenant-directory", label: "Shops" },
   { href: "/products", label: "Products" },
   { href: "/available-spaces", label: "Spaces" },

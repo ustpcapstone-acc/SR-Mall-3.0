@@ -10,6 +10,7 @@ import React, {
 } from "react";
 import { supabase } from "@/utils/supabase";
 import { getSessionUserAction, logoutAction } from "./actions/auth";
+import { accountTypeOf } from "@/lib/session";
 
 // ─── Auth Context ─────────────────────────────────────────────────────────────
 
@@ -167,6 +168,25 @@ export const AppProviders = ({ children }: { children: React.ReactNode }) => {
     });
   }, []);
 
+  const lastCheckRef = useRef(0);
+  // The server cookie is the source of truth. If this browser still shows a
+  // session the server no longer has (expired, signed out elsewhere, account
+  // suspended or its role changed), drop it.
+  const checkServer = useCallback(() => {
+    const asked = readStoredSession();
+    if (!asked || Date.now() - lastCheckRef.current < 30_000) return;
+    lastCheckRef.current = Date.now();
+    getSessionUserAction()
+      .then((server) => {
+        const now = readStoredSession();
+        // Someone signed in again while we asked: that session is newer.
+        if (!now || now.user.id !== asked.user.id || now.user.role !== asked.user.role) return;
+        const changed = !!now.user.role && !!server && accountTypeOf(now.user.role) !== server.type;
+        if (!server || server.id !== now.user.id || changed) logout();
+      })
+      .catch(() => {});
+  }, [logout]);
+
   // Hydrate the cached session, watch for expiry, and mirror logins/logouts
   // between tabs. Existing pre-expiry sessions are deliberately discarded.
   useEffect(() => {
@@ -202,25 +222,19 @@ export const AppProviders = ({ children }: { children: React.ReactNode }) => {
       }
     };
 
-    const onFocus = () => checkExpiry();
+    const onFocus = () => {
+      checkExpiry();
+      checkServer();
+    };
     const onVisibility = () => {
-      if (document.visibilityState === "visible") checkExpiry();
+      if (document.visibilityState === "visible") onFocus();
     };
 
     window.addEventListener("storage", onStorage);
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisibility);
 
-    // The server cookie is the source of truth. If this browser still shows a
-    // session the server no longer has (expired, signed out elsewhere,
-    // account suspended), drop it.
-    if (stored) {
-      getSessionUserAction()
-        .then((server) => {
-          if (!server || server.id !== stored.user.id) logout();
-        })
-        .catch(() => {});
-    }
+    checkServer();
 
     const { data } = supabase.auth.onAuthStateChange((event) => {
       if (event === "SIGNED_OUT" && readStoredSession()) logout();
@@ -233,7 +247,7 @@ export const AppProviders = ({ children }: { children: React.ReactNode }) => {
       document.removeEventListener("visibilitychange", onVisibility);
       data.subscription.unsubscribe();
     };
-  }, [logout]);
+  }, [logout, checkServer]);
 
   return (
     <AuthContext.Provider

@@ -25,6 +25,8 @@ export function optimizedImage(url: string | null | undefined, width = 1200): st
   return `${url.slice(0, at + UPLOAD.length)}f_auto,q_auto,c_limit,w_${w}/${rest}`;
 }
 
+export const isVideoUrl = (url: string) => url.startsWith("data:video") || /\.(mp4|webm|ogg)$/i.test(url);
+
 /** A saved picture that can be shown: not a lost browser preview or an old stand-in. */
 export const realPicture = (url?: string | null) =>
   url && !url.startsWith("blob:") && !url.includes("placeholder") ? url : null;

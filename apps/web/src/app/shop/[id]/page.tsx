@@ -1,7 +1,7 @@
 "use client";
 
 import { formatPrice } from "@/lib/price";
-import { optimizedImage, realPicture } from "@/lib/media";
+import { optimizedImage, realPicture, isVideoUrl } from "@/lib/media";
 import {
   availabilityLabel,
   isOutOfStock,
@@ -970,7 +970,17 @@ export default function ShopProfilePage() {
                       className="overflow-hidden rounded-2xl border border-kumo-line bg-kumo-base shadow-xs"
                     >
                       <div className="relative aspect-16/10 bg-kumo-recessed">
-                        {sale.image_url &&
+                        {realPicture(sale.image_url) && isVideoUrl(sale.image_url) ? (
+                          <video
+                            src={sale.image_url}
+                            controls
+                            muted
+                            playsInline
+                            preload="metadata"
+                            aria-label={sale.title}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : sale.image_url &&
                         !sale.image_url.startsWith("blob:") ? (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img loading="lazy" decoding="async"
@@ -988,6 +998,9 @@ export default function ShopProfilePage() {
                         <h3 className="text-lg font-semibold leading-tight text-kumo-default sm:text-xl">
                           {sale.title}
                         </h3>
+                        {sale.details && (
+                          <p className="whitespace-pre-line text-sm leading-relaxed text-kumo-subtle wrap-anywhere">{sale.details}</p>
+                        )}
                         <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-kumo-subtle">
                           <CalendarDays size={12} className="text-primary" />{" "}
                           Until {formatSaleDate(saleEndsAt(sale))}

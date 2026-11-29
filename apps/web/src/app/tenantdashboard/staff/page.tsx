@@ -6,6 +6,8 @@ import { Banner, Button, Checkbox, Dialog, Input, Loader, Select, Table, Tabs } 
 import { PencilSimple, Plus, Trash } from "@phosphor-icons/react";
 import { toast } from "sonner";
 import {
+  cancelStaffInvitationAction,
+  checkStaffEmailAction,
   createSpaceStaffAction,
   deleteSpaceRoleAction,
   listSpaceStaffAction,
@@ -14,6 +16,7 @@ import {
   saveSpaceRoleAction,
   setSpaceStaffActiveAction,
   setSpaceStaffRoleAction,
+  type SpaceInviteRow,
   type SpaceRoleRow,
   type SpaceStaffRow,
 } from "@/app/actions/space-staff";
@@ -21,10 +24,11 @@ import { SPACE_SECTIONS } from "@/lib/tenant-permissions";
 import { DialogHeader } from "@/components/leasing/shared";
 import { useDraft } from "@/lib/drafts/use-draft";
 import { DraftNote } from "@/components/drafts/draft-note";
+import { formatPHDate } from "@/lib/ph-date";
 
 const sectionLabel = (key: string) => SPACE_SECTIONS.find((s) => s.key === key)?.label ?? key;
 
-type Data = { unitId: string; roles: SpaceRoleRow[]; staff: SpaceStaffRow[] };
+type Data = { unitId: string; roles: SpaceRoleRow[]; staff: SpaceStaffRow[]; invitations: SpaceInviteRow[] };
 
 export default function SpaceStaffPage() {
   const [data, setData] = useState<Data | null>(null);
@@ -68,7 +72,7 @@ export default function SpaceStaffPage() {
           <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-kumo-default">Staff{data ? `, Unit ${data.unitId}` : ""}</h1>
           <p className="mt-1 max-w-2xl text-sm text-kumo-subtle">
             Staff sign in as a tenant on the sign-in page, with their own email and password. They only see this space, and only the
-            sections their role opens.
+            sections their role opens. Someone with a customer account is invited, and joins when they accept.
           </p>
         </div>
         {data &&
@@ -99,7 +103,33 @@ export default function SpaceStaffPage() {
           <Loader />
         </div>
       ) : tab === "staff" ? (
-        data.staff.length === 0 ? (
+        <div className="space-y-6">
+        {data.invitations.length > 0 && (
+          <section className="rounded-xl border border-kumo-line bg-kumo-base p-5">
+            <h2 className="font-semibold text-kumo-default">Waiting for an answer</h2>
+            <ul className="mt-2 divide-y divide-kumo-line">
+              {data.invitations.map((i) => (
+                <li key={i.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                  <div className="min-w-0">
+                    <p className="font-medium text-kumo-default">{i.name}</p>
+                    <p className="text-sm text-kumo-subtle wrap-anywhere">
+                      {i.email}, invited as {i.roleName}. They can accept until {formatPHDate(i.expiresAt)}.
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    loading={busyId === i.id}
+                    onClick={() => run(i.id, () => cancelStaffInvitationAction(i.id), "Invitation cancelled.")}
+                  >
+                    Cancel invitation
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {data.staff.length === 0 ? (
           <p className="rounded-xl border border-kumo-line bg-kumo-base p-8 text-center text-sm text-kumo-subtle">
             No staff yet. Add someone to help run this space.
           </p>
@@ -120,6 +150,7 @@ export default function SpaceStaffPage() {
                     <Table.Cell>
                       <p className="font-medium text-kumo-default">{m.name}</p>
                       <p className="text-sm text-kumo-subtle">{m.email}</p>
+                      {m.ownAccount && <p className="text-sm text-kumo-subtle">Uses their own account</p>}
                     </Table.Cell>
                     <Table.Cell>
                       <Select
@@ -146,19 +177,24 @@ export default function SpaceStaffPage() {
                     </Table.Cell>
                     <Table.Cell className="text-right">
                       <div className="flex justify-end gap-2">
-                        <Button size="sm" variant="secondary" onClick={() => setResetFor(m)}>
-                          Reset password
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          loading={busyId === m.id}
-                          onClick={() =>
-                            run(m.id, () => setSpaceStaffActiveAction(m.id, !m.isActive), m.isActive ? `${m.name} can no longer sign in.` : `${m.name} can sign in again.`)
-                          }
-                        >
-                          {m.isActive ? "Turn off" : "Turn on"}
-                        </Button>
+                        {/* Their own account: only they change its password, and ending the job removes them. */}
+                        {!m.ownAccount && (
+                          <Button size="sm" variant="secondary" onClick={() => setResetFor(m)}>
+                            Reset password
+                          </Button>
+                        )}
+                        {(!m.ownAccount || !m.isActive) && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            loading={busyId === m.id}
+                            onClick={() =>
+                              run(m.id, () => setSpaceStaffActiveAction(m.id, !m.isActive), m.isActive ? `${m.name} can no longer sign in.` : `${m.name} can sign in again.`)
+                            }
+                          >
+                            {m.isActive ? "Turn off" : "Turn on"}
+                          </Button>
+                        )}
                         <Button
                           size="sm"
                           variant="secondary-destructive"
@@ -166,7 +202,10 @@ export default function SpaceStaffPage() {
                           icon={<Trash />}
                           aria-label={`Remove ${m.name}`}
                           onClick={async () => {
-                            if (await confirmAction({ title: `Remove ${m.name}?`, description: "Their staff account is deleted.", confirmLabel: "Remove staff" })) {
+                            const description = m.ownAccount
+                              ? "Their staff access ends. They keep their account, which becomes a customer account again."
+                              : "Their staff account is deleted.";
+                            if (await confirmAction({ title: `Remove ${m.name}?`, description, confirmLabel: "Remove staff" })) {
                               run(m.id, () => removeSpaceStaffAction(m.id), `${m.name} was removed.`);
                             }
                           }}
@@ -178,7 +217,8 @@ export default function SpaceStaffPage() {
               </Table.Body>
             </Table>
           </div>
-        )
+        )}
+        </div>
       ) : (
         <ul className="grid gap-4 md:grid-cols-2">
           {data.roles.map((r) => (
@@ -316,6 +356,8 @@ function RoleForm({ role, onDone }: { role: SpaceRoleRow | null; onDone: () => v
   );
 }
 
+type EmailCheck = { email: string; invite?: string; error?: string };
+
 function StaffForm({ roles, onDone }: { roles: SpaceRoleRow[]; onDone: () => void }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -323,6 +365,8 @@ function StaffForm({ roles, onDone }: { roles: SpaceRoleRow[]; onDone: () => voi
   const [roleId, setRoleId] = useState(roles[0]?.id ?? "");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  /** What the server says about the typed email. */
+  const [checked, setChecked] = useState<EmailCheck | null>(null);
   const items = Object.fromEntries(roles.map((r) => [r.id, r.name]));
   const draft = useDraft({
     form: "tenant.add-staff",
@@ -336,6 +380,17 @@ function StaffForm({ roles, onDone }: { roles: SpaceRoleRow[]; onDone: () => voi
     },
   });
 
+  const current = checked?.email === email.trim().toLowerCase() ? checked : null;
+  const inviting = current?.invite;
+
+  const check = async () => {
+    const wanted = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(wanted) || checked?.email === wanted) return;
+    const res = await checkStaffEmailAction(wanted);
+    if (!res.success) setChecked({ email: wanted, error: res.error });
+    else setChecked({ email: wanted, invite: res.next === "INVITE" ? res.name : undefined });
+  };
+
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
@@ -345,26 +400,50 @@ function StaffForm({ roles, onDone }: { roles: SpaceRoleRow[]; onDone: () => voi
     if (!res) return;
     if (!res.success) return setError(res.error);
     draft.clear();
-    toast.success(`${name} can now sign in as a tenant on the sign-in page.`);
+    toast.success(
+      res.invited
+        ? `Invitation sent to ${res.name}. They join when they accept it.`
+        : `${res.name} can now sign in as a tenant on the sign-in page.`,
+    );
     onDone();
   };
 
   return (
     <>
-      <DialogHeader title="Add staff" description="Share the email and password with them yourself. They can sign in right away." />
+      <DialogHeader
+        title="Add staff"
+        description="A new email gets a new staff account. A customer's email gets an invitation to accept."
+      />
       <form onSubmit={save} className="space-y-4">
         {error && <Banner variant="error" description={error} />}
-        <Input label="Full name" value={name} onChange={(e) => setName(e.target.value)} required maxLength={80} />
-        <Input label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="off" />
         <Input
-          label="Password"
-          type="password"
-          description="At least 8 characters with letters and numbers."
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
+          label="Email"
+          type="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          onBlur={() => void check()}
+          error={current?.error}
           required
-          autoComplete="new-password"
+          autoComplete="off"
         />
+        {inviting ? (
+          <Banner
+            description={`${inviting} already has a customer account. We'll send an invitation. They keep their own password, and their account changes only if they accept.`}
+          />
+        ) : (
+          <>
+            <Input label="Full name" value={name} onChange={(e) => setName(e.target.value)} required maxLength={80} />
+            <Input
+              label="Password"
+              type="password"
+              description="At least 8 characters with letters and numbers. Share it with them yourself."
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+              autoComplete="new-password"
+            />
+          </>
+        )}
         <Select label="Role" value={roleId} items={items} onValueChange={(v) => setRoleId((v as string) || "")} className="w-full">
           {roles.map((r) => (
             <Select.Option key={r.id} value={r.id}>
@@ -375,8 +454,8 @@ function StaffForm({ roles, onDone }: { roles: SpaceRoleRow[]; onDone: () => voi
         <DraftNote draft={draft} />
         <div className="flex justify-end gap-2">
           <Dialog.Close render={(props) => <Button {...props} variant="secondary">Cancel</Button>} />
-          <Button type="submit" variant="primary" loading={saving}>
-            Add staff
+          <Button type="submit" variant="primary" loading={saving} disabled={!!current?.error}>
+            {inviting ? "Send invitation" : "Add staff"}
           </Button>
         </div>
       </form>

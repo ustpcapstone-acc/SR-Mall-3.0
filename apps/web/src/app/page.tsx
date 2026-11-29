@@ -54,6 +54,7 @@ import { useRouter } from "next/navigation";
 import clsx from "clsx";
 import { useChatUnread } from "@/lib/chat-unread";
 import { AboutMall } from "@/components/landing/about-mall";
+import { HowToUse } from "@/components/landing/how-to-use";
 import { Reveal } from "@/components/landing/reveal";
 import { ShopsMarquee } from "@/components/landing/shops-marquee";
 
@@ -547,6 +548,9 @@ export default function PublicDigitalConcierge() {
         shopCount={shops.length}
         spacesForRent={slots.filter((sl) => sl.status === "AVAILABLE").length}
       />
+
+      {/* How customers use the site */}
+      <HowToUse />
 
       {/* Upcoming Events Slider */}
       <UpcomingEventsSlider />

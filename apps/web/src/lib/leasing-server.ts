@@ -23,6 +23,7 @@ import {
   type InvoiceLine,
   type LeaseSettingsData,
 } from "@/lib/leasing";
+import { releaseEndedStaff } from "@/lib/account-roles-server";
 
 type Tx = Prisma.TransactionClient;
 
@@ -160,7 +161,7 @@ export async function syncTenantUnit(tx: Tx, tenantId: string) {
  * quietly so the renewal sweep never chases or removes them.
  */
 export async function reconcileLeases() {
-  return prisma.$transaction(async (tx) => {
+  const count = await prisma.$transaction(async (tx) => {
     const ended = await tx.$queryRawUnsafe<{ id: string; unitId: string; shopName: string | null }[]>(`
       UPDATE "Lease" l SET "status" = 'ENDED', "endedAt" = NOW(), "updatedAt" = NOW(),
              "endReason" = '${RELEASED_OUTSIDE}'
@@ -184,6 +185,8 @@ export async function reconcileLeases() {
     }
     return ended.length;
   });
+  if (count) await releaseEndedStaff();
+  return count;
 }
 
 const RELEASED_OUTSIDE = "Space released outside Leasing";
@@ -195,7 +198,7 @@ export async function endLease(
   /** The audit log entry written with it. */
   audit?: Prisma.AuditLogCreateInput,
 ) {
-  return prisma.$transaction(async (tx) => {
+  const done = await prisma.$transaction(async (tx) => {
     const ended = await tx.lease.updateMany({
       where: { id: leaseId, status: "ACTIVE" },
       data: { status: "ENDED", endedAt: new Date(), endReason: reason },
@@ -210,6 +213,9 @@ export async function endLease(
     if (audit) await tx.auditLog.create({ data: audit });
     return true;
   });
+  // Staff of that space who use their own account become customers again.
+  if (done) await releaseEndedStaff();
+  return done;
 }
 
 /**

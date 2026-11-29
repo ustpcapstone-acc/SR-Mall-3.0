@@ -156,7 +156,8 @@ export async function findShopRef(shopOrTenantId?: string, shopName?: string) {
   const name = shopName?.trim();
   if (!name) return null;
   const named = { equals: name, mode: "insensitive" as const };
-  const main = await prisma.tenant.findFirst({ where: { shopName: named }, select: { id: true } });
+  // Only real tenants: a customer's waiting application can't receive a shop's chats.
+  const main = await prisma.tenant.findFirst({ where: { shopName: named, user: { role: "TENANT" } }, select: { id: true } });
   if (main) return { tenantId: main.id, shopId: null };
   const extra = await prisma.unitShop.findFirst({ where: { shopName: named }, select: { id: true, tenantId: true } });
   return extra ? { tenantId: extra.tenantId, shopId: extra.id } : null;

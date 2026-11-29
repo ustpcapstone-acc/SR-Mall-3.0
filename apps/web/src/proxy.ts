@@ -23,19 +23,23 @@ export async function proxy(request: NextRequest) {
   const area = AREAS.find((a) => pathname === a.prefix || pathname.startsWith(a.prefix + "/"));
   if (!area) return NextResponse.next();
 
-  const toLogin = () => {
+  const toLogin = (keepSession = false) => {
     const url = new URL(area.login, request.url);
     url.searchParams.set("next", pathname);
     const res = NextResponse.redirect(url);
-    res.cookies.delete(SESSION_COOKIE);
+    if (!keepSession) res.cookies.delete(SESSION_COOKIE);
     return res;
   };
 
   const session = await verifySession(request.cookies.get(SESSION_COOKIE)?.value);
-  if (!session || session.typ !== area.type) return toLogin();
+  if (!session) return toLogin();
 
-  const account = await loadAccount(session.uid);
-  if (!account || account.isBlacklisted || account.type !== area.type) return toLogin();
+  const account = await loadAccount(session.uid, session.typ);
+  // A session whose account is gone, blocked or has changed role ends here.
+  if (!account || account.isBlacklisted || account.type !== session.typ) return toLogin();
+  // A good session for another area is kept out, but not signed out: a role can
+  // change while a page of the old one is still sending requests.
+  if (account.type !== area.type) return toLogin(true);
 
   if (area.type === "ADMIN") {
     const access = staffAccess(account);

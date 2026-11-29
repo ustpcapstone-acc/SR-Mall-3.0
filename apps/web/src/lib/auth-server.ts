@@ -15,6 +15,7 @@ import {
 } from "@/lib/session";
 import { ALL_PERMISSIONS, isStaffPermission, type StaffAccess, type StaffPermission } from "@/lib/permissions";
 import { isSpacePermission, type SpacePermission } from "@/lib/tenant-permissions";
+import { releaseEndedStaff } from "@/lib/account-roles-server";
 
 export type Account = {
   id: string;
@@ -39,11 +40,16 @@ export function forgetAccount(userId: string) {
   cache.delete(userId);
 }
 
-export async function loadAccount(userId: string): Promise<Account | null> {
+/**
+ * `expected` is the account type a session was signed for. A cached account that
+ * says otherwise is read again: the role may have just changed, and each part of
+ * the server (proxy, actions, other instances) keeps its own cache.
+ */
+export async function loadAccount(userId: string, expected?: AccountType): Promise<Account | null> {
   const hit = cache.get(userId);
-  if (hit && Date.now() - hit.at < CACHE_MS) return hit.value;
+  if (hit && Date.now() - hit.at < CACHE_MS && (!expected || hit.value?.type === expected)) return hit.value;
 
-  const u = await prisma.user.findUnique({
+  const read = () => prisma.user.findUnique({
     where: { id: userId },
     select: {
       id: true,
@@ -63,6 +69,11 @@ export async function loadAccount(userId: string): Promise<Account | null> {
       },
     },
   });
+  let u = await read();
+  // Staff using their own customer account get it back once the job is over.
+  if (u?.role === "TENANT_STAFF" && u.spaceStaff?.lease.status !== "ACTIVE") {
+    if ((await releaseEndedStaff(userId)).length) u = await read();
+  }
   // Tenant staff only work while they are active and their space is still rented.
   const ss = u?.role === "TENANT_STAFF" ? u.spaceStaff : null;
   const staffOk = !!ss && ss.isActive && ss.lease.status === "ACTIVE";
@@ -128,7 +139,7 @@ export async function endSession() {
 export async function currentAccount(): Promise<Account | null> {
   const session = await verifySession((await cookies()).get(SESSION_COOKIE)?.value);
   if (!session) return null;
-  const account = await loadAccount(session.uid);
+  const account = await loadAccount(session.uid, session.typ);
   if (!account || account.isBlacklisted || account.type !== session.typ) return null;
   return account;
 }

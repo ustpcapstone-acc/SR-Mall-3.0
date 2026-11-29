@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 import { Banner, Button, Loader } from "@cloudflare/kumo";
 import { ChatCircle, Heart, Star, Storefront } from "@phosphor-icons/react";
 import { Navbar } from "@/components/navbar";
@@ -10,7 +12,9 @@ import { ChatBox } from "@/components/chat-box";
 import { StatusText } from "@/components/leasing/shared";
 import { useAuth } from "@/app/providers";
 import { getCustomerDashboardAction, type CustomerDashboard } from "@/app/actions/customer";
+import { StaffInvitations } from "@/components/account/staff-invitations";
 import { formatPHDate } from "@/lib/ph-date";
+import { accountTypeOf } from "@/lib/session";
 
 const BOOKING_LABEL: Record<string, string> = { PENDING: "Waiting for review", APPROVED: "Approved", REJECTED: "Declined" };
 
@@ -53,12 +57,15 @@ function ShopLogo({ name, logo }: { name: string; logo: string | null }) {
 }
 
 export default function CustomerAccountPage() {
-  const { isAuthenticated, user } = useAuth();
+  const { isAuthenticated, user, login } = useAuth();
+  const router = useRouter();
   const [data, setData] = useState<CustomerDashboard | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [chat, setChat] = useState<{ recipient: "admin" | "shop" | null; shop: string | null; n: number } | null>(null);
 
   useEffect(() => {
+    // Just joined a store's staff: this page is on its way out.
+    if (user?.role && accountTypeOf(user.role) !== "CUSTOMER") return;
     let alive = true;
     getCustomerDashboardAction().then((res) => {
       if (!alive) return;
@@ -68,7 +75,7 @@ export default function CustomerAccountPage() {
     return () => {
       alive = false;
     };
-  }, [user?.id]);
+  }, [user?.id, user?.role]);
 
   const openChat = (recipient: "admin" | "shop" | null, shop: string | null = null) =>
     setChat((c) => ({ recipient, shop, n: (c?.n ?? 0) + 1 }));
@@ -104,6 +111,34 @@ export default function CustomerAccountPage() {
                 </Link>
               </div>
             </header>
+
+            <StaffInvitations
+              invitations={data.invitations}
+              onDeclined={(id) => setData((d) => d && { ...d, invitations: d.invitations.filter((i) => i.id !== id) })}
+              onAccepted={(joined) => {
+                login(joined.user.id, joined.user.name, joined.user.email, joined.user.role, joined.user.avatarUrl);
+                toast.success(`You joined ${joined.shopName}.`);
+                router.replace(joined.redirectTo);
+              }}
+            />
+
+            {data.application && (
+              <Banner
+                description={
+                  data.application.status === "PENDING" ? (
+                    `Your tenant application for ${data.application.shopName} is waiting for review. Your account stays a customer account until it's approved.`
+                  ) : (
+                    <>
+                      Your tenant application for {data.application.shopName} wasn&apos;t approved. The reason is in your
+                      notifications.{" "}
+                      <Link href="/become-a-tenant" className="font-medium underline">
+                        Apply again
+                      </Link>
+                    </>
+                  )
+                }
+              />
+            )}
 
             <section className="grid gap-4 sm:grid-cols-3">
               {[

@@ -47,6 +47,7 @@ model User {
   conversationReads      ConversationRead[]
   favorites              Favorite[]
   spaceStaff             SpaceStaff?
+  staffInvitations       StaffInvitation[]
   shopFavorites          ShopFavorite[]
 }
 
@@ -816,6 +817,27 @@ model LoginAttempt {
   @@index([email, createdAt])
   @@index([address, createdAt])
   @@index([createdAt])
+}
+
+/// A tenant's invitation to an existing customer account to work in a space
+/// (lib/account-roles-server, which uses plain SQL). ACCEPTED marks staff who
+/// joined with their own account. Waiting and current jobs are also unique per
+/// account (see the staff_invitations migration).
+model StaffInvitation {
+  id        String    @id @default(uuid())
+  userId    String
+  tenantId  String
+  leaseId   String
+  roleId    String
+  /// PENDING, ACCEPTED, DECLINED, CANCELLED or ENDED
+  status    String    @default("PENDING")
+  expiresAt DateTime
+  createdAt DateTime  @default(dbgenerated("(now() AT TIME ZONE 'UTC'::text)"))
+  decidedAt DateTime?
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@index([leaseId, status])
 }
 
 /// Staff portal activity (lib/audit). Add only: a database trigger refuses

@@ -1,13 +1,12 @@
 "use client";
 
-import { confirmAction } from "@/components/confirm-dialog";
 import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
-import { Button, Input, InputArea, Loader, Select, Switch, cn } from "@cloudflare/kumo";
-import { Camera, Eye, FloppyDisk, Plus, Trash, UploadSimple } from "@phosphor-icons/react";
+import { Button, Input, InputArea, Loader, Switch } from "@cloudflare/kumo";
+import { Camera, Eye, FloppyDisk, Trash, UploadSimple } from "@phosphor-icons/react";
 import { AdminDialog, AdminPage, EmptyNote, PageTabs, Panel } from "@/components/admin/page-kit";
-import { DigitalStorefront, StoreProduct } from "@/types/storefront";
+import { DigitalStorefront, PostSale, StoreProduct } from "@/types/storefront";
 import {
   updateStorefrontAction,
   getStorefrontAction,
@@ -17,8 +16,10 @@ import { realPicture } from "@/lib/media";
 import { useAuth } from "@/app/providers";
 import { useDraft } from "@/lib/drafts/use-draft";
 import { DraftNote } from "@/components/drafts/draft-note";
-import { PRODUCT_STATUS_OPTIONS, availabilityLabel, isOutOfStock } from "@/lib/products";
-import { DEFAULT_SALE_DAYS, formatSaleDate, isSaleActive, phToday, saleEndDateInput, saleEndsAt } from "@/lib/post-sales";
+import { productWarnings } from "@/lib/products";
+import { saleWarnings } from "@/lib/post-sales";
+import { ProductList, newId } from "@/components/storefront/product-list";
+import { SaleList } from "@/components/storefront/sale-list";
 import { ShopCard } from "@/components/shop-card";
 import { EditableSelect } from "@/components/editable-select";
 
@@ -108,8 +109,11 @@ export default function DigitalStorefrontPage() {
       if (user?.id) {
         const res = await getStorefrontAction(user.id);
         if (res.success && res.data) {
-          setProfile(res.data);
-          setSavedProfile(res.data);
+          // Every row needs an id of its own to be edited; very old ones may lack it.
+          const withIds = <T extends { id?: string }>(list: T[] | undefined) => (list ?? []).map((x) => (x.id ? x : { ...x, id: newId() }));
+          const data = { ...res.data, products: withIds(res.data.products), post_sales: withIds(res.data.post_sales) };
+          setProfile(data);
+          setSavedProfile(data);
         }
         setLoading(false);
       }
@@ -133,10 +137,12 @@ export default function DigitalStorefrontPage() {
       draft.clear();
       setProfile(res.data);
       setSavedProfile(res.data);
-      showToast(
-        "Saved. Your changes are live on the mall website.",
-        "success",
-      );
+      const toFix =
+        (res.data.products ?? []).filter((p) => productWarnings(p).length).length +
+        (res.data.post_sales ?? []).filter((p) => saleWarnings(p).length).length;
+      toast.success("Saved. Your changes are live on the mall website.", {
+        description: toFix ? `${toFix} item${toFix === 1 ? "" : "s"} still need attention. See the notes under Products and Post Sales.` : undefined,
+      });
     } else {
       showToast("Sync failed: " + (res.error || "Unknown error"), "error");
     }
@@ -203,88 +209,19 @@ export default function DigitalStorefrontPage() {
   const updateField = (field: keyof DigitalStorefront, value: any) =>
     setProfile((prev) => ({ ...prev, [field]: value }));
 
-  const addProduct = () => {
-    const id =
-      typeof crypto !== "undefined" && crypto.randomUUID
-        ? crypto.randomUUID()
-        : Math.random().toString(36).substring(2, 11);
-    const p: StoreProduct = {
-      id,
-      name: "",
-      description: "",
-      price: "",
-      image_url: "",
-      category: defaultProductCategory(profile.category),
-    };
-    setProfile((prev) => ({
-      ...prev,
-      products: [...(prev.products || []), p],
-    }));
-  };
+  // Changes are applied to the latest list, so a slow upload can't undo other edits.
+  const changeProducts = (change: (list: StoreProduct[]) => StoreProduct[]) =>
+    setProfile((prev) => ({ ...prev, products: change(prev.products ?? []) }));
 
-  const updateProduct = (
-    i: number,
-    field: keyof StoreProduct,
-    value: StoreProduct[keyof StoreProduct],
-  ) => {
-    setProfile((prev) => {
-      const updated = [...(prev.products || [])];
-      if (updated[i]) {
-        updated[i] = { ...updated[i], [field]: value };
-      }
-      return { ...prev, products: updated };
-    });
-  };
+  const changeSales = (change: (list: PostSale[]) => PostSale[]) =>
+    setProfile((prev) => ({ ...prev, post_sales: change(prev.post_sales ?? []) }));
 
-  const removeProduct = (i: number) => {
-    setProfile((prev) => {
-      const updated = [...(prev.products || [])];
-      updated.splice(i, 1);
-      return { ...prev, products: updated };
-    });
-  };
-
-  const handleProductImageUpload = async (
-    e: React.ChangeEvent<HTMLInputElement>,
-    index: number,
-  ) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  /** One picture or video for a product or post. Saving waits until it is up. */
+  const uploadMedia = async (file: File) => {
     setUploading(true);
     const url = await uploadFileToServer(file);
     setUploading(false);
-    if (url) updateProduct(index, "image_url", url);
-  };
-
-  const addPostSale = () => {
-    const id = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).substring(2, 11);
-    const p = { id, title: "", image_url: "", date: new Date().toISOString(), ends_at: phToday(DEFAULT_SALE_DAYS) };
-    setProfile(prev => ({ ...prev, post_sales: [...(prev.post_sales || []), p] }));
-  };
-
-  const updatePostSale = (i: number, field: string, value: string) => {
-    setProfile(prev => {
-      const updated = [...(prev.post_sales || [])];
-      if (updated[i]) { updated[i] = { ...updated[i], [field]: value }; }
-      return { ...prev, post_sales: updated };
-    });
-  };
-
-  const removePostSale = (i: number) => {
-    setProfile(prev => {
-      const updated = [...(prev.post_sales || [])];
-      updated.splice(i, 1);
-      return { ...prev, post_sales: updated };
-    });
-  };
-
-  const handlePostSaleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>, index: number) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploading(true);
-    const url = await uploadFileToServer(file);
-    setUploading(false);
-    if (url) updatePostSale(index, "image_url", url);
+    return url;
   };
 
   const galleryUrls = getGalleryUrls(profile.gallery_urls);
@@ -462,190 +399,16 @@ export default function DigitalStorefrontPage() {
           )}
 
           {activeTab === "catalog" && (
-            <Panel
-              title="Products"
-              description="Items shown on your shop page and the mall's Products page."
-              actions={
-                <Button variant="primary" icon={<Plus />} onClick={addProduct}>
-                  Add Item
-                </Button>
-              }
-            >
-              {products.length === 0 ? (
-                <EmptyNote title="No products listed">Add products to show them on your public storefront.</EmptyNote>
-              ) : (
-                <ul className="space-y-4">
-                  {products.map((product, index) => (
-                    <li key={product.id} className="rounded-lg border border-kumo-line p-4">
-                      <div className="flex flex-col gap-4 sm:flex-row">
-                        <UploadBox
-                          url={realPicture(product.image_url) ?? ""}
-                          accept="image/*"
-                          label="Add photo"
-                          alt={product.name || "Product photo"}
-                          className="size-28"
-                          onChange={(e) => handleProductImageUpload(e, index)}
-                        />
-                        <div className="grid min-w-0 flex-1 gap-3 sm:grid-cols-2">
-                          <Input
-                            label="Product name"
-                            value={product.name}
-                            onChange={(e) => updateProduct(index, "name", e.target.value)}
-                            placeholder="e.g. Leather Jacket"
-                            className="w-full"
-                          />
-                          <Input
-                            label="Price (₱)"
-                            inputMode="decimal"
-                            value={product.price}
-                            onChange={(e) => updateProduct(index, "price", e.target.value)}
-                            placeholder="e.g. 250"
-                            className="w-full"
-                          />
-                          <Input
-                            label="Stock"
-                            type="number"
-                            min={0}
-                            step={1}
-                            inputMode="numeric"
-                            value={product.stock ?? ""}
-                            onChange={(e) =>
-                              updateProduct(
-                                index,
-                                "stock",
-                                e.target.value === "" ? null : Math.max(0, Math.floor(Number(e.target.value) || 0)),
-                              )
-                            }
-                            placeholder="e.g. 25"
-                            className="w-full"
-                          />
-                          <EditableSelect
-                            label="Category"
-                            placeholder="Choose or type"
-                            options={PRODUCT_CATEGORIES}
-                            value={product.category || ""}
-                            onChange={(category) => updateProduct(index, "category", category)}
-                            className="w-full"
-                          />
-                          <div className="sm:col-span-2">
-                            <Select
-                              label="Status"
-                              description={
-                                product.status === "HIDDEN"
-                                  ? "Not shown to shoppers."
-                                  : isOutOfStock(product)
-                                    ? "Shown with an Out of stock note."
-                                    : `Shown to shoppers. ${availabilityLabel(product)}.`
-                              }
-                              value={product.status || "AVAILABLE"}
-                              items={Object.fromEntries(PRODUCT_STATUS_OPTIONS.map((o) => [o.value, o.label]))}
-                              onValueChange={(v) => v != null && updateProduct(index, "status", v as StoreProduct["status"])}
-                              className="w-full"
-                            >
-                              {PRODUCT_STATUS_OPTIONS.map((o) => (
-                                <Select.Option key={o.value} value={o.value}>
-                                  {o.label}
-                                </Select.Option>
-                              ))}
-                            </Select>
-                          </div>
-                          <div className="sm:col-span-2">
-                            <InputArea
-                              label="Description"
-                              value={product.description}
-                              onValueChange={(v) => updateProduct(index, "description", v)}
-                              rows={2}
-                              placeholder="Short product description"
-                              className="w-full"
-                            />
-                          </div>
-                        </div>
-                      </div>
-                      <div className="mt-3 flex justify-end border-t border-kumo-line pt-3">
-                        <Button
-                          size="sm"
-                          variant="secondary-destructive"
-                          icon={<Trash />}
-                          onClick={async () => {
-                            if (await confirmAction({ title: "Remove this product?", description: "It leaves your shop when you save your changes.", confirmLabel: "Remove product" })) removeProduct(index);
-                          }}
-                        >
-                          Remove product
-                        </Button>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </Panel>
+            <ProductList
+              products={products}
+              categories={PRODUCT_CATEGORIES}
+              defaultCategory={defaultProductCategory(profile.category)}
+              onChange={changeProducts}
+              upload={uploadMedia}
+            />
           )}
 
-          {activeTab === "postsales" && (
-            <Panel
-              title="Shop sales"
-              description="Sales, discounts and announcements shown on the public page."
-              actions={
-                <Button variant="primary" icon={<Plus />} onClick={addPostSale}>
-                  Add Post
-                </Button>
-              }
-            >
-              {sales.length === 0 ? (
-                <EmptyNote title="No posts yet">Add a post to show your shop sale on the mall website.</EmptyNote>
-              ) : (
-                <ul className="space-y-4">
-                  {sales.map((post, index) => (
-                    <li key={post.id} className="rounded-lg border border-kumo-line p-4">
-                      <div className="flex flex-col gap-4 sm:flex-row">
-                        <UploadBox
-                          url={post.image_url || ""}
-                          accept="image/*,video/*"
-                          label="Add photo or video"
-                          alt={post.title || "Sale picture"}
-                          className="h-36 w-full sm:w-48"
-                          onChange={(e) => handlePostSaleImageUpload(e, index)}
-                        />
-                        <div className="min-w-0 flex-1 space-y-3">
-                          <Input
-                            label="Sale title or announcement"
-                            value={post.title}
-                            onChange={(e) => updatePostSale(index, "title", e.target.value)}
-                            placeholder="e.g. 50% off this weekend"
-                            className="w-full"
-                          />
-                          <Input
-                            label="Ends on"
-                            type="date"
-                            value={saleEndDateInput(post)}
-                            min={phToday()}
-                            onChange={(e) => updatePostSale(index, "ends_at", e.target.value)}
-                            className="w-full"
-                          />
-                          <p className={cn("text-sm", isSaleActive(post) ? "text-kumo-subtle" : "font-medium text-kumo-warning")}>
-                            {isSaleActive(post)
-                              ? `Shown on the public page until ${formatSaleDate(saleEndsAt(post))}`
-                              : "Ended. Pick a new date to show it again."}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="mt-3 flex justify-end border-t border-kumo-line pt-3">
-                        <Button
-                          size="sm"
-                          variant="secondary-destructive"
-                          icon={<Trash />}
-                          onClick={async () => {
-                            if (await confirmAction({ title: "Remove this post?", description: "It leaves your shop when you save your changes.", confirmLabel: "Remove post" })) removePostSale(index);
-                          }}
-                        >
-                          Remove post
-                        </Button>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </Panel>
-          )}
+          {activeTab === "postsales" && <SaleList posts={sales} onChange={changeSales} upload={uploadMedia} />}
         </div>
 
         {/* Live preview (wide screens) */}
@@ -660,50 +423,5 @@ export default function DigitalStorefrontPage() {
         </aside>
       </div>
     </AdminPage>
-  );
-}
-
-/** A picture box that opens the file picker. */
-function UploadBox({
-  url,
-  accept,
-  label,
-  alt,
-  className,
-  onChange,
-}: {
-  url: string;
-  accept: string;
-  label: string;
-  alt: string;
-  className: string;
-  onChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
-}) {
-  const isVideo = url.startsWith("data:video") || /\.(mp4|webm|ogg)$/i.test(url);
-  return (
-    <label
-      className={cn(
-        "relative flex shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-lg border border-dashed border-kumo-line bg-kumo-recessed text-center focus-within:ring-2 focus-within:ring-kumo-brand hover:border-kumo-brand",
-        className,
-      )}
-    >
-      <input type="file" className="sr-only" accept={accept} aria-label={url ? "Change file" : label} onChange={onChange} />
-      {!url ? (
-        <span className="flex flex-col items-center gap-1 p-2 text-sm text-kumo-subtle">
-          <Camera size={20} aria-hidden />
-          {label}
-        </span>
-      ) : (
-        <>
-          {isVideo ? (
-            <video src={url} autoPlay muted loop playsInline className="absolute inset-0 size-full object-cover" aria-label={alt} />
-          ) : (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={url} alt={alt} className="absolute inset-0 size-full object-cover" />
-          )}
-          <span className="absolute inset-x-0 bottom-0 bg-black/60 py-1 text-xs font-medium text-white">Change</span>
-        </>
-      )}
-    </label>
   );
 }

@@ -3,12 +3,15 @@
 import { auditChanges, auditFacts } from "@/lib/audit";
 import { auditEntry, audited, recordAudit } from "@/lib/audit-server";
 import { peso } from "@/lib/leasing";
-import { requireSelf, requireStaffAny, requireStore } from "@/lib/action-guard";
+import { requireStaffAny, requireStore, requireTenantSelf } from "@/lib/action-guard";
 import { isListed } from "@/lib/products";
+import { cleanPostSales } from "@/lib/post-sales";
 import { prisma } from "@srmall/database";
 import { cleanCategory } from "@/lib/shop-categories";
 import bcrypt from "bcryptjs";
 import { safeUserSelect } from "@/lib/user-select";
+import { CUSTOMER_ROLES, REAPPLY_STATUSES, cleanEmail, officeRegisterProblem } from "@/lib/account-roles";
+import { cancelInvitations, findAccountByEmail, releaseEndedStaff } from "@/lib/account-roles-server";
 import { DigitalStorefront } from "@/types/storefront";
 import { revalidatePath } from "next/cache";
 import { occupySlot } from "./space-slot";
@@ -18,7 +21,7 @@ import { PAGE_SIZE, clampPage, likeText } from "@/lib/paging";
 import { buildTenantReport, type ReportFilter } from "@/lib/tenant-report";
 import { findShop, listPublicShops, ownShop, shopKey, shopOfLease, type Shop } from "@/lib/shops";
 import { resolveWorkspace } from "@/lib/workspace-server";
-import type { Account } from "@/lib/auth-server";
+import { forgetAccount, type Account } from "@/lib/auth-server";
 
 /** A shop in the shape the pages use. */
 const toStorefront = (s: Shop) =>
@@ -85,6 +88,8 @@ export async function updateStorefrontAction(
         }),
       };
     }
+
+    if (Array.isArray(profile.post_sales)) profile = { ...profile, post_sales: cleanPostSales(profile.post_sales as any[]) as any };
 
     if (profile.category !== undefined) profile = { ...profile, category: cleanCategory(profile.category, "Others") };
 
@@ -221,7 +226,7 @@ export async function updateTenantProfileAction(
   },
 ) {
   try {
-    await requireSelf(userId);
+    await requireTenantSelf(userId);
     const updateTasks = [];
 
     // The email follows the same rules as the other settings pages: Gmail only,
@@ -235,6 +240,11 @@ export async function updateTenantProfileAction(
         }
         if (!/^[^\s@]+@gmail\.com$/.test(email)) {
           return { success: false, error: "Your email must be a Gmail address (@gmail.com)." };
+        }
+        // One account per email, whatever its role or capitals.
+        const taken = await findAccountByEmail(email);
+        if (taken && taken.id !== userId) {
+          return { success: false, error: "That email is already used by another account." };
         }
       }
       data.email = email;
@@ -306,7 +316,7 @@ export async function getStorefrontAction(userId: string) {
 
 export async function getTenantProfileAction(userId: string) {
   try {
-    await requireSelf(userId);
+    await requireTenantSelf(userId);
     const user = await prisma.user.findUnique({
       where: { id: userId },
       include: {
@@ -336,7 +346,7 @@ export async function getTenantProfileAction(userId: string) {
 
 export async function deactivateTenantTerminalAction(userId: string) {
   try {
-    await requireSelf(userId);
+    await requireTenantSelf(userId);
     await prisma.tenant.update({
       where: { userId },
       data: { status: "SUSPENDED" },
@@ -471,6 +481,7 @@ export async function getAllTenantsAction() {
             id: true,
             email: true,
             name: true,
+            role: true,
           },
         },
         reviews: {
@@ -500,6 +511,7 @@ export async function getAllTenantsAction() {
           unitId: t.unitId,
           status: t.status,
           user: t.user,
+          customerAccount: CUSTOMER_ROLES.includes(t.user?.role),
           description: t.description,
           logoUrl: t.logoUrl,
           galleryUrls: t.galleryUrls,
@@ -549,18 +561,24 @@ export async function getStorefrontByIdAction(id: string) {
   }
 }
 /**
- * Check if email already exists in database
+ * May the mall office register a tenant with this email? A customer account is
+ * allowed: it becomes the tenant account and keeps its password.
  */
 export async function checkEmailExists(email: string) {
   try {
     await requireStaffAny("tenant_monitoring");
-    const existingUser = await prisma.user.findUnique({
-      where: { email },
-    });
-    return { success: true, exists: !!existingUser };
+    const found = await findAccountByEmail(cleanEmail(email));
+    const problem = found ? officeRegisterProblem(found) : null;
+    return {
+      success: true as const,
+      exists: !!found,
+      problem,
+      /** The customer account that would be reused. */
+      customer: found && !problem ? { name: found.name || found.email } : null,
+    };
   } catch (error: any) {
     console.error("[CHECK_EMAIL_ERROR]:", error);
-    return { success: false, error: error.message };
+    return { success: false as const, error: "Couldn't check that email. Please try again." };
   }
 }
 
@@ -584,46 +602,54 @@ export async function registerTenantAction(data: {
       return { success: false, error: "Use the tenant's Gmail address (@gmail.com)." };
     }
 
-    // 1. Check if user already exists
-    const existingUser = await prisma.user.findUnique({
-      where: { email },
-    });
-    if (existingUser) {
-      return {
-        success: false,
-        error: "User already exists with this email address.",
-      };
+    // 1. What the email already is decides what may happen with it.
+    const found = await findAccountByEmail(email);
+    const problem = found && officeRegisterProblem(found);
+    if (problem) return { success: false, error: problem };
+
+    // 2. A new account needs a temporary password; an existing one keeps its own.
+    if (!found && String(data.password || "").length < 6) {
+      return { success: false, error: "Use a temporary password of at least 6 characters." };
     }
+    const hashedPassword = found ? null : await bcrypt.hash(data.password, 10);
+    const store = {
+      shopName: data.shopName,
+      unitId: data.unitId,
+      status: "ACTIVE",
+      category: cleanCategory(data.category),
+      description: `${cleanCategory(data.category)} shop at SR Mall.`,
+    };
 
-    // 2. Hash the temporary password before saving
-    const hashedPassword = await bcrypt.hash(data.password, 10);
-
-    // 3. Create the User & Tenant in a transaction
+    // 3. The account and its store are saved together.
     const result = await prisma.$transaction(async (tx: any) => {
+      if (found) {
+        const changed = await tx.user.updateMany({
+          where: { id: found.id, role: { in: CUSTOMER_ROLES }, isBlacklisted: false },
+          data: { role: "TENANT" },
+        });
+        if (!changed.count) throw new Error("This account changed just now. Check the email again.");
+        // A refused or past store record is reused, with its history.
+        const reused = await tx.tenant.updateMany({
+          where: { userId: found.id, status: { in: REAPPLY_STATUSES } },
+          data: store,
+        });
+        const tenant = reused.count
+          ? await tx.tenant.findUnique({ where: { userId: found.id } })
+          : await tx.tenant.create({ data: { userId: found.id, ...store, galleryUrls: [], products: [] } });
+        return { user: { id: found.id }, tenant };
+      }
       const newUser = await tx.user.create({
-        data: {
-          email,
-          password: hashedPassword, // Store securely
-          name: data.shopName,
-          role: "TENANT",
-        },
+        data: { email, password: hashedPassword, name: data.shopName, role: "TENANT" },
       });
-
       const newTenant = await tx.tenant.create({
-        data: {
-          userId: newUser.id,
-          shopName: data.shopName,
-          unitId: data.unitId,
-          status: "ACTIVE",
-          category: cleanCategory(data.category),
-          description: `${cleanCategory(data.category)} shop at SR Mall.`,
-          galleryUrls: [],
-          products: [],
-        },
+        data: { userId: newUser.id, ...store, galleryUrls: [], products: [] },
       });
-
       return { user: newUser, tenant: newTenant };
     });
+    if (found) {
+      await cancelInvitations(found.id);
+      forgetAccount(found.id);
+    }
 
     revalidatePath("/");
     revalidatePath("/admindashboard/tenant-monitoring");
@@ -634,7 +660,9 @@ export async function registerTenantAction(data: {
       area: "TENANTS",
       action: "CREATED",
       targetId: result.tenant.id,
-      summary: `Added the tenant ${data.shopName} (${email})`,
+      summary: found
+        ? `Made the customer account ${email} the tenant ${data.shopName}`
+        : `Added the tenant ${data.shopName} (${email})`,
       changes: auditFacts("after", [
         ["Unit", data.unitId],
         ["Category", data.category],
@@ -647,9 +675,11 @@ export async function registerTenantAction(data: {
         userId: result.user.id,
         tenantId: result.tenant.id,
         shopName: result.tenant.shopName,
+        reusedAccount: !!found,
       },
     };
   } catch (error: any) {
+    if (error?.code === "P2002") return { success: false, error: "An account already uses this email." };
     console.error("[REGISTER_TENANT_ERROR]:", error);
     return {
       success: false,
@@ -667,6 +697,18 @@ export async function approveTenantAction(tenantId: string, unitId?: string) {
     });
 
     if (!tenant) return { success: false, error: "Application not found" };
+    if (tenant.status !== "PENDING") {
+      return { success: false, error: "This application was already decided." };
+    }
+    const applicantRole = tenant.user?.role ?? "";
+    const fromCustomer = CUSTOMER_ROLES.includes(applicantRole);
+    // Only a customer (or the tenant account made by the form) can be approved.
+    if (!fromCustomer && applicantRole !== "TENANT") {
+      return { success: false, error: "This account can't become a tenant: it is a staff account." };
+    }
+    if (tenant.user?.isBlacklisted) {
+      return { success: false, error: "This account is blocked. Unblock it in User Management first." };
+    }
 
     const entry = await auditEntry(staff.id, {
       area: "TENANTS",
@@ -676,22 +718,25 @@ export async function approveTenantAction(tenantId: string, unitId?: string) {
       changes: auditChanges([
         ["Status", tenant.status, "ACTIVE"],
         ["Unit", tenant.unitId, unitId || tenant.unitId],
+        ["Account type", applicantRole, "TENANT"],
       ]),
     });
-    await prisma.$transaction([
-      prisma.auditLog.create({ data: entry }),
-      prisma.user.update({
-        where: { id: tenant.userId },
+    await prisma.$transaction(async (tx) => {
+      // Both only if nothing changed since they were read.
+      const decided = await tx.tenant.updateMany({
+        where: { id: tenantId, status: "PENDING" },
+        data: { status: "ACTIVE", ...(unitId && { unitId }) },
+      });
+      const account = await tx.user.updateMany({
+        where: { id: tenant.userId, role: applicantRole, isBlacklisted: false },
         data: { role: "TENANT" },
-      }),
-      prisma.tenant.update({
-        where: { id: tenantId },
-        data: {
-          status: "ACTIVE",
-          ...(unitId && { unitId }),
-        },
-      }),
-    ]);
+      });
+      if (!decided.count || !account.count) throw new Error("This application changed just now. Reload and try again.");
+      await tx.auditLog.create({ data: entry });
+    });
+    await cancelInvitations(tenant.userId);
+    // Their customer session ends: the next sign-in is as a tenant.
+    forgetAccount(tenant.userId);
 
     if (unitId && unitId !== "PENDING_ASSIGNMENT") {
       await occupySlot(unitId);
@@ -705,8 +750,8 @@ export async function approveTenantAction(tenantId: string, unitId?: string) {
     await notify("MERCHANT_APPLICATION_UPDATE", {
       recipients: [tenant.userId],
       title: `Welcome to SR Mall 🎉 · ${tenant.shopName}`,
-      message: `Your application was approved${unitId && unitId !== "PENDING_ASSIGNMENT" ? ` for Unit ${unitId}` : ""}. Your tenant dashboard is ready. Set up your storefront to go live.`,
-      link: "/tenantdashboard",
+      message: `Your application was approved${unitId && unitId !== "PENDING_ASSIGNMENT" ? ` for Unit ${unitId}` : ""}. ${fromCustomer ? "Sign in again as a tenant, with the same email and password." : "Your tenant dashboard is ready."} Set up your storefront to go live.`,
+      link: fromCustomer ? "/login?role=tenant" : "/tenantdashboard",
       email: false,
     });
 
@@ -717,13 +762,15 @@ export async function approveTenantAction(tenantId: string, unitId?: string) {
         await sendMallEmail(tenant.user.email, "Your SR Mall tenant application was approved", {
           eyebrow: "Tenant application",
           title: "Your application was approved",
-          message: `Hello ${tenant.user.name || "there"}, your tenant dashboard is ready. Set up your storefront so customers can find your shop.`,
+          message: fromCustomer
+            ? `Hello ${tenant.user.name || "there"}, your account is now a tenant account. Sign in as a tenant with the same email and password, then set up your storefront.`
+            : `Hello ${tenant.user.name || "there"}, your tenant dashboard is ready. Set up your storefront so customers can find your shop.`,
           details: [
             ["Shop", tenant.shopName],
             ["Unit", unitId && unitId !== "PENDING_ASSIGNMENT" ? unitId : null],
           ],
-          link: "/tenantdashboard",
-          ctaLabel: "Open my dashboard",
+          link: fromCustomer ? "/login?role=tenant" : "/tenantdashboard",
+          ctaLabel: fromCustomer ? "Sign in as a tenant" : "Open my dashboard",
         });
       } catch (err) {
         console.error("Failed to send merchant approval email:", err);
@@ -734,6 +781,84 @@ export async function approveTenantAction(tenantId: string, unitId?: string) {
   } catch (error: any) {
     console.error("[APPROVE_TENANT_ERROR]:", error);
     return { success: false, error: error.message };
+  }
+}
+
+/**
+ * Refuses a waiting application. A customer stays a customer; an account the
+ * form itself created becomes one, so the person can sign in and apply again.
+ */
+export async function rejectTenantApplicationAction(tenantId: string, reason: string) {
+  try {
+    const staff = await requireStaffAny("bookings", "tenant_monitoring");
+    const why = String(reason || "").trim().slice(0, 1000);
+    if (!why) return { success: false, error: "Please write why, so the applicant knows." };
+    const tenant = await prisma.tenant.findUnique({
+      where: { id: String(tenantId) },
+      include: { user: { select: safeUserSelect }, _count: { select: { leases: true, invoices: true } } },
+    });
+    if (!tenant) return { success: false, error: "Application not found" };
+    if (tenant.status !== "PENDING") return { success: false, error: "This application was already decided." };
+    const role = tenant.user?.role ?? "";
+    // "Pending" also marks a tenant between spaces: that is not an application.
+    if (!CUSTOMER_ROLES.includes(role) && (role !== "TENANT" || tenant._count.leases || tenant._count.invoices)) {
+      return { success: false, error: "This tenant has rented before, so it isn't an application. Change its status or delete it instead." };
+    }
+    const entry = await auditEntry(staff.id, {
+      area: "TENANTS",
+      action: "REJECTED",
+      targetId: tenant.id,
+      summary: `Rejected the tenant application of ${tenant.shopName || "New shop"}`,
+      changes: auditChanges([
+        ["Status", tenant.status, "REJECTED"],
+        ["Account type", role, "CUSTOMER"],
+      ]),
+      reason: why,
+    });
+    await prisma.$transaction(async (tx) => {
+      const decided = await tx.tenant.updateMany({
+        where: { id: tenant.id, status: "PENDING" },
+        data: { status: "REJECTED", isOpen: false },
+      });
+      if (!decided.count) throw new Error("This application was already decided.");
+      await tx.user.updateMany({ where: { id: tenant.userId, role: "TENANT" }, data: { role: "CUSTOMER" } });
+      await tx.rentRequest.updateMany({
+        where: { tenantId: tenant.id, status: "PENDING" },
+        data: { status: "REJECTED", adminComment: why, decidedById: staff.id, decidedAt: new Date() },
+      });
+      await tx.auditLog.create({ data: entry });
+    });
+    forgetAccount(tenant.userId);
+
+    revalidatePath("/admindashboard/tenant-monitoring");
+    const { notify } = await import("@/lib/notify");
+    await notify("MERCHANT_APPLICATION_UPDATE", {
+      recipients: [tenant.userId],
+      title: `Application not approved · ${tenant.shopName}`,
+      message: `Your tenant application wasn't approved. Reason: ${why} Your account stays a customer account, and you can apply again.`,
+      link: "/account",
+      email: false,
+    });
+    if (tenant.user?.email) {
+      try {
+        const { sendMallEmail } = await import("@/lib/mall-email");
+        await sendMallEmail(tenant.user.email, "Your SR Mall tenant application was not approved", {
+          eyebrow: "Tenant application",
+          title: "Your application was not approved",
+          message: `Hello ${tenant.user.name || "there"}, your account stays a customer account. You can apply again when you're ready.`,
+          details: [["Shop", tenant.shopName]],
+          note: { label: "Reason", text: why },
+          link: "/become-a-tenant",
+          ctaLabel: "Apply again",
+        });
+      } catch (err) {
+        console.error("Failed to send the rejection email:", err);
+      }
+    }
+    return { success: true };
+  } catch (error) {
+    console.error("[REJECT_TENANT_ERROR]:", error);
+    return { success: false, error: "Couldn't reject the application. Reload and try again." };
   }
 }
 
@@ -787,8 +912,8 @@ export async function deleteTenantAction(tenantId: string, _adminUserId?: string
       await tx.auditLog.create({ data: entry });
       // Revert the user back to CUSTOMER instead of deleting them
       if (tenant.userId) {
-        await tx.user.update({
-          where: { id: tenant.userId },
+        await tx.user.updateMany({
+          where: { id: tenant.userId, role: "TENANT" },
           data: { role: "CUSTOMER" },
         });
       }
@@ -798,6 +923,9 @@ export async function deleteTenantAction(tenantId: string, _adminUserId?: string
         where: { id: tenantId },
       });
     });
+    if (tenant.userId) forgetAccount(tenant.userId);
+    // Staff of this store who use their own account become customers again.
+    (await releaseEndedStaff()).forEach(forgetAccount);
 
     revalidatePath("/admindashboard/tenant-monitoring");
     revalidatePath("/admindashboard/space-manager");
@@ -884,9 +1012,18 @@ export async function adminUpdateTenantAction(
     const actorId = (await requireStaffAny("tenant_monitoring")).id;
     const currentTenant = await prisma.tenant.findUnique({
       where: { id: tenantId },
+      include: { user: { select: { role: true } } },
     });
 
     if (!currentTenant) return { success: false, error: "Tenant not found" };
+    // A customer's application only becomes a tenancy through Approve.
+    if (
+      CUSTOMER_ROLES.includes(currentTenant.user.role) &&
+      ((data.status && !["PENDING", "REJECTED", "PAST", currentTenant.status].includes(data.status)) ||
+        (data.unitId && data.unitId !== currentTenant.unitId))
+    ) {
+      return { success: false, error: "This is a customer account. To make it a tenant, use Approve & Assign Unit." };
+    }
 
     if (data.status === "PAST" && currentTenant.status !== "PAST") {
       await recordTenantExit(tenantId, "MARKED_PAST", { endedById: actorId });
@@ -1151,7 +1288,7 @@ export async function getPastTenantsAction(
 
 export async function getMyShopSettingsAction(userId: string) {
   try {
-    const account = await requireSelf(userId);
+    const account = await requireTenantSelf(userId);
     const tenant = await prisma.tenant.findUnique({ where: { userId } });
     const shop = tenant && (await workspaceShop(account, tenant));
     if (!shop) return { success: false as const, error: "No shop is linked to this account." };
@@ -1182,7 +1319,7 @@ export async function updateMyShopSettingsAction(
   data: { shopId?: string; shopName: string; description?: string; category?: string; phone?: string; openingHours?: string },
 ) {
   try {
-    await requireSelf(userId);
+    await requireTenantSelf(userId);
     const shopName = (data.shopName || "").trim();
     if (shopName.length < 2 || shopName.length > 80) {
       return { success: false, error: "Shop name must be 2–80 characters." };
@@ -1220,7 +1357,7 @@ export async function updateMyShopSettingsAction(
 /** Upload a shop logo: updates the shop only (not the owner's personal avatar). */
 export async function uploadShopLogoAction(userId: string, formData: FormData) {
   try {
-    await requireSelf(userId);
+    await requireTenantSelf(userId);
     const file = formData.get("file") as File | null;
     if (!file) return { success: false, error: "No file provided." };
     if (!file.type?.startsWith("image/")) return { success: false, error: "Please choose an image file." };

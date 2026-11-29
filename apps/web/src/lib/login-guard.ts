@@ -11,10 +11,12 @@ import { headers } from "next/headers";
 import { prisma } from "@srmall/database";
 import {
   CAPTCHA_MESSAGES,
+  CHECK_LIMITS,
   CODE_LIMITS,
   LOGIN_LIMITS,
   LOGIN_WINDOW_MINUTES,
   SEND_LIMITS,
+  tooManyChecks,
   tooManyCodes,
   tooManyRequests,
   tooManyTries,
@@ -46,7 +48,7 @@ type Counts = {
  * What a try is. The first three count against the email and the address; OTHER
  * (no robot check, Google) counts against the address only.
  */
-type Kind = "PASSWORD" | "CODE" | "SEND" | "OTHER";
+type Kind = "PASSWORD" | "CODE" | "SEND" | "CHECK" | "OTHER";
 
 /**
  * Notes a try before anything is checked, so tries sent all at once count each
@@ -76,7 +78,8 @@ async function startTry(
     // `kind` is one of the names above, never anything a visitor typed.
     const pair = `"email" = $1 AND "address" = $2 AND "kind" = '${kind}'`;
     const byEmail = `"email" = $1 AND "kind" = '${kind}'`;
-    const byAddress = `"address" = $2`;
+    // Email checks have their own address count, so they never pause sign-ins.
+    const byAddress = `"address" = $2 AND "kind" ${kind === "CHECK" ? "=" : "<>"} 'CHECK'`;
     const [counts] = await prisma.$queryRawUnsafe<Counts[]>(
       `SELECT count(*) FILTER (WHERE ${pair})::int AS "pair",
               count(*) FILTER (WHERE ${byEmail})::int AS "email",
@@ -225,6 +228,13 @@ export async function guardResetRequest(email: string) {
   const attempt = await startTry(email.slice(0, 200), await clientAddress(), "SEND", SEND_LIMITS);
   if (attempt.blocked !== null) return { ok: false as const, error: tooManyRequests(attempt.blocked) };
   if (!attempt.counted) return { ok: false as const, error: CANT_COUNT };
+  return { ok: true as const };
+}
+
+/** Run before a public form says whether an email already has an account. */
+export async function guardEmailCheck(email: string) {
+  const attempt = await startTry(email.slice(0, 200), await clientAddress(), "CHECK", CHECK_LIMITS);
+  if (attempt.blocked !== null) return { ok: false as const, error: tooManyChecks(attempt.blocked) };
   return { ok: true as const };
 }
 

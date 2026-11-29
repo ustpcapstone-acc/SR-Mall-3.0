@@ -1,8 +1,8 @@
 "use client";
 
+import { isVideoUrl } from "@/lib/media";
 import { AdminDialog } from "@/components/admin/page-kit";
 
-const isVideoUrl = (url: string) => url.startsWith("data:video") || /\.(mp4|webm|ogg)$/i.test(url);
 
 /** A card's picture or video, or a note that there is none. With `onView`, pressing the picture opens it. */
 export function Thumb({ url, alt, empty = "No image", onView }: { url?: string | null; alt: string; empty?: string; onView?: () => void }) {

@@ -1,6 +1,6 @@
 "use client";
 
-import { optimizedImage } from "@/lib/media";
+import { isVideoUrl, optimizedImage } from "@/lib/media";
 import React, { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Tag, ArrowRight, ArrowLeft } from "lucide-react";
@@ -11,6 +11,7 @@ import { isSaleActive } from "@/lib/post-sales";
 interface ShopSale {
   id: string;
   title: string;
+  details: string;
   date: string;
   imageUrl: string;
   shopName: string;
@@ -29,6 +30,7 @@ export const ShopSalesSlider = ({ shops }: { shops: any[] }) => {
       (shop.post_sales || []).filter((post: any) => isSaleActive(post)).map((post: any) => ({
         id: post.id,
         title: post.title,
+        details: post.details || "",
         date: new Date(post.date || new Date()).toLocaleDateString("en-US", {
           month: "short",
           day: "numeric",
@@ -144,7 +146,7 @@ export const ShopSalesSlider = ({ shops }: { shops: any[] }) => {
               }}
               className="absolute inset-0 w-full h-full"
             >
-              {currentSale.imageUrl.startsWith("data:video") || currentSale.imageUrl.match(/\.(mp4|webm|ogg)$/i) ? (
+              {isVideoUrl(currentSale.imageUrl) ? (
                 <video
                   src={currentSale.imageUrl}
                   autoPlay
@@ -175,6 +177,9 @@ export const ShopSalesSlider = ({ shops }: { shops: any[] }) => {
                   <h3 className="font-display text-2xl sm:text-4xl md:text-5xl font-semibold text-white leading-tight tracking-tight">
                     {currentSale.title}
                   </h3>
+                  {currentSale.details && (
+                    <p className="line-clamp-2 max-w-xl text-sm text-white/85 sm:text-base">{currentSale.details}</p>
+                  )}
                   <div className="flex items-center gap-3 text-white/90 font-bold text-base sm:text-lg">
                     <Tag size={16} className="text-primary sm:w-5 sm:h-5" />
                     {currentSale.date}

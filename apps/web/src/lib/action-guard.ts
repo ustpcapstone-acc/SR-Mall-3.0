@@ -45,6 +45,16 @@ export async function requireSelf(userId: string | null | undefined): Promise<Ac
   return account;
 }
 
+/**
+ * The tenant owner, for their own store settings. A customer whose application
+ * is still waiting has a store record too, but can't manage it yet.
+ */
+export async function requireTenantSelf(userId: string | null | undefined): Promise<Account> {
+  const account = await requireSelf(userId);
+  if (account.type !== "TENANT") throw new AccessDenied("Only a tenant account can do this.");
+  return account;
+}
+
 /** The account itself, or store staff using the owner's id (as the dashboard does). */
 export async function requireActingAs(userId: string | null | undefined): Promise<Account> {
   const account = await requireAccount();

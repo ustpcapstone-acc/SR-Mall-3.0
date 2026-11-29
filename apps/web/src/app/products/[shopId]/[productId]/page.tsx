@@ -6,6 +6,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import clsx from "clsx";
+import { Button } from "@cloudflare/kumo";
 import {
   ArrowLeft,
   CalendarDays,
@@ -59,6 +60,14 @@ export default function ProductPage() {
     void load();
   }, [load]);
 
+  // Back to the page the shopper came from. Someone who opened this product
+  // straight from a shared link has no page of ours to return to: show all products.
+  const goBack = () => {
+    const history = (window as { navigation?: { canGoBack: boolean } }).navigation;
+    if (history ? history.canGoBack : window.history.length > 1) router.back();
+    else router.push("/products");
+  };
+
   const inquire = async () => {
     if (!data) return;
     if (!isAuthenticated || !user?.id) {
@@ -93,20 +102,21 @@ export default function ProductPage() {
       <Navbar />
 
       <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-24 sm:pt-28 pb-16 space-y-6">
-        {/* Breadcrumb */}
-        <nav className="flex items-center gap-1.5 text-xs font-bold text-kumo-subtle min-w-0">
-          <button onClick={() => router.back()} className="inline-flex items-center gap-1 hover:text-primary shrink-0">
-            <ArrowLeft size={13} /> Back
-          </button>
-          <ChevronRight size={12} className="shrink-0" />
-          <Link href="/products" className="hover:text-primary shrink-0">Products</Link>
-          {shop && (
-            <>
-              <ChevronRight size={12} className="shrink-0" />
-              <Link href={`/shop/${shop.id}`} className="hover:text-primary truncate">{shop.name}</Link>
-            </>
-          )}
-        </nav>
+        {/* Back is its own button; the trail after it shows where this product sits. */}
+        <div className="flex min-w-0 items-center gap-3">
+          <Button variant="secondary" size="sm" icon={<ArrowLeft size={14} />} onClick={goBack} className="shrink-0">
+            Back
+          </Button>
+          <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-xs font-bold text-kumo-subtle">
+            <Link href="/products" className="shrink-0 hover:text-primary">Products</Link>
+            {shop && (
+              <>
+                <ChevronRight size={12} className="shrink-0" aria-hidden />
+                <Link href={`/shop/${shop.id}`} className="truncate hover:text-primary">{shop.name}</Link>
+              </>
+            )}
+          </nav>
+        </div>
 
         {error ? (
           <div className="py-24 text-center space-y-4 bg-kumo-base rounded-2xl border border-kumo-line">

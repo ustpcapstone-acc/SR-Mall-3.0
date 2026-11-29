@@ -96,6 +96,9 @@ export function RegisterTenantModal({ isOpen, onClose, onSuccess }: Props) {
   const [email, setEmail] = useState("");
   const [confirmEmail, setConfirm] = useState("");
   const [tempPass, setTempPass] = useState("WelcomeSR2026");
+  /** The customer account that becomes the tenant account, for the checked email. */
+  const [reuse, setReuse] = useState<{ email: string; name: string } | null>(null);
+  const reusing = reuse?.email === email.trim().toLowerCase() ? reuse : null;
 
   const [shopName, setShopName] = useState("");
   const [category, setCategory] = useState("");
@@ -188,6 +191,7 @@ export function RegisterTenantModal({ isOpen, onClose, onSuccess }: Props) {
     setEmail("");
     setConfirm("");
     setTempPass("WelcomeSR2026");
+    setReuse(null);
     setShopName("");
     setCategory("");
     setPhone("");
@@ -248,7 +252,7 @@ export function RegisterTenantModal({ isOpen, onClose, onSuccess }: Props) {
           shopName,
           category,
           email,
-          tempPass,
+          tempPass: res.data?.reusedAccount ? "Their current password" : tempPass,
           slotId,
           rentCost: Number(rentCost),
           startDate,
@@ -587,13 +591,17 @@ export function RegisterTenantModal({ isOpen, onClose, onSuccess }: Props) {
                     setIsCheckingEmail(false);
                     return;
                   }
-                  if (result.success && result.exists) {
-                    setErrorMsg(
-                      "This email is already registered. Please use a different email.",
-                    );
+                  const refused = result.success ? result.problem : result.error;
+                  if (refused) {
+                    setErrorMsg(refused);
                     setIsCheckingEmail(false);
                     return;
                   }
+                  setReuse(
+                    result.success && result.customer
+                      ? { email: email.trim().toLowerCase(), name: result.customer.name }
+                      : null,
+                  );
                   setIsCheckingEmail(false);
                   setStep(2);
                 }}
@@ -626,6 +634,13 @@ export function RegisterTenantModal({ isOpen, onClose, onSuccess }: Props) {
                 )}
               </button>
             </div>
+          )}
+
+          {step > 1 && reusing && (
+            <p className="mb-4 rounded-xl border border-white/10 bg-zinc-800 p-3 text-xs text-zinc-300">
+              {reusing.name} already has a customer account with this email. It becomes the tenant account and keeps its
+              own password and history. The temporary password is not used.
+            </p>
           )}
 
           {step === 2 && (

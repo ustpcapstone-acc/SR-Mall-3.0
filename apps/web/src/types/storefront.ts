@@ -13,6 +13,19 @@ export interface StoreProduct {
   category?: string; // Food | Fashion | Electronics | Living | Beauty
 }
 
+export interface PostSale {
+  id: string;
+  title: string;
+  /** More about the sale (optional). */
+  details?: string;
+  image_url: string;
+  /** When it was posted. */
+  date: string;
+  /** First and last day shoppers see it: YYYY-MM-DD, Philippine time. */
+  starts_at?: string;
+  ends_at?: string;
+}
+
 export interface DigitalStorefront {
   id: string; // UUID
   /** The account behind the shop (reviews, favourites and chat belong to it). */
@@ -27,7 +40,7 @@ export interface DigitalStorefront {
   phone?: string | null; // Shop contact number (Profile Settings → Shop)
   opening_hours?: string | null; // e.g. "Mon–Sun 10:00 AM – 9:00 PM"
   products?: StoreProduct[]; // JSON array of products for the storefront
-  post_sales?: {id: string; title: string; image_url: string; date: string; ends_at?: string}[]; // JSON array for Shop Sales posts (ends_at: YYYY-MM-DD, PH time)
+  post_sales?: PostSale[]; // JSON array for Shop Sales posts
   rent_cost?: number; // Monthly rent cost
   avgRating?: number; // Average reputation score
   reviewCount?: number; // Total number of approved reviews

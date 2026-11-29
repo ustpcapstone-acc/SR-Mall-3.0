@@ -34,7 +34,8 @@ export async function sendNotifyEmail(payload: NotifyPayload) {
   if (type === 'GENERAL_ANNOUNCEMENT') {
     // Current and incoming tenants. Their addresses stay hidden from each other.
     const tenants = await prisma.tenant.findMany({
-      where: { status: { in: ['ACTIVE', 'PENDING'] } },
+      // Not customers whose application is still waiting.
+      where: { status: { in: ['ACTIVE', 'PENDING'] }, user: { role: 'TENANT' } },
       select: { user: { select: { email: true } } },
     });
     const everyone = [...new Set(tenants.map((t) => t.user?.email).filter((e): e is string => Boolean(e)))];

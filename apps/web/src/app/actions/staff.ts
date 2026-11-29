@@ -9,6 +9,8 @@
  * access: they can't create or hand out a role that opens more than they can,
  * and they can't touch the superuser.
  */
+import { mallStaffEmailError } from "@/lib/account-roles";
+import { findAccountByEmail } from "@/lib/account-roles-server";
 import { prisma } from "@srmall/database";
 import bcrypt from "bcryptjs";
 import { revalidatePath } from "next/cache";
@@ -253,16 +255,8 @@ export async function createStaffAction(input: {
     const problem = await assertCanUseRole(input.roleId, actor);
     if (problem) return { success: false, error: problem };
 
-    const taken = await prisma.user.findUnique({ where: { email }, select: { role: true } });
-    if (taken) {
-      return {
-        success: false,
-        error:
-          taken.role === "ADMIN"
-            ? "A staff account already uses this email."
-            : "This email belongs to a customer or tenant account. Staff accounts need their own email.",
-      };
-    }
+    const taken = await findAccountByEmail(email);
+    if (taken) return { success: false, error: mallStaffEmailError(taken.kind) };
 
     const entry = await auditEntry(actor.id, {
       area: "STAFF",

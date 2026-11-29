@@ -541,9 +541,15 @@ export async function approveRentRequestAction(
     const result = await prisma.$transaction(async (tx) => {
       const req = await tx.rentRequest.findUnique({
         where: { id: String(requestId) },
-        include: { tenant: { select: { id: true, userId: true, shopName: true, status: true } } },
+        include: {
+          tenant: { select: { id: true, userId: true, shopName: true, status: true, user: { select: { role: true } } } },
+        },
       });
       if (!req || req.status !== "PENDING") throw new UserError("This request was already decided.");
+      // A lease belongs to a tenant account; roles only change through approval.
+      if (req.tenant.user.role !== "TENANT") {
+        throw new UserError("This account isn't a tenant yet. Approve its application in Tenant Monitoring first.");
+      }
       if (!["ACTIVE", "PENDING"].includes(req.tenant.status)) {
         throw new UserError(`This tenant's account is ${req.tenant.status.toLowerCase()}. Reactivate it first.`);
       }

@@ -358,6 +358,9 @@ export async function reserveSlotAction(
       select: { id: true, name: true, email: true, isBlacklisted: true, role: true },
     });
     if (!reserver) return { success: false, error: "Please log in again to reserve a unit." };
+    if (reserver.role === "ADMIN" || reserver.role === "TENANT_STAFF") {
+      return { success: false, error: "Staff accounts can't reserve a unit. Use a customer account." };
+    }
     if (reserver.isBlacklisted) {
       return { success: false, error: "Your account is restricted. Please contact mall administration." };
     }

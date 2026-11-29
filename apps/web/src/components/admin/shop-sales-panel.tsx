@@ -8,7 +8,7 @@ import { deleteAdminPostSaleAction, getAllPostSalesAction, updateAdminPostSaleAc
 import { confirmAction } from "@/components/confirm-dialog";
 import { FileButton, Thumb } from "@/components/admin/media";
 import { EmptyNote, Panel } from "@/components/admin/page-kit";
-import { formatSaleDate, isSaleActive, saleEndsAt } from "@/lib/post-sales";
+import { formatSaleDate, isSaleActive, saleEndsAt, saleStartsAt, saleState } from "@/lib/post-sales";
 import { useServerData } from "@/lib/use-server-page";
 
 /** Ad Scheduler → the sale posts tenant shops have put on the public site. */
@@ -20,7 +20,8 @@ export function ShopSalesPanel() {
   const all: any[] = data ?? [];
   // Running sales, then ended ones (no longer on the public page), see lib/post-sales.
   const active = all.filter((s) => isSaleActive(s));
-  const past = all.filter((s) => !isSaleActive(s)).sort((x, y) => saleEndsAt(y).getTime() - saleEndsAt(x).getTime());
+  const waiting = all.filter((s) => saleState(s) === "SCHEDULED").sort((x, y) => saleStartsAt(x).getTime() - saleStartsAt(y).getTime());
+  const past = all.filter((s) => saleState(s) === "ENDED").sort((x, y) => saleEndsAt(y).getTime() - saleEndsAt(x).getTime());
 
   const remove = async (sale: any) => {
     const ok = await confirmAction({
@@ -68,7 +69,7 @@ export function ShopSalesPanel() {
       {sales.map((sale) => (
         <li
           key={sale.id}
-          className={cn("flex flex-col overflow-hidden rounded-lg border border-kumo-line", !isSaleActive(sale) && "opacity-70")}
+          className={cn("flex flex-col overflow-hidden rounded-lg border border-kumo-line", saleState(sale) === "ENDED" && "opacity-70")}
         >
           <Thumb url={sale.image_url} alt={sale.title} />
           <div className="flex flex-1 flex-col gap-1 p-4">
@@ -77,7 +78,9 @@ export function ShopSalesPanel() {
             <p className="text-sm text-kumo-subtle">
               Posted {formatSaleDate(new Date(sale.date || new Date()))},{" "}
               <span className={cn("font-medium", isSaleActive(sale) ? "text-kumo-success" : "text-kumo-warning")}>
-                {isSaleActive(sale) ? "ends" : "ended"} {formatSaleDate(saleEndsAt(sale))}
+                {saleState(sale) === "SCHEDULED"
+                  ? `starts ${formatSaleDate(saleStartsAt(sale))}`
+                  : `${isSaleActive(sale) ? "ends" : "ended"} ${formatSaleDate(saleEndsAt(sale))}`}
               </span>
             </p>
             <div className="mt-auto flex flex-wrap items-center justify-end gap-2 pt-3">
@@ -119,6 +122,14 @@ export function ShopSalesPanel() {
             </EmptyNote>
           ) : (
             grid(active)
+          )}
+          {waiting.length > 0 && (
+            <section className="space-y-3 border-t border-kumo-line pt-4">
+              <h3 className="text-base font-semibold text-kumo-default">
+                Scheduled shop sales <span className="text-sm font-normal text-kumo-subtle">(not on the public page yet)</span>
+              </h3>
+              {grid(waiting)}
+            </section>
           )}
           {past.length > 0 && (
             <section className="space-y-3 border-t border-kumo-line pt-4">

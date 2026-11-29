@@ -8,9 +8,34 @@
 import { prisma } from "@srmall/database";
 import { currentAccount } from "@/lib/auth-server";
 import { getMyChatListAction, type MyChatRow } from "@/app/actions/chat-queries";
+import { isMissingTable, pendingInvitations, releaseEndedStaff } from "@/lib/account-roles-server";
+import { SPACE_SECTIONS } from "@/lib/tenant-permissions";
+
+/** Store staff invitations waiting for an answer. */
+export type StaffInvite = { id: string; shopName: string; unitId: string; roleName: string; sections: string[]; expiresAt: string };
+
+async function invitationsFor(userId: string): Promise<StaffInvite[]> {
+  try {
+    await releaseEndedStaff(userId);
+    return (await pendingInvitations({ userId })).map((i) => ({
+      id: i.id,
+      shopName: i.shopName || "A store",
+      unitId: i.unitId,
+      roleName: i.roleName,
+      sections: SPACE_SECTIONS.filter((s) => i.permissions.includes(s.key)).map((s) => s.label),
+      expiresAt: i.expiresAt.toISOString(),
+    }));
+  } catch (e) {
+    if (!isMissingTable(e)) console.error("[CUSTOMER_INVITATIONS]", e);
+    return [];
+  }
+}
 
 export type CustomerDashboard = {
   name: string;
+  invitations: StaffInvite[];
+  /** The customer's own tenant application, while it waits or after it was refused. */
+  application: { status: "PENDING" | "REJECTED"; shopName: string } | null;
   /** upcoming: the event day hasn't passed yet. */
   bookings: { id: string; title: string; eventType: string; date: string; time: string; status: string; upcoming: boolean }[];
   savedShops: { id: string; name: string; unitId: string; logo: string | null; category: string; isOpen: boolean; promoCount: number }[];
@@ -37,7 +62,10 @@ export async function getCustomerDashboardAction(): Promise<{ success: true; dat
     const now = new Date();
 
     const [user, bookings, favorites, promos, chats, reviews, reports] = await Promise.all([
-      prisma.user.findUnique({ where: { id: userId }, select: { name: true, email: true } }),
+      prisma.user.findUnique({
+        where: { id: userId },
+        select: { name: true, email: true, tenant: { select: { status: true, shopName: true } } },
+      }),
       prisma.eventInquiry.findMany({
         where: { userId },
         orderBy: { eventDate: "desc" },
@@ -94,6 +122,11 @@ export async function getCustomerDashboardAction(): Promise<{ success: true; dat
       success: true,
       data: {
         name: user?.name || user?.email.split("@")[0] || "there",
+        invitations: await invitationsFor(userId),
+        application:
+          user?.tenant?.status === "PENDING" || user?.tenant?.status === "REJECTED"
+            ? { status: user.tenant.status, shopName: user.tenant.shopName }
+            : null,
         bookings: bookings.map((b) => ({
           id: b.id,
           title: b.eventName || b.eventType,

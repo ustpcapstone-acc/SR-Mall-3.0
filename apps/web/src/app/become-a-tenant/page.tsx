@@ -1,14 +1,20 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Banner, Button, Checkbox, Input, Loader } from "@cloudflare/kumo";
 import { Check, FileText, UploadSimple, X } from "@phosphor-icons/react";
+import { toast } from "sonner";
 import { Navbar } from "@/components/navbar";
 import { Footer } from "@/components/footer";
 import { useAuth } from "@/app/providers";
-import { checkTenantEmailAction, registerTenantAction } from "@/app/actions/tenant-onboarding";
+import {
+  checkTenantEmailAction,
+  getApplicantAction,
+  registerTenantAction,
+  type Applicant,
+} from "@/app/actions/tenant-onboarding";
 import { SHOP_CATEGORIES } from "@/lib/shop-categories";
 import { RentalTerms } from "@/components/rental-terms";
 import { TERMS_ERROR } from "@/lib/terms";
@@ -179,7 +185,7 @@ function ReviewRow({ label, value }: { label: string; value: string }) {
 
 export default function BecomeATenantPage() {
   const router = useRouter();
-  const { user, login } = useAuth();
+  const { user, authReady, login } = useAuth();
   const [step, setStep] = useState(0);
   const [form, setForm] = useState<TenantApplication>(EMPTY);
   const [errors, setErrors] = useState<StepErrors>({});
@@ -188,6 +194,21 @@ export default function BecomeATenantPage() {
   const [agreed, setAgreed] = useState(false);
   const [termsAgreed, setTermsAgreed] = useState(false);
   const [registered, setRegistered] = useState(false);
+  /** Offer the sign-in button: the typed email has a customer account. */
+  const [askSignIn, setAskSignIn] = useState(false);
+  /** The signed-in customer applying with their own account (undefined: not read yet). */
+  const [applicant, setApplicant] = useState<Applicant | null | undefined>(undefined);
+
+  useEffect(() => {
+    if (!authReady) return;
+    let alive = true;
+    getApplicantAction().then((found) => {
+      if (alive) setApplicant(found);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [authReady, user?.id]);
 
   // The password and business papers are never kept on this device.
   const typed = ({ name, email, companyName, shopName, category, phone, businessAddress }: TenantApplication) => ({
@@ -208,7 +229,11 @@ export default function BecomeATenantPage() {
     onRestore: (saved) => setForm((f) => ({ ...f, ...saved })),
   });
 
+  /** What is sent: an existing account brings its own name and email, and no password. */
+  const filled: TenantApplication = applicant ? { ...form, name: applicant.name, email: applicant.email, password: "" } : form;
+
   const set = (field: keyof TenantApplication) => (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (field === "email") setAskSignIn(false);
     setForm((f) => ({ ...f, [field]: e.target.value }));
     setErrors((er) => ({ ...er, [field]: undefined }));
   };
@@ -261,20 +286,29 @@ export default function BecomeATenantPage() {
 
   const next = async () => {
     const stepErrors =
-      step === 0 ? checkAccount(form) : step === 1 ? checkBusiness(form) : step === 2 ? checkDocuments(form.documents) : {};
+      step === 0
+        ? applicant
+          ? {}
+          : checkAccount(form)
+        : step === 1
+          ? checkBusiness(form)
+          : step === 2
+            ? checkDocuments(form.documents)
+            : {};
     if (Object.keys(stepErrors).length) {
       setErrors(stepErrors);
       setBanner("Please fix the highlighted fields.");
       focusFirstError();
       return;
     }
-    if (step === 0) {
+    if (step === 0 && !applicant) {
       setBusy(true);
       const check = await draft.send(() => checkTenantEmailAction(form.email));
       setBusy(false);
       if (!check) return;
       if (!check.available) {
-        setErrors({ email: "An account already uses this email. Sign in instead, or use another email." });
+        setErrors({ email: check.error });
+        setAskSignIn(!!check.signIn);
         focusFirstError();
         return;
       }
@@ -293,7 +327,7 @@ export default function BecomeATenantPage() {
     }
     setBusy(true);
     setBanner(null);
-    const res = await draft.send(() => registerTenantAction(form, termsAgreed));
+    const res = await draft.send(() => registerTenantAction(filled, termsAgreed));
     if (!res) {
       setBusy(false);
       return;
@@ -307,7 +341,9 @@ export default function BecomeATenantPage() {
     }
     draft.clear();
     setRegistered(true);
-    login(res.user.id, res.user.name, res.user.email, res.user.role);
+    // A customer stays signed in as they are while the application waits.
+    if (res.user) login(res.user.id, res.user.name, res.user.email, res.user.role);
+    else toast.success("Application sent. We'll tell you the decision.");
     router.replace(res.redirectTo);
   };
 
@@ -319,17 +355,31 @@ export default function BecomeATenantPage() {
           <header className="mb-8">
             <h1 className="font-display text-3xl sm:text-4xl lg:text-5xl font-semibold tracking-tight text-kumo-default">Become a tenant</h1>
             <p className="mt-2 text-kumo-subtle">
-              Register your business with SR Mall. Once your account is set up, you can choose a space to rent from your
-              tenant dashboard.
+              Register your business with SR Mall. Once you are a tenant, you can choose a space to rent from your tenant
+              dashboard.
             </p>
-            {user?.role === "CUSTOMER" && (
-              <Banner
-                className="mt-4"
-                description="You're signed in as a customer. A tenant account is separate, so use a different email. Finishing registration signs you in to the new tenant account."
-              />
-            )}
           </header>
 
+          {!authReady || (user && applicant === undefined) ? (
+            <div className="flex justify-center py-16">
+              <Loader />
+            </div>
+          ) : applicant?.problem && !registered ? (
+            <section className="space-y-4 rounded-xl border border-kumo-line bg-kumo-base p-5 shadow-sm sm:p-8">
+              <h2 className="text-xl font-semibold text-kumo-default">
+                {applicant.waiting ? "Your application is waiting for review" : "This account can't apply"}
+              </h2>
+              <p className="text-kumo-subtle">
+                {applicant.waiting
+                  ? `We have your application for ${applicant.waiting.shopName}. Your account stays a customer account until the mall office approves it.`
+                  : applicant.problem}
+              </p>
+              <Link href="/account" className="inline-block font-medium text-kumo-link hover:underline">
+                Go to My Account
+              </Link>
+            </section>
+          ) : (
+            <>
           <Stepper step={step} />
 
           <section className="mt-8 rounded-xl border border-kumo-line bg-kumo-base p-5 shadow-sm sm:p-8">
@@ -341,7 +391,20 @@ export default function BecomeATenantPage() {
             )}
 
             <div className="mt-6 space-y-5">
-              {step === 0 && (
+              {step === 0 && applicant && (
+                <>
+                  <p className="text-sm text-kumo-subtle">
+                    You&apos;re applying with your customer account. Your sign-in details and history stay as they are, and
+                    the account becomes a tenant account only if the mall office approves.
+                  </p>
+                  <dl className="divide-y divide-kumo-line">
+                    <ReviewRow label="Full name" value={applicant.name} />
+                    <ReviewRow label="Email" value={applicant.email} />
+                  </dl>
+                </>
+              )}
+
+              {step === 0 && !applicant && (
                 <>
                   <Input label="Full name" autoComplete="name" value={form.name} onChange={set("name")} error={errors.name} aria-invalid={!!errors.name} />
                   <Input
@@ -353,6 +416,11 @@ export default function BecomeATenantPage() {
                     onChange={set("email")}
                     error={errors.email} aria-invalid={!!errors.email}
                   />
+                  {askSignIn && (
+                    <Button type="button" variant="secondary" onClick={() => router.push("/login?next=/become-a-tenant")}>
+                      Sign in to apply with this account
+                    </Button>
+                  )}
                   <Input
                     label="Password"
                     type="password"
@@ -439,8 +507,8 @@ export default function BecomeATenantPage() {
                       </Button>
                     </div>
                     <dl className="divide-y divide-kumo-line">
-                      <ReviewRow label="Full name" value={form.name} />
-                      <ReviewRow label="Email" value={form.email} />
+                      <ReviewRow label="Full name" value={filled.name} />
+                      <ReviewRow label="Email" value={filled.email} />
                     </dl>
                   </div>
                   <div>
@@ -497,11 +565,14 @@ export default function BecomeATenantPage() {
                 </Button>
               ) : (
                 <Button type="button" variant="primary" onClick={submit} loading={busy}>
-                  Create tenant account
+                  {applicant ? "Send application" : "Create tenant account"}
                 </Button>
               )}
             </div>
           </section>
+
+            </>
+          )}
 
           <p className="mt-6 text-center text-sm text-kumo-subtle">
             Already a tenant?{" "}
