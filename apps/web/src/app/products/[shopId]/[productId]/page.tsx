@@ -29,7 +29,6 @@ import { ChatLauncher } from "@/components/chat-launcher";
 import { LoginModal } from "@/components/login-modal";
 import { useAuth } from "@/app/providers";
 import { getProductPageAction } from "@/app/actions/tenant";
-import { sendProductInquiryAction } from "@/app/actions/product-inquiry";
 import { availabilityLabel, isOutOfStock, productHref } from "@/lib/products";
 
 type PageData = Extract<Awaited<ReturnType<typeof getProductPageAction>>, { success: true }>["data"];
@@ -44,7 +43,9 @@ export default function ProductPage() {
 
   const [data, setData] = useState<PageData | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [inquiring, setInquiring] = useState(false);
+  /** The question put in the chat box, and the product it is about. */
+  const [draftMessage, setDraftMessage] = useState<string | null>(null);
+  const [inquiry, setInquiry] = useState<{ shopId: string; productId: string } | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
 
@@ -68,20 +69,17 @@ export default function ProductPage() {
     else router.push("/products");
   };
 
-  const inquire = async () => {
+  // Opens the chat with the question already typed. Nothing is sent until the
+  // shopper presses Send, so a stray click costs nothing.
+  const inquire = () => {
     if (!data) return;
     if (!isAuthenticated || !user?.id) {
       setLoginOpen(true);
       return;
     }
-    setInquiring(true);
-    const res = await sendProductInquiryAction(user.id, data.shop.id, data.product.id);
-    setInquiring(false);
-    if (!res.success) {
-      toast.error(res.error);
-      return;
-    }
-    toast.success(`Inquiry sent to ${data.shop.name}`, { description: `Availability: ${res.availability}` });
+    const price = data.product.price ? ` (${String(data.product.price).slice(0, 40)})` : "";
+    setDraftMessage(`Hi! I'm interested in ${data.product.name || "this item"}${price}. Is it available?`);
+    setInquiry({ shopId: data.shop.id, productId: data.product.id });
     setChatOpen(true);
   };
 
@@ -185,10 +183,9 @@ export default function ProductPage() {
                 <div className="mt-auto flex flex-col sm:flex-row gap-3 pt-2">
                   <button
                     onClick={inquire}
-                    disabled={inquiring}
                     className="flex-1 inline-flex items-center justify-center gap-2 h-12 cursor-pointer rounded-xl bg-primary text-white text-sm font-semibold shadow-lg shadow-primary/20 hover:bg-primary/90 disabled:opacity-60"
                   >
-                    {inquiring ? <Loader2 size={16} className="animate-spin" /> : <MessageCircle size={16} />}
+                    <MessageCircle size={16} />
                     {out ? "Ask about restock" : "Inquire availability"}
                   </button>
                 </div>
@@ -306,10 +303,21 @@ export default function ProductPage() {
       <ChatLauncher hidden={chatOpen} />
       <ChatBox
         isOpen={chatOpen}
-        onClose={() => setChatOpen(false)}
+        onClose={() => {
+          setChatOpen(false);
+          // A question that was never sent is forgotten.
+          setInquiry(null);
+          setDraftMessage(null);
+        }}
         isAuthenticated={isAuthenticated}
         initialRecipient="shop"
         initialShopName={shop?.name || undefined}
+        initialMessage={draftMessage}
+        inquiry={inquiry}
+        onInquirySent={() => {
+          setInquiry(null);
+          setDraftMessage(null);
+        }}
       />
       <LoginModal isOpen={loginOpen} onClose={() => setLoginOpen(false)} />
       <Footer />

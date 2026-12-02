@@ -39,6 +39,7 @@ const T: Record<string, TypeInfo> = {
   RESERVATION_EXPIRING: { label: "Reservation expiring", group: "ACTION", icon: "alert", tone: "text-orange-500", route: { ADMIN: "/admindashboard/bookings?tab=reservation", DEFAULT: "/available-spaces" } },
   RESERVATION_UPDATE: { label: "Reservation", group: "ACTION", icon: "calendar", tone: "text-emerald-500", route: { DEFAULT: "/available-spaces" } },
   EVENT_INQUIRY_UPDATE: { label: "Event inquiry", group: "ACTION", icon: "calendar", tone: "text-blue-500", route: { DEFAULT: "/" } },
+  ORDER_UPDATE: { label: "Shop order", group: "ACTION", icon: "store", tone: "text-blue-500", route: { TENANT: "/tenantdashboard/orders", DEFAULT: "/account" } },
   STAFF_INVITATION: { label: "Staff invitation", group: "ACTION", icon: "store", tone: "text-blue-500", route: { TENANT: "/tenantdashboard/staff", DEFAULT: "/account" } },
   MERCHANT_APPLICATION_UPDATE: { label: "Application", group: "ACTION", icon: "store", tone: "text-blue-500", route: { TENANT: "/tenantdashboard", DEFAULT: "/" } },
   LOST_AND_FOUND_REPORT: { label: "Lost & found", group: "ACTION", icon: "search", tone: "text-sky-500", route: { DEFAULT: "/admindashboard/public-view-cms" } },

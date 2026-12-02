@@ -7,6 +7,9 @@ import { ArrowLeft, Buildings, ChatCircle, MapPin, PaperPlaneRight, Paperclip, X
 import { useAuth } from "@/app/providers";
 import { ChatAvatar, ChatImage, bubblePadding } from "@/components/chat/chat-media";
 import { LoginModal } from "./login-modal";
+import { OrderDialog } from "@/components/chat/order-dialog";
+import { postProductReplyAction } from "@/app/actions/shop-orders";
+import { isOrderOffer, type OrderOffer, type PaymentType } from "@/lib/shop-orders";
 import { markMessageNotificationsAsReadAction } from "@/app/actions/notification";
 import { refreshChatUnread, setViewingChats } from "@/lib/chat-unread";
 import { loadStorefronts } from "@/lib/shared-request";
@@ -42,6 +45,10 @@ interface ChatBoxProps {
   initialShopName?: string | null;
   inquirySlotId?: string | null;
   initialMessage?: string | null;
+  /** The product the message in the box is about. After it is sent, the shop's automatic reply is posted. */
+  inquiry?: { shopId: string; productId: string } | null;
+  /** The first message was sent, so the page can forget the inquiry. */
+  onInquirySent?: () => void;
 }
 
 /** A shop in the public chat; `id` (tenant id) identifies it exactly. */
@@ -85,9 +92,17 @@ export const ChatBox = ({
   initialShopName,
   inquirySlotId,
   initialMessage,
+  inquiry,
+  onInquirySent,
 }: ChatBoxProps) => {
   const { user } = useAuth();
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
+  /** The order window opened from "Reserve it" or "Pay in full". */
+  const [orderFor, setOrderFor] = useState<{ offer: OrderOffer; type: PaymentType; conversationId: string | null } | null>(null);
+  const inquiryPending = useRef(inquiry ?? null);
+  useEffect(() => {
+    inquiryPending.current = inquiry ?? null;
+  }, [inquiry]);
   const [inputText, setInputText] = useState("");
   const [recipient, setRecipient] = useState<"admin" | "shop">(
     initialRecipient || "shop",
@@ -602,6 +617,17 @@ export const ChatBox = ({
             : [...prev, res.conversationId],
         );
       }
+      // The first message about a product: the shop's automatic reply follows it.
+      const asked = inquiryPending.current;
+      if (asked && res?.conversationId && recipient === "shop" && (!selectedShop.id || selectedShop.id === asked.shopId)) {
+        inquiryPending.current = null;
+        onInquirySent?.();
+        const reply = await postProductReplyAction(asked.shopId, asked.productId, res.conversationId).catch(() => null);
+        if (reply?.success && reply.message) {
+          const added = { ...reply.message, createdAt: new Date(reply.message.createdAt) };
+          setDbMessages((prev) => (prev.some((m) => m.id === added.id) ? prev : normalizeMessages([...prev, added])));
+        }
+      }
     } catch (err) {
       console.error("Failed to send message:", err);
       setDbMessages((prev) => markOptimisticFailed(prev, payload.tempId));
@@ -955,6 +981,8 @@ export const ChatBox = ({
                     ? selectedShop.name
                     : msg.sender?.name || msg.sender?.email || "SR Mall Admin";
                 const isTemporary = String(msg.id).startsWith("temp-");
+                // Only the latest "Reserve it" message keeps its buttons.
+                const isLastOffer = isOrderOffer(msg.offer) && !dbMessages.slice(index + 1).some((m: any) => isOrderOffer(m.offer));
 
                 return (
                   <React.Fragment key={msg.id}>
@@ -994,6 +1022,16 @@ export const ChatBox = ({
                       </div>
                       {isUserSender && <ChatAvatar src={senderAvatar} name={senderName || "Me"} />}
                     </div>
+                    {!isUserSender && isLastOffer && isOrderOffer(msg.offer) && (
+                      <div className="ml-11 flex max-w-[260px] flex-col gap-1.5" role="group" aria-label="Reserve or pay for this item">
+                        <Button size="sm" variant="primary" onClick={() => setOrderFor({ offer: msg.offer, type: "DOWN", conversationId: msg.conversationId ?? null })}>
+                          Reserve it with a down payment
+                        </Button>
+                        <Button size="sm" variant="secondary" onClick={() => setOrderFor({ offer: msg.offer, type: "FULL", conversationId: msg.conversationId ?? null })}>
+                          Pay in full
+                        </Button>
+                      </div>
+                    )}
                   </React.Fragment>
                 );
               })}
@@ -1128,6 +1166,15 @@ export const ChatBox = ({
           busy={isUnsending}
           onCancel={() => setUnsendTarget(null)}
           onConfirm={confirmUnsend}
+        />
+      )}
+      {orderFor && (
+        <OrderDialog
+          shopId={orderFor.offer.shopId}
+          productId={orderFor.offer.productId}
+          startType={orderFor.type}
+          conversationId={orderFor.conversationId}
+          onClose={() => setOrderFor(null)}
         />
       )}
       <LoginModal

@@ -4,7 +4,7 @@
  * workspace, Rent a Space, Staff and their profile. Client/server safe.
  */
 
-export type SpacePermission = "overview" | "storefront" | "ads" | "messages" | "payments" | "reviews" | "complaints";
+export type SpacePermission = "overview" | "storefront" | "ads" | "messages" | "orders" | "payments" | "reviews" | "complaints";
 
 type Section = { key: SpacePermission; label: string; description: string; paths: string[] };
 
@@ -13,6 +13,7 @@ export const SPACE_SECTIONS: Section[] = [
   { key: "storefront", label: "Storefront", description: "Store details, photos and products.", paths: ["/tenantdashboard/digital-storefront"] },
   { key: "ads", label: "Ads & Promo", description: "Promos shown on the mall site.", paths: ["/tenantdashboard/ad-promo-manager"] },
   { key: "messages", label: "Messages", description: "Chats with shoppers.", paths: ["/tenantdashboard/customer-messenger"] },
+  { key: "orders", label: "Orders", description: "Reservations and payments from shoppers.", paths: ["/tenantdashboard/orders"] },
   { key: "payments", label: "Payments", description: "Rent, invoices and receipts for this space.", paths: ["/tenantdashboard/payments", "/tenantdashboard/lease-payments"] },
   { key: "reviews", label: "Reviews", description: "Shopper reviews and replies.", paths: ["/tenantdashboard/feedback-reviews"] },
   { key: "complaints", label: "Complaints", description: "Complaints filed with the mall office.", paths: ["/tenantdashboard/complaints"] },

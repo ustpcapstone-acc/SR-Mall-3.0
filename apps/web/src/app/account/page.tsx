@@ -13,6 +13,7 @@ import { StatusText } from "@/components/leasing/shared";
 import { useAuth } from "@/app/providers";
 import { getCustomerDashboardAction, type CustomerDashboard } from "@/app/actions/customer";
 import { StaffInvitations } from "@/components/account/staff-invitations";
+import { MyOrders } from "@/components/account/my-orders";
 import { formatPHDate } from "@/lib/ph-date";
 import { accountTypeOf } from "@/lib/session";
 
@@ -121,6 +122,8 @@ export default function CustomerAccountPage() {
                 router.replace(joined.redirectTo);
               }}
             />
+
+            <MyOrders />
 
             {data.application && (
               <Banner

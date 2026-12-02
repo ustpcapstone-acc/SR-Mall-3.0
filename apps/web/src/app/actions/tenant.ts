@@ -5,6 +5,7 @@ import { auditEntry, audited, recordAudit } from "@/lib/audit-server";
 import { peso } from "@/lib/leasing";
 import { requireStaffAny, requireStore, requireTenantSelf } from "@/lib/action-guard";
 import { isListed } from "@/lib/products";
+import { keepNewerStock } from "@/lib/shop-orders";
 import { cleanPostSales } from "@/lib/post-sales";
 import { prisma } from "@srmall/database";
 import { cleanCategory } from "@/lib/shop-categories";
@@ -96,9 +97,17 @@ export async function updateStorefrontAction(
     // Save to the shop the page loaded (profile.id), not whatever the workspace
     // menu says now: another tab may have switched spaces meanwhile.
     const main = await prisma.tenant.findUnique({ where: { userId } });
+    /** Products whose stock an order changed while this page was open. */
+    let stockKept: string[] = [];
     if (main) {
       const target = await ownShop(main.id, profile.id || main.id);
       if (!target) return { success: false, error: "That shop isn't linked to this account. Reload the page." };
+      // An order may have taken pieces off the stock while the page was open: the newer count wins.
+      if (Array.isArray(profile.products)) {
+        const kept = keepNewerStock(profile.products as any[], Array.isArray(target.products) ? (target.products as any[]) : []);
+        profile = { ...profile, products: kept.products as any };
+        stockKept = kept.names;
+      }
       if (account.tenantStaff) {
         const lease = await prisma.lease.findUnique({
           where: { id: account.tenantStaff.leaseId },
@@ -126,7 +135,7 @@ export async function updateStorefrontAction(
         });
         revalidatePath("/tenantdashboard/digital-storefront");
         revalidatePath("/");
-        return { success: true, data: toStorefront((await ownShop(main.id, target.id))!) };
+        return { success: true, data: toStorefront((await ownShop(main.id, target.id))!), stockKept };
       }
     }
 
@@ -166,6 +175,7 @@ export async function updateStorefrontAction(
     return {
       success: true,
       data: toStorefront((await ownShop(tenant.id, tenant.id))!),
+      stockKept,
     };
   } catch (error: any) {
     console.error("[UPDATE_STOREFRONT_ERROR]:", error);

@@ -143,6 +143,12 @@ export default function DigitalStorefrontPage() {
       toast.success("Saved. Your changes are live on the mall website.", {
         description: toFix ? `${toFix} item${toFix === 1 ? "" : "s"} still need attention. See the notes under Products and Post Sales.` : undefined,
       });
+      const kept = (res as { stockKept?: string[] }).stockKept ?? [];
+      if (kept.length) {
+        toast.info("An order changed some stock while you were editing", {
+          description: `The newer number was kept for ${kept.slice(0, 3).join(", ")}${kept.length > 3 ? ` and ${kept.length - 3} more` : ""}.`,
+        });
+      }
     } else {
       showToast("Sync failed: " + (res.error || "Unknown error"), "error");
     }

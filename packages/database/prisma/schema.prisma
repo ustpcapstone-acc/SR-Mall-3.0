@@ -258,6 +258,8 @@ model Message {
   id             String       @id @default(uuid())
   content        String       @default("")
   imageUrl       String?
+  /// Buttons under the message, such as Reserve it (lib/shop-orders). Null for most.
+  offer          Json?
   conversationId String
   senderId       String
   createdAt      DateTime     @default(now())
@@ -861,4 +863,71 @@ model AuditLog {
   @@index([createdAt])
   @@index([actorId, createdAt])
   @@index([area, createdAt])
+}
+
+/// A shop's GCash details and switches for reservations (lib/shop-orders).
+/// Plain SQL migration; no links, so the record outlives the account.
+model ShopPaymentSettings {
+  tenantId           String   @id
+  gcashName          String   @default("")
+  gcashNumber        String   @default("")
+  qrUrl              String?
+  qrKey              String?
+  /// Share of the price paid when reserving.
+  downPaymentPercent Int      @default(30)
+  /// Answer "Is it available?" with the stock.
+  autoReply          Boolean  @default(true)
+  acceptReservations Boolean  @default(false)
+  updatedAt          DateTime @default(now()) @updatedAt
+}
+
+/// A shopper's reservation or purchase, paid by GCash and checked by the shop.
+/// A money record: no links, so it outlives accounts.
+model ShopOrder {
+  id             String    @id @default(uuid())
+  orderNumber    String    @unique
+  tenantId       String
+  /// The unit shop; null for the tenant's main shop.
+  shopId         String?
+  productId      String
+  productName    String
+  unitPrice      Float
+  quantity       Int
+  /// DOWN or FULL
+  paymentType    String
+  total          Float
+  /// What is paid now: the down payment, or the whole total.
+  amountDue      Float
+  customerId     String
+  customerName   String?
+  conversationId String?
+  /// AWAITING_PAYMENT, CHECKING, RESERVED, PAID, COMPLETED, REJECTED, CANCELLED or EXPIRED
+  status         String    @default("AWAITING_PAYMENT")
+  proofUrl       String?
+  proofKey       String?
+  referenceNo    String?
+  rejectReason   String?
+  /// The pieces were taken off the stock, so cancelling puts them back.
+  stockTaken     Boolean   @default(false)
+  expiresAt      DateTime
+  proofAt        DateTime?
+  decidedAt      DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @default(now()) @updatedAt
+
+  @@index([tenantId, status])
+  @@index([customerId, status])
+}
+
+/// Who did what to an order. Add only: a database trigger refuses changes and deletes.
+model ShopOrderLog {
+  id        String   @id @default(uuid())
+  orderId   String
+  action    String
+  actorId   String?
+  actorName String?
+  note      String?
+  createdAt DateTime @default(now())
+
+  @@index([orderId, createdAt])
 }

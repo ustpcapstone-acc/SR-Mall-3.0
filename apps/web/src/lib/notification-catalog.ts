@@ -224,6 +224,16 @@ export const NOTIFICATION_CATALOG: NotificationTypeMeta[] = [
     link: { DEFAULT: "/" },
   },
   {
+    type: "ORDER_UPDATE",
+    label: "Shop Orders",
+    description: "A shopper sent a receipt, or the shop answered your reservation.",
+    group: "ACTION",
+    audience: ["CUSTOMER", "TENANT"],
+    defaultEnabled: true,
+    defaultChannels: ["IN_APP"],
+    link: { TENANT: "/tenantdashboard/orders", DEFAULT: "/account" },
+  },
+  {
     type: "STAFF_INVITATION",
     label: "Staff Invitations",
     description: "A store invited you to its staff, or someone answered your invitation.",
