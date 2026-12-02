@@ -39,6 +39,8 @@ function PortalLoginForm() {
   // The "I'm not a robot" answer, and a count that clears the box.
   const [captchaToken, setCaptchaToken] = useState("");
   const [captchaRound, setCaptchaRound] = useState(0);
+  /** The box shows once the email and password are filled in, or when it is needed. */
+  const [askRobot, setAskRobot] = useState(false);
   /** An answer works once, so a refused sign-in needs a new one. */
   const newCaptcha = () => {
     setCaptchaToken("");
@@ -56,6 +58,7 @@ function PortalLoginForm() {
       return;
     }
     if (captchaOn && !captchaToken) {
+      setAskRobot(true);
       setError(CAPTCHA_MESSAGES.missing);
       return;
     }
@@ -150,7 +153,7 @@ function PortalLoginForm() {
                 Forgot password?
               </button>
             </div>
-            <Recaptcha onToken={setCaptchaToken} resetKey={captchaRound} />
+            <Recaptcha onToken={setCaptchaToken} resetKey={captchaRound} show={askRobot || (email.trim() !== "" && password !== "")} />
             <Button type="submit" variant="primary" className="w-full justify-center" loading={busy === "password"} disabled={busy !== null}>
               Sign in
             </Button>

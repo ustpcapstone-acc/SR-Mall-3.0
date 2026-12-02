@@ -81,6 +81,8 @@ export const LoginModal = ({ isOpen, onClose, nextPath, initialRole = "CUSTOMER"
   // The "I'm not a robot" answer, and a count that clears the box.
   const [captchaToken, setCaptchaToken] = useState("");
   const [captchaRound, setCaptchaRound] = useState(0);
+  /** The box shows once the email and password are filled in, or when it is needed. */
+  const [askRobot, setAskRobot] = useState(false);
 
   const {
     register,
@@ -89,11 +91,13 @@ export const LoginModal = ({ isOpen, onClose, nextPath, initialRole = "CUSTOMER"
     reset,
     getValues,
     clearErrors,
+    watch,
   } = useForm<any>({
     resolver: zodResolver(isSignUp ? signUpSchema : role === "TENANT" ? tenantSignInSchema : loginSchema),
   });
 
   const router = useRouter();
+  const [typedEmail, typedPassword] = watch(["email", "password"]);
 
   // Auto-focus email input on open
   useEffect(() => {
@@ -159,6 +163,7 @@ export const LoginModal = ({ isOpen, onClose, nextPath, initialRole = "CUSTOMER"
 
   const onSubmit = async (data: any) => {
     if (!isSignUp && captchaOn && !captchaToken) {
+      setAskRobot(true);
       setError(CAPTCHA_MESSAGES.missing);
       return;
     }
@@ -376,7 +381,7 @@ export const LoginModal = ({ isOpen, onClose, nextPath, initialRole = "CUSTOMER"
                         : isSignUp && <p className="text-sm text-kumo-subtle">At least 6 characters.</p>}
                     </div>
 
-                    {!isSignUp && <Recaptcha onToken={setCaptchaToken} resetKey={captchaRound} />}
+                    {!isSignUp && <Recaptcha onToken={setCaptchaToken} resetKey={captchaRound} show={askRobot || (String(typedEmail ?? "").trim() !== "" && String(typedPassword ?? "") !== "")} />}
 
                     <Button type="submit" variant="primary" size="lg" className="w-full justify-center" loading={isLoading} disabled={isLoading}>
                       {isSignUp ? "Create Account" : "Sign In"}

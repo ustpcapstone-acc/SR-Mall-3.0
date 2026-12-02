@@ -6,7 +6,7 @@
  * Without a site key nothing is shown.
  */
 import { useEffect, useRef, useState } from "react";
-import { Button } from "@cloudflare/kumo";
+import { Button, cn } from "@cloudflare/kumo";
 
 const SITE_KEY = process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY ?? "";
 
@@ -46,11 +46,17 @@ function loadRecaptcha() {
 export function Recaptcha({
   onToken,
   resetKey,
+  show = true,
 }: {
   /** The answer to send with the sign-in; empty when there is none. */
   onToken: (token: string) => void;
   /** Change this to clear the box, for example after a refused sign-in. */
   resetKey: number;
+  /**
+   * Whether to show the box. The forms wait until the email and password are
+   * filled in; once shown it stays, so the box never flickers.
+   */
+  show?: boolean;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const widget = useRef<number | null>(null);
@@ -58,13 +64,23 @@ export function Recaptcha({
   const [problem, setProblem] = useState<string | null>(null);
   // Raised by "Try again" to load the box once more.
   const [round, setRound] = useState(0);
+  const [revealed, setRevealed] = useState(show);
 
   useEffect(() => {
     report.current = onToken;
   }, [onToken]);
 
   useEffect(() => {
-    if (!captchaOn) return;
+    if (show) setRevealed(true);
+  }, [show]);
+
+  // Google's script loads while the form is open, so the box appears at once.
+  useEffect(() => {
+    if (captchaOn) loadRecaptcha().catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!captchaOn || !revealed) return;
     let alive = true;
     const holder = box.current;
     // Google can't draw twice in one element, so each box gets its own.
@@ -99,7 +115,7 @@ export function Recaptcha({
       spot.remove();
       report.current("");
     };
-  }, [round]);
+  }, [round, revealed]);
 
   // A used or refused answer can't be sent again.
   useEffect(() => {
@@ -110,27 +126,38 @@ export function Recaptcha({
 
   if (!captchaOn) return null;
 
+  // Slides open when shown. Until then it takes no room: the form's gap above it is the only one.
   return (
-    <div className="space-y-2">
-      <div ref={box} className="flex min-h-19.5 justify-center" />
-      {problem && (
-        <div role="alert" className="flex flex-wrap items-center justify-center gap-2">
-          <p className="text-sm text-kumo-danger">{problem}</p>
-          {problem.startsWith("Couldn't load") && (
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              onClick={() => {
-                setProblem(null);
-                setRound((n) => n + 1);
-              }}
-            >
-              Try again
-            </Button>
+    <div
+      aria-hidden={!revealed}
+      className={cn(
+        "m-0! grid transition-[grid-template-rows,opacity] duration-200 motion-reduce:transition-none",
+        revealed ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+      )}
+    >
+      <div className="overflow-hidden">
+        <div className="space-y-2 pb-4">
+          <div ref={box} className="flex min-h-19.5 justify-center" />
+          {problem && (
+            <div role="alert" className="flex flex-wrap items-center justify-center gap-2">
+              <p className="text-sm text-kumo-danger">{problem}</p>
+              {problem.startsWith("Couldn't load") && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    setProblem(null);
+                    setRound((n) => n + 1);
+                  }}
+                >
+                  Try again
+                </Button>
+              )}
+            </div>
           )}
         </div>
-      )}
+      </div>
     </div>
   );
 }
