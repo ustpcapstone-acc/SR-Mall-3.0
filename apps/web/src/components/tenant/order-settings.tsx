@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import { saveShopPaymentSettingsAction } from "@/app/actions/shop-orders";
 import { Panel } from "@/components/admin/page-kit";
 import { UploadBox } from "@/components/storefront/upload-box";
-import { DOWN_PERCENT, GCASH_LIMITS, SHOP_QR_FOLDER, canTakeOrders, normalizeGcashNumber, showGcashNumber, type ShopPaymentSettingsData } from "@/lib/shop-orders";
+import { DOWN_PERCENT, GCASH_LIMITS, SHOP_QR_FOLDER, normalizeGcashNumber, showGcashNumber, type ShopPaymentSettingsData } from "@/lib/shop-orders";
 
 const PERCENTS = Array.from({ length: (DOWN_PERCENT.max - DOWN_PERCENT.min) / 10 + 1 }, (_, i) => DOWN_PERCENT.min + i * 10);
 
@@ -20,7 +20,7 @@ export function OrderSettings({ saved, onSaved }: { saved: ShopPaymentSettingsDa
   const set = (patch: Partial<ShopPaymentSettingsData>) => setForm((f) => ({ ...f, ...patch }));
 
   const numberOk = normalizeGcashNumber(form.gcashNumber) !== null;
-  const ready = canTakeOrders({ ...form, gcashNumber: numberOk ? form.gcashNumber : "" });
+  const ready = form.gcashName.trim() !== "" && numberOk;
 
   const percents = PERCENTS.includes(form.downPaymentPercent) ? PERCENTS : [...PERCENTS, form.downPaymentPercent].sort((a, b) => a - b);
   const percentItems = Object.fromEntries(percents.map((p) => [String(p), `${p}% of the price`]));
@@ -131,7 +131,7 @@ export function OrderSettings({ saved, onSaved }: { saved: ShopPaymentSettingsDa
               onCheckedChange={(v) => set({ acceptReservations: Boolean(v) })}
             />
             <p className="text-sm text-kumo-subtle">
-              Shoppers get "Reserve it" and "Pay in full" buttons in the chat.{" "}
+              Shoppers get a "Reserve or buy" button in the chat.{" "}
               {ready ? "Approving a receipt takes the pieces off your stock." : "Add your GCash name and number first."}
             </p>
           </div>
