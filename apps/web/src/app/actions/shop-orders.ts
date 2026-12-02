@@ -14,7 +14,7 @@ import { AccessDenied } from "@/lib/auth-server";
 import { requireTenant } from "@/lib/workspace-server";
 import { findShop, shopKey } from "@/lib/shops";
 import { isListed, isOutOfStock, stockCount } from "@/lib/products";
-import { isOwnUpload, PROOF_FOLDER } from "@/lib/payment-proof";
+import { isOwnUpload } from "@/lib/payment-proof";
 import { privateFileUrl } from "@/lib/upload-server";
 import { TERMS_ERROR } from "@/lib/terms";
 import {
@@ -22,6 +22,7 @@ import {
   MAX_QUANTITY,
   ORDER_HOURS,
   OPEN_ORDER,
+  ORDER_PROOF_FOLDER,
   RESEND_ORDER_DAYS,
   canTakeOrders,
   checkPaymentSettings,
@@ -290,7 +291,7 @@ export async function submitOrderProofAction(
     const account = await requireShopper();
     await expireOrders();
     const order = await shopperOrder(orderId, account.id);
-    if (!isOwnUpload(proof.url, proof.storageKey, PROOF_FOLDER, cloudName())) return fail("Upload the picture of your receipt again.");
+    if (!isOwnUpload(proof.url, proof.storageKey, ORDER_PROOF_FOLDER, cloudName())) return fail("Upload the picture of your receipt again.");
     const reference = String(proof.referenceNo ?? "").trim().slice(0, 60) || null;
 
     await prisma.$transaction(async (tx) => {

@@ -9,7 +9,7 @@ import { ChatAvatar, ChatImage, bubblePadding } from "@/components/chat/chat-med
 import { LoginModal } from "./login-modal";
 import { OrderDialog } from "@/components/chat/order-dialog";
 import { postProductReplyAction } from "@/app/actions/shop-orders";
-import { isOrderOffer, type OrderOffer, type PaymentType } from "@/lib/shop-orders";
+import { isOrderOffer, type OrderOffer } from "@/lib/shop-orders";
 import { markMessageNotificationsAsReadAction } from "@/app/actions/notification";
 import { refreshChatUnread, setViewingChats } from "@/lib/chat-unread";
 import { loadStorefronts } from "@/lib/shared-request";
@@ -98,7 +98,7 @@ export const ChatBox = ({
   const { user } = useAuth();
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
   /** The order window opened from "Reserve it" or "Pay in full". */
-  const [orderFor, setOrderFor] = useState<{ offer: OrderOffer; type: PaymentType; conversationId: string | null } | null>(null);
+  const [orderFor, setOrderFor] = useState<{ offer: OrderOffer; conversationId: string | null } | null>(null);
   const inquiryPending = useRef(inquiry ?? null);
   useEffect(() => {
     inquiryPending.current = inquiry ?? null;
@@ -1023,12 +1023,9 @@ export const ChatBox = ({
                       {isUserSender && <ChatAvatar src={senderAvatar} name={senderName || "Me"} />}
                     </div>
                     {!isUserSender && isLastOffer && isOrderOffer(msg.offer) && (
-                      <div className="ml-11 flex max-w-[260px] flex-col gap-1.5" role="group" aria-label="Reserve or pay for this item">
-                        <Button size="sm" variant="primary" onClick={() => setOrderFor({ offer: msg.offer, type: "DOWN", conversationId: msg.conversationId ?? null })}>
-                          Reserve it with a down payment
-                        </Button>
-                        <Button size="sm" variant="secondary" onClick={() => setOrderFor({ offer: msg.offer, type: "FULL", conversationId: msg.conversationId ?? null })}>
-                          Pay in full
+                      <div className="ml-11 max-w-[260px]">
+                        <Button size="sm" variant="primary" onClick={() => setOrderFor({ offer: msg.offer, conversationId: msg.conversationId ?? null })}>
+                          Reserve or buy
                         </Button>
                       </div>
                     )}
@@ -1172,7 +1169,6 @@ export const ChatBox = ({
         <OrderDialog
           shopId={orderFor.offer.shopId}
           productId={orderFor.offer.productId}
-          startType={orderFor.type}
           conversationId={orderFor.conversationId}
           onClose={() => setOrderFor(null)}
         />

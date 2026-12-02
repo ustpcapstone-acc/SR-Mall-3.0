@@ -61,7 +61,6 @@ export function MyOrders() {
         <OrderDialog
           shopId={open.shopId}
           productId={open.productId}
-          startType={open.paymentType}
           onClose={() => setOpen(null)}
           onChanged={() => setVersion((v) => v + 1)}
         />

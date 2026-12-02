@@ -4,6 +4,7 @@ import { currentAccount, type Account } from "@/lib/auth-server";
 import { PERMIT_FOLDER, PERMIT_MAX_BYTES, PERMIT_TYPES } from "@/lib/reservation-window";
 import { TENANT_DOC_FOLDER } from "@/lib/tenant-onboarding";
 import { QR_FOLDER } from "@/lib/payment-proof";
+import { ORDER_PROOF_FOLDER, SHOP_QR_FOLDER } from "@/lib/shop-orders";
 import { CONTRACT_FOLDER } from "@/lib/contracts";
 import { holds } from "@/lib/action-guard";
 import type { SpacePermission } from "@/lib/tenant-permissions";
@@ -29,6 +30,10 @@ const FOLDERS: Record<string, (account: Account | null) => boolean> = {
   receipts: tenant("payments"),
   // The QR codes tenants send money to: only staff who handle payments.
   [QR_FOLDER]: (account) => !!account && holds(account, "payments"),
+  // A shop's own GCash QR: its owner, or staff with the Orders section.
+  [SHOP_QR_FOLDER]: tenant("orders"),
+  // A shopper's receipt for a shop order: any signed-in shopper.
+  [ORDER_PROOF_FOLDER]: (account) => !!account && account.type !== "ADMIN",
   // Signed lease contracts: only staff who handle leases.
   [CONTRACT_FOLDER]: (account) => !!account && holds(account, "leasing"),
   // Staff portal.

@@ -5,7 +5,7 @@
  * other side approves or rejects. Safe to import from client and server code.
  */
 import { stockCount } from "@/lib/products";
-import { QR_FOLDER, isOwnUpload } from "@/lib/payment-proof";
+import { isOwnUpload } from "@/lib/payment-proof";
 
 export const ORDER_STATUSES = ["AWAITING_PAYMENT", "CHECKING", "RESERVED", "PAID", "COMPLETED", "REJECTED", "CANCELLED", "EXPIRED"] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
@@ -46,8 +46,10 @@ export const MAX_QUANTITY = 99;
 export const DOWN_PERCENT = { min: 10, max: 90, standard: 30 };
 export const GCASH_LIMITS = { name: 80 };
 
-/** Where the shop's GCash QR picture is kept (the same folder as the mall's QR codes). */
-export const SHOP_QR_FOLDER = QR_FOLDER;
+/** Where a shop's GCash QR picture is kept (its own folder: the mall's QR codes are for payments staff only). */
+export const SHOP_QR_FOLDER = "shop-qr";
+/** Where a shopper's GCash receipt is kept (not the tenant bill receipts folder). */
+export const ORDER_PROOF_FOLDER = "order-receipts";
 
 /** What a shopper agrees to before sending a receipt. */
 export const ORDER_TERMS = [

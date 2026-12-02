@@ -18,8 +18,7 @@ import {
   type OrderChoice,
   type ShopperOrder,
 } from "@/app/actions/shop-orders";
-import { PROOF_FOLDER } from "@/lib/payment-proof";
-import { ORDER_TERMS, orderAmounts, peso, showGcashNumber, type PaymentType } from "@/lib/shop-orders";
+import { ORDER_PROOF_FOLDER, ORDER_TERMS, orderAmounts, peso, showGcashNumber, type PaymentType } from "@/lib/shop-orders";
 
 async function copy(value: string, what: string) {
   try {
@@ -38,14 +37,12 @@ const TYPES: { type: PaymentType; title: (pay: string) => string; text: (rest: s
 export function OrderDialog({
   shopId,
   productId,
-  startType = "DOWN",
   conversationId,
   onClose,
   onChanged,
 }: {
   shopId: string;
   productId: string;
-  startType?: PaymentType;
   conversationId?: string | null;
   onClose: () => void;
   /** Something about the order changed, so the chat can look again. */
@@ -56,7 +53,8 @@ export function OrderDialog({
   const [order, setOrder] = useState<ShopperOrder | null>(null);
   const [changing, setChanging] = useState(false);
   const [quantity, setQuantity] = useState(1);
-  const [type, setType] = useState<PaymentType>(startType);
+  /** Chosen after the shopper has seen the total. */
+  const [type, setType] = useState<PaymentType | null>(null);
   const [busy, setBusy] = useState<"order" | "send" | "cancel" | null>(null);
   const [photo, setPhoto] = useState<{ file: File; preview: string } | null>(null);
   const [reference, setReference] = useState("");
@@ -82,12 +80,13 @@ export function OrderDialog({
     };
   }, [shopId, productId]);
 
-  const amounts = choice ? orderAmounts(choice.unitPrice, quantity, type, choice.downPercent) : null;
+  const total = choice ? orderAmounts(choice.unitPrice, quantity, "FULL", choice.downPercent).total : 0;
+  const amounts = choice && type ? orderAmounts(choice.unitPrice, quantity, type, choice.downPercent) : null;
   const paying = order && (order.status === "AWAITING_PAYMENT" || order.status === "REJECTED") && !changing;
   const checking = order?.status === "CHECKING";
 
   const start = async () => {
-    if (!choice) return;
+    if (!choice || !type) return;
     setBusy("order");
     setError(null);
     try {
@@ -110,7 +109,7 @@ export function OrderDialog({
     try {
       const { getCloudStorageProvider } = await import("@/lib/cloud-storage");
       const { shrinkImage } = await import("@/lib/shrink-image");
-      const stored = await getCloudStorageProvider().uploadFile(await shrinkImage(photo.file), PROOF_FOLDER);
+      const stored = await getCloudStorageProvider().uploadFile(await shrinkImage(photo.file), ORDER_PROOF_FOLDER);
       const res = await submitOrderProofAction(order.id, { url: stored.url, storageKey: stored.key, referenceNo: reference, acceptedTerms: true });
       if (!res.success) return setError(res.error);
       setSent(true);
@@ -166,7 +165,7 @@ export function OrderDialog({
             <Button variant="secondary" disabled={!!busy} onClick={() => (changing ? setChanging(false) : onClose())}>
               Back
             </Button>
-            <Button variant="primary" loading={busy === "order"} disabled={!!busy} onClick={start}>
+            <Button variant="primary" loading={busy === "order"} disabled={!!busy || !type} onClick={start}>
               Continue
             </Button>
           </>
@@ -198,7 +197,7 @@ export function OrderDialog({
         </p>
       )}
 
-      {choice && !sent && !checking && !paying && amounts && (
+      {choice && !sent && !checking && !paying && (
         <div className="space-y-5">
           <p className="text-sm text-kumo-subtle">
             {peso(choice.unitPrice)} each. {choice.stock === null ? "Ask the shop about stock." : `${choice.stock} available.`}
@@ -211,38 +210,47 @@ export function OrderDialog({
             </span>
             <Button size="sm" variant="secondary" shape="square" icon={<Plus />} aria-label="One more" disabled={quantity >= left} onClick={() => setQuantity((q) => Math.min(left, q + 1))} />
           </div>
-          <div role="radiogroup" aria-label="How to pay" className="grid gap-2">
-            {TYPES.map((t) => {
-              const a = orderAmounts(choice.unitPrice, quantity, t.type, choice.downPercent);
-              const on = type === t.type;
-              return (
-                <button
-                  key={t.type}
-                  type="button"
-                  role="radio"
-                  aria-checked={on}
-                  onClick={() => setType(t.type)}
-                  className={cn(
-                    "cursor-pointer rounded-lg border p-3 text-left",
-                    on ? "border-kumo-brand ring-1 ring-kumo-brand" : "border-kumo-line hover:bg-kumo-tint",
-                  )}
-                >
-                  <span className="block text-sm font-semibold text-kumo-default">{t.title(peso(a.amountDue))}</span>
-                  <span className="block text-sm text-kumo-subtle">{t.text(peso(a.balance), choice.downPercent)}</span>
-                </button>
-              );
-            })}
+          <div className="rounded-lg bg-kumo-recessed p-4">
+            <p className="text-sm text-kumo-subtle">
+              Total for {quantity} {quantity === 1 ? "piece" : "pieces"}
+            </p>
+            <p className="text-2xl font-semibold tabular-nums text-kumo-default" aria-live="polite">
+              {peso(total)}
+            </p>
           </div>
-          <dl className="grid grid-cols-2 gap-3 text-sm">
-            <div className="rounded-lg bg-kumo-recessed p-3">
-              <dt className="text-kumo-subtle">Total</dt>
-              <dd className="font-semibold tabular-nums text-kumo-default">{peso(amounts.total)}</dd>
+          <div className="space-y-2">
+            <p id="how-to-pay" className="text-sm font-semibold text-kumo-default">
+              How do you want to pay?
+            </p>
+            <div role="radiogroup" aria-labelledby="how-to-pay" className="grid gap-2">
+              {TYPES.map((t) => {
+                const a = orderAmounts(choice.unitPrice, quantity, t.type, choice.downPercent);
+                const on = type === t.type;
+                return (
+                  <button
+                    key={t.type}
+                    type="button"
+                    role="radio"
+                    aria-checked={on}
+                    onClick={() => setType(t.type)}
+                    className={cn(
+                      "cursor-pointer rounded-lg border p-3 text-left",
+                      on ? "border-kumo-brand ring-1 ring-kumo-brand" : "border-kumo-line hover:bg-kumo-tint",
+                    )}
+                  >
+                    <span className="block text-sm font-semibold text-kumo-default">{t.title(peso(a.amountDue))}</span>
+                    <span className="block text-sm text-kumo-subtle">{t.text(peso(a.balance), choice.downPercent)}</span>
+                  </button>
+                );
+              })}
             </div>
-            <div className="rounded-lg bg-kumo-recessed p-3">
-              <dt className="text-kumo-subtle">You pay now</dt>
-              <dd className="font-semibold tabular-nums text-kumo-default">{peso(amounts.amountDue)}</dd>
-            </div>
-          </dl>
+          </div>
+          {amounts && (
+            <p className="text-sm text-kumo-default">
+              You pay <span className="font-semibold">{peso(amounts.amountDue)}</span> now
+              {amounts.balance > 0 ? `, and ${peso(amounts.balance)} when you pick it up.` : "."}
+            </p>
+          )}
         </div>
       )}
 
