@@ -9,6 +9,8 @@ import { getApprovedReviewsAction } from "@/app/actions/review";
 import { getStorefrontAction } from "@/app/actions/tenant";
 import { getTenantPaymentScheduleAction } from "@/app/actions/finance";
 import { AdminPage, EmptyNote, Panel, Stat, StatRow } from "@/components/admin/page-kit";
+import { ProductsLeft } from "@/components/tenant/products-left";
+import type { StoreProduct } from "@/types/storefront";
 
 const LINK = "inline-flex h-9 items-center gap-2 rounded-lg px-3 text-sm font-medium";
 const LINK_PRIMARY = cn(LINK, "bg-kumo-brand text-white hover:bg-kumo-brand-hover");
@@ -36,6 +38,7 @@ export default function TenantDashboard() {
   const [avgRating, setAvgRating] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [shopName, setShopName] = useState("");
+  const [products, setProducts] = useState<StoreProduct[]>([]);
   const [unitId, setUnitId] = useState("");
   const [paymentSchedule, setPaymentSchedule] = useState<{
     nextPaymentDate: string | Date | null;
@@ -85,6 +88,7 @@ export default function TenantDashboard() {
         if (tenantRes.success && tenantRes.data) {
           tId = tenantRes.data.id;
           setShopName(tenantRes.data.shop_name);
+          setProducts(Array.isArray(tenantRes.data.products) ? (tenantRes.data.products as StoreProduct[]) : []);
           setUnitId(tenantRes.data.unit_id);
         }
 
@@ -261,6 +265,8 @@ export default function TenantDashboard() {
           )}
         </Panel>
       </div>
+
+      <ProductsLeft products={products} loading={isLoading} />
     </AdminPage>
   );
 }
