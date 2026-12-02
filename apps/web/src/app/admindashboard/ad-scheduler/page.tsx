@@ -22,6 +22,9 @@ import { ShopSalesPanel } from "@/components/admin/shop-sales-panel";
 
 const PRIORITY_ITEMS: Record<string, string> = { HIGH: "High", MEDIUM: "Medium", LOW: "Low" };
 
+const ALL_CATEGORIES = "__all__";
+const NO_CATEGORY = "No category";
+
 type AdStatus = "DEFAULT" | "LIVE" | "SCHEDULED" | "EXPIRED";
 
 /** Where a banner stands right now (drives the badges and the counts). */
@@ -68,6 +71,8 @@ const adForm = (ad: any) => ({
 export default function AdScheduler() {
   const { user } = useAuth();
   const [promoTab, setPromoTab] = useState<"pending" | "live" | "history">("pending");
+  /** Show only promos about this category. */
+  const [promoCategory, setPromoCategory] = useState(ALL_CATEGORIES);
   const [showAdHistory, setShowAdHistory] = useState(false);
   /** Reject a pending promo or take down a live one (with an optional reason). */
   const [promoAction, setPromoAction] = useState<{ promo: any; kind: "reject" | "takedown" } | null>(null);
@@ -123,6 +128,22 @@ export default function AdScheduler() {
   const pendingPromos: any[] = data?.pending ?? [];
   const livePromos: any[] = data?.live ?? [];
   const promoHistory: any[] = data?.history ?? [];
+
+  // What each tenant promo is about, so the list can be narrowed to one category.
+  const categoryCounts = new Map<string, number>();
+  for (const p of [...pendingPromos, ...livePromos, ...promoHistory]) {
+    const name = String(p.category || "").trim() || NO_CATEGORY;
+    categoryCounts.set(name, (categoryCounts.get(name) ?? 0) + 1);
+  }
+  const categoryItems: Record<string, string> = {
+    [ALL_CATEGORIES]: "All categories",
+    ...Object.fromEntries([...categoryCounts].sort(([a], [b]) => a.localeCompare(b)).map(([name, n]) => [name, `${name} (${n})`])),
+  };
+  const chosenCategory = promoCategory in categoryItems ? promoCategory : ALL_CATEGORIES;
+  const inCategory = (p: any) => chosenCategory === ALL_CATEGORIES || (String(p.category || "").trim() || NO_CATEGORY) === chosenCategory;
+  const shownPending = pendingPromos.filter(inCategory);
+  const shownLive = livePromos.filter(inCategory);
+  const shownHistory = promoHistory.filter(inCategory);
 
   // Active/scheduled banners stay in the main carousel; ended ones move to
   // the read-only history drawer so the working view stays uncluttered.
@@ -461,7 +482,7 @@ export default function AdScheduler() {
   const liveBanners = mallAds.filter((a) => ["DEFAULT", "LIVE"].includes(adStatus(a))).length;
   const scheduledBanners = mallAds.filter((a) => adStatus(a) === "SCHEDULED").length;
   const liveTenantPromos = livePromos.filter((p) => new Date(p.startDate).getTime() <= Date.now()).length;
-  const promos = promoTab === "pending" ? pendingPromos : promoTab === "live" ? livePromos : promoHistory;
+  const promos = promoTab === "pending" ? shownPending : promoTab === "live" ? shownLive : shownHistory;
   const whenText = (ad: any, status: AdStatus) =>
     status === "DEFAULT"
       ? "Always active"
@@ -512,16 +533,33 @@ export default function AdScheduler() {
 
         {/* Tenant promos come first: they are what needs a decision. */}
         <Panel title="Tenant promos" description="Review and approve merchant promotion requests" flush>
-          <div className="border-b border-kumo-line p-4 sm:px-5">
-            <PageTabs
-              value={promoTab}
-              onValueChange={(v) => setPromoTab(v as "pending" | "live" | "history")}
-              tabs={[
-                { value: "pending", label: `Pending review (${pendingPromos.length})` },
-                { value: "live", label: `Live & scheduled (${livePromos.length})` },
-                { value: "history", label: `History (${promoHistory.length})` },
-              ]}
-            />
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-kumo-line p-4 sm:px-5">
+            <div className="min-w-0 flex-1 basis-80">
+              <PageTabs
+                value={promoTab}
+                onValueChange={(v) => setPromoTab(v as "pending" | "live" | "history")}
+                tabs={[
+                  { value: "pending", label: `Pending review (${shownPending.length})` },
+                  { value: "live", label: `Live & scheduled (${shownLive.length})` },
+                  { value: "history", label: `History (${shownHistory.length})` },
+                ]}
+              />
+            </div>
+            {categoryCounts.size > 0 && (
+              <Select
+                aria-label="Category"
+                value={chosenCategory}
+                items={categoryItems}
+                onValueChange={(v) => setPromoCategory((v as string) || ALL_CATEGORIES)}
+                className="w-full sm:w-60"
+              >
+                {Object.entries(categoryItems).map(([key, text]) => (
+                  <Select.Option key={key} value={key}>
+                    {text}
+                  </Select.Option>
+                ))}
+              </Select>
+            )}
           </div>
           {loading ? (
             <div className="flex justify-center py-16">
@@ -530,10 +568,18 @@ export default function AdScheduler() {
           ) : promos.length === 0 ? (
             <EmptyNote
               title={
-                promoTab === "pending" ? "All caught up" : promoTab === "live" ? "No live tenant promos" : "No promo history yet"
+                chosenCategory !== ALL_CATEGORIES
+                  ? "Nothing in this category here"
+                  : promoTab === "pending"
+                    ? "All caught up"
+                    : promoTab === "live"
+                      ? "No live tenant promos"
+                      : "No promo history yet"
               }
             >
-              {promoTab === "pending"
+              {chosenCategory !== ALL_CATEGORIES
+                ? "Choose All categories to see every promo."
+                : promoTab === "pending"
                 ? "No promotion requests are waiting."
                 : promoTab === "live"
                   ? "Approved promos show here until they end."
@@ -565,7 +611,10 @@ export default function AdScheduler() {
                       <h3 className="truncate text-base font-semibold text-kumo-default">{promo.title}</h3>
                       <p className="text-sm text-kumo-subtle">
                         {promo.tenant?.shopName || "Tenant"}
-                        {promo.tenant?.unitId ? `, Unit ${promo.tenant.unitId}` : ""}, {promo.category}
+                        {promo.tenant?.unitId ? `, Unit ${promo.tenant.unitId}` : ""}
+                      </p>
+                      <p className="text-sm text-kumo-subtle">
+                        Category: <span className="font-medium text-kumo-default">{String(promo.category || "").trim() || NO_CATEGORY}</span>
                       </p>
                       <p className="text-sm text-kumo-default">
                         {formatPHDate(promo.startDate)} to {formatPHDate(promo.endDate)}

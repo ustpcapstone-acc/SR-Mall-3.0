@@ -263,7 +263,14 @@ export default function AdPromoManager() {
               placeholder="What's the offer?"
               className="w-full"
             />
-            <EditableSelect label="Category" options={CATEGORIES} value={category} onChange={setCategory} className="w-full" />
+            <EditableSelect
+              label="Category"
+              description="What this ad is about. The mall office sees it when reviewing."
+              options={CATEGORIES}
+              value={category}
+              onChange={setCategory}
+              className="w-full"
+            />
             <div className="grid grid-cols-2 gap-3">
               <Input label="Starts" type="date" required value={startDate} onChange={(e) => setStartDate(e.target.value)} className="w-full" />
               <Input label="Ends" type="date" required value={endDate} onChange={(e) => setEndDate(e.target.value)} className="w-full" />
@@ -335,8 +342,12 @@ export default function AdPromoManager() {
                       {promo.description && <p className="line-clamp-2 text-sm text-kumo-subtle">{promo.description}</p>}
                       <p className="mt-1 text-sm text-kumo-subtle">
                         {day(promo.startDate)} to {day(promo.endDate, true)}
-                        {promo.category && `, ${promo.category}`}
                       </p>
+                      {promo.category && (
+                        <p className="text-sm text-kumo-subtle">
+                          Category: <span className="font-medium text-kumo-default">{promo.category}</span>
+                        </p>
+                      )}
                       <p className={cn("mt-1 text-sm font-semibold", state.tone)}>{state.label}</p>
                     </div>
                     <div className="flex justify-end">
