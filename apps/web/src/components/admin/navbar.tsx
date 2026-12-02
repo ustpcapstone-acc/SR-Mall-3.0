@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useAuth } from "@/app/providers";
 import { useRouter } from "next/navigation";
 import { DashboardThemeToggle } from "../theme-toggle";
+import { AdvanceSimulatorButton } from "./advance-simulator";
 import NotificationDropdown from "../notification-dropdown";
 import { Bell, ChevronDown, LogOut, Search, User } from "lucide-react";
 
@@ -39,6 +40,7 @@ export const AdminNavbar = () => {
         </div>
 
         <div className="flex items-center gap-4">
+          <AdvanceSimulatorButton />
           <DashboardThemeToggle />
           <NotificationDropdown />
 
