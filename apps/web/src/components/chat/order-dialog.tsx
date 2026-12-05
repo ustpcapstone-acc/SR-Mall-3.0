@@ -18,7 +18,7 @@ import {
   type OrderChoice,
   type ShopperOrder,
 } from "@/app/actions/shop-orders";
-import { ORDER_PROOF_FOLDER, ORDER_TERMS, orderAmounts, peso, showGcashNumber, type PaymentType } from "@/lib/shop-orders";
+import { ORDER_PROOF_FOLDER, addDays, orderAmounts, orderTerms, peso, pickupRule, showDay, showGcashNumber, todayPH, type PaymentType } from "@/lib/shop-orders";
 
 async function copy(value: string, what: string) {
   try {
@@ -55,6 +55,7 @@ export function OrderDialog({
   const [quantity, setQuantity] = useState(1);
   /** Chosen after the shopper has seen the total. */
   const [type, setType] = useState<PaymentType | null>(null);
+  const [pickupDate, setPickupDate] = useState("");
   const [busy, setBusy] = useState<"order" | "send" | "cancel" | null>(null);
   const [photo, setPhoto] = useState<{ file: File; preview: string } | null>(null);
   const [reference, setReference] = useState("");
@@ -72,6 +73,8 @@ export function OrderDialog({
           setOrder(res.data.open);
           setQuantity(res.data.open.quantity);
           setType(res.data.open.paymentType);
+          const day = res.data.open.pickupDate;
+          if (day && day >= todayPH()) setPickupDate(day);
         }
       })
       .catch(() => alive && setError("Couldn't open the order. Check your connection and try again."));
@@ -86,11 +89,11 @@ export function OrderDialog({
   const checking = order?.status === "CHECKING";
 
   const start = async () => {
-    if (!choice || !type) return;
+    if (!choice || !type || !pickupDate) return;
     setBusy("order");
     setError(null);
     try {
-      const res = await createOrderAction({ shopId, productId, quantity, type, conversationId });
+      const res = await createOrderAction({ shopId, productId, quantity, type, pickupDate, conversationId });
       if (!res.success) return setError(res.error);
       setOrder(res.order);
       setChanging(false);
@@ -165,7 +168,7 @@ export function OrderDialog({
             <Button variant="secondary" disabled={!!busy} onClick={() => (changing ? setChanging(false) : onClose())}>
               Back
             </Button>
-            <Button variant="primary" loading={busy === "order"} disabled={!!busy || !type} onClick={start}>
+            <Button variant="primary" loading={busy === "order"} disabled={!!busy || !type || !pickupDate} onClick={start}>
               Continue
             </Button>
           </>
@@ -245,6 +248,18 @@ export function OrderDialog({
               })}
             </div>
           </div>
+          <div className="space-y-2">
+            <Input
+              type="date"
+              label="When will you pick it up?"
+              value={pickupDate}
+              min={todayPH()}
+              max={addDays(todayPH(), choice.pickupDays)}
+              onChange={(e) => setPickupDate(e.target.value)}
+              className="w-full sm:w-64"
+            />
+            <p className="text-sm text-kumo-subtle">{pickupRule(choice.graceDays, choice.refundDown)}</p>
+          </div>
           {amounts && (
             <p className="text-sm text-kumo-default">
               You pay <span className="font-semibold">{peso(amounts.amountDue)}</span> now
@@ -263,6 +278,7 @@ export function OrderDialog({
                 {order.quantity} x {order.productName}, {order.paymentType === "DOWN" ? "down payment" : "full payment"}
               </p>
               <p className="text-2xl font-semibold tabular-nums text-kumo-default">{peso(order.amountDue)}</p>
+              {order.pickupDate && <p className="text-sm text-kumo-subtle">Pickup on {showDay(order.pickupDate)}</p>}
             </div>
             <Button size="sm" variant="secondary" icon={<Copy />} onClick={() => copy(order.amountDue.toFixed(2), "Amount")}>
               Copy amount
@@ -330,7 +346,7 @@ export function OrderDialog({
             </h3>
             <div role="region" aria-labelledby="order-terms" tabIndex={0} className="max-h-40 overflow-y-auto rounded-lg border border-kumo-line p-3 focus-visible:ring-2 focus-visible:ring-primary">
               <ol className="list-decimal space-y-2 pl-5 text-sm text-kumo-subtle">
-                {ORDER_TERMS.map((term) => (
+                {orderTerms(order.graceDays, order.refundDown).map((term) => (
                   <li key={term}>{term}</li>
                 ))}
               </ol>

@@ -6,7 +6,7 @@
  * pieces off the stock. Payment settings hold the GCash details and switches.
  */
 import { useState } from "react";
-import { Banner, Button, InputArea, Loader, cn } from "@cloudflare/kumo";
+import { Banner, Button, Checkbox, Input, InputArea, Loader, cn } from "@cloudflare/kumo";
 import { toast } from "sonner";
 import { AdminDialog, AdminPage, EmptyNote, PageTabs, Panel } from "@/components/admin/page-kit";
 import { confirmAction } from "@/components/confirm-dialog";
@@ -17,18 +17,21 @@ import {
   balanceReceivedAction,
   cancelOrderAction,
   completeOrderAction,
+  paidAtShopAction,
+  pickedUpAction,
+  refundSentAction,
   getOrderReceiptAction,
   getOrdersAction,
   rejectOrderAction,
   type TenantOrder,
 } from "@/app/actions/shop-orders";
-import { ORDER_REJECT_REASONS, ORDER_STATUS_LABEL, peso, type OrderStatus } from "@/lib/shop-orders";
+import { ORDER_REJECT_REASONS, ORDER_STATUS_LABEL, isNotPickedUp, lastPickupDay, peso, refundFor, showDay, showGcashNumber, type OrderStatus } from "@/lib/shop-orders";
 import { formatPHDateTime } from "@/lib/ph-date";
 import { useServerData } from "@/lib/use-server-page";
 
-type Tab = "check" | "reserved" | "waiting" | "history" | "settings";
+type Tab = "check" | "reserved" | "waiting" | "refunds" | "history" | "settings";
 
-const TAB_STATUSES: Record<Exclude<Tab, "settings">, OrderStatus[]> = {
+const TAB_STATUSES: Record<Exclude<Tab, "settings" | "refunds">, OrderStatus[]> = {
   check: ["CHECKING"],
   reserved: ["RESERVED", "PAID"],
   waiting: ["AWAITING_PAYMENT", "REJECTED"],
@@ -51,7 +54,12 @@ const ACTION_WORDS: Record<string, string> = {
   PROOF_SENT: "Receipt sent",
   APPROVED: "Receipt approved",
   REJECTED: "Receipt rejected",
+  PAID_AT_SHOP: "Paid at the shop",
   BALANCE_RECEIVED: "Balance received",
+  REFUND_DUE: "Refund due",
+  REFUND_NUMBER: "Refund number given",
+  REFUND_SENT: "Refund sent",
+  DOWN_KEPT: "Down payment kept",
   COMPLETED: "Marked done",
   CANCELLED: "Cancelled",
   EXPIRED: "Expired",
@@ -64,9 +72,14 @@ export default function OrdersPage() {
   const [receipt, setReceipt] = useState<{ order: TenantOrder; url: string | null; error: string | null } | null>(null);
   const [refusal, setRefusal] = useState<{ order: TenantOrder; kind: "reject" | "cancel" } | null>(null);
   const [reason, setReason] = useState("");
+  /** Cancelling because the item wasn't picked up. */
+  const [missed, setMissed] = useState(false);
+  const [arrived, setArrived] = useState(false);
+  const [refunding, setRefunding] = useState<TenantOrder | null>(null);
+  const [refundRef, setRefundRef] = useState("");
 
   const orders = data?.orders ?? [];
-  const inTab = (t: Exclude<Tab, "settings">) => orders.filter((o) => TAB_STATUSES[t].includes(o.status));
+  const inTab = (t: Exclude<Tab, "settings">) => orders.filter((o) => (t === "refunds" ? o.refund?.status === "DUE" : TAB_STATUSES[t].includes(o.status)));
   const shown = tab === "settings" ? [] : inTab(tab);
   const manyShops = new Set(orders.map((o) => o.shopName)).size > 1;
 
@@ -115,16 +128,35 @@ export default function OrdersPage() {
     setRefusal(null);
     await act(
       order,
-      () => (kind === "reject" ? rejectOrderAction(order.id, reason) : cancelOrderAction(order.id, reason)),
+      () => (kind === "reject" ? rejectOrderAction(order.id, reason) : cancelOrderAction(order.id, reason, { notPickedUp: missed, receiptArrived: arrived })),
       kind === "reject" ? "Receipt rejected. The shopper was told." : "Order cancelled.",
     );
     setReason("");
   };
 
+  const openCancel = (order: TenantOrder, notPickedUp: boolean) => {
+    setMissed(notPickedUp);
+    setArrived(false);
+    setReason(notPickedUp ? "The item was not picked up in time." : "");
+    setRefusal({ order, kind: "cancel" });
+  };
+
+  const submitRefund = async () => {
+    const order = refunding;
+    if (!order) return;
+    setRefunding(null);
+    await act(order, () => refundSentAction(order.id, refundRef), "Refund saved. The shopper was told.");
+    setRefundRef("");
+  };
+
+  /** What cancelling would return, worked out the same way as on the server. */
+  const returning = refusal?.kind === "cancel" ? refundFor(refusal.order, { notPickedUp: missed, receiptArrived: arrived }) : 0;
+
   const tabs = [
     { value: "check", label: `To check (${inTab("check").length})` },
     { value: "reserved", label: `Reserved (${inTab("reserved").length})` },
     { value: "waiting", label: `Waiting for payment (${inTab("waiting").length})` },
+    { value: "refunds", label: `Refunds (${inTab("refunds").length})` },
     { value: "history", label: "History" },
     { value: "settings", label: "Payment settings" },
   ];
@@ -133,6 +165,7 @@ export default function OrdersPage() {
     check: ["No receipts to check", "When a shopper sends a receipt, it shows here."],
     reserved: ["Nothing reserved", "Orders you approved show here until they are picked up."],
     waiting: ["No one is waiting to pay", "Orders where the shopper has not sent a receipt yet show here."],
+    refunds: ["No refunds to send", "Cancelled orders that still owe the shopper money show here."],
     history: ["No finished orders yet", "Done, cancelled and expired orders show here."],
   };
 
@@ -197,6 +230,19 @@ export default function OrdersPage() {
                       {order.referenceNo ? `. Reference ${order.referenceNo}` : ""}
                       {order.proofAt ? `. Receipt sent ${formatPHDateTime(order.proofAt)}` : ""}
                     </p>
+                    {order.pickupDate && (order.status === "RESERVED" || order.status === "PAID" || order.status === "CHECKING") && (
+                      <p className={cn("text-sm", isNotPickedUp(order) ? "font-medium text-kumo-danger" : "text-kumo-default")}>
+                        Pickup on {showDay(order.pickupDate)}
+                        {isNotPickedUp(order) ? `. Not picked up. You held it until ${showDay(lastPickupDay(order.pickupDate, order.graceDays))}.` : ""}
+                      </p>
+                    )}
+                    {order.refund && (
+                      <p className="text-sm text-kumo-default">
+                        {order.refund.status === "DUE"
+                          ? `Refund ${peso(order.refund.amount)} to send. ${order.refund.number ? `GCash ${showGcashNumber(order.refund.number)}` : "The shopper has not given a GCash number yet."}`
+                          : `Refund ${peso(order.refund.amount)} sent. Reference ${order.refund.reference}`}
+                      </p>
+                    )}
                     {order.status === "RESERVED" && <p className="text-sm text-kumo-subtle">Balance to receive: {peso(order.total - order.amountDue)}</p>}
                     {order.status === "REJECTED" && order.rejectReason && <p className="text-sm text-kumo-danger">Rejected: {order.rejectReason}</p>}
                     {order.status === "CANCELLED" && order.rejectReason && <p className="text-sm text-kumo-subtle">Cancelled: {order.rejectReason}</p>}
@@ -226,10 +272,20 @@ export default function OrdersPage() {
                           </Button>
                         </>
                       )}
-                      {order.status === "RESERVED" && order.paymentType === "DOWN" && (
-                        <Button size="sm" variant="primary" loading={busy === order.id} disabled={busy === order.id} onClick={() => act(order, () => balanceReceivedAction(order.id), "Balance saved.")}>
-                          Balance received
+                      {["AWAITING_PAYMENT", "REJECTED"].includes(order.status) && (
+                        <Button size="sm" variant="primary" loading={busy === order.id} disabled={busy === order.id} onClick={() => act(order, () => paidAtShopAction(order.id), "Payment saved. The pieces came off your stock.")}>
+                          Paid at the shop
                         </Button>
+                      )}
+                      {order.status === "RESERVED" && order.paymentType === "DOWN" && (
+                        <>
+                          <Button size="sm" variant="secondary" loading={busy === order.id} disabled={busy === order.id} onClick={() => act(order, () => balanceReceivedAction(order.id), "Balance saved.")}>
+                            Balance received
+                          </Button>
+                          <Button size="sm" variant="primary" loading={busy === order.id} disabled={busy === order.id} onClick={() => act(order, () => pickedUpAction(order.id), "Paid and picked up.")}>
+                            Paid and picked up
+                          </Button>
+                        </>
                       )}
                       {order.status === "PAID" && (
                         <Button size="sm" variant="primary" loading={busy === order.id} disabled={busy === order.id} onClick={() => act(order, () => completeOrderAction(order.id), "Order marked done.")}>
@@ -237,8 +293,18 @@ export default function OrdersPage() {
                         </Button>
                       )}
                       {["AWAITING_PAYMENT", "CHECKING", "REJECTED", "RESERVED", "PAID"].includes(order.status) && (
-                        <Button size="sm" variant="ghost" disabled={busy === order.id} onClick={() => (setReason(""), setRefusal({ order, kind: "cancel" }))}>
+                        <Button size="sm" variant="ghost" disabled={busy === order.id} onClick={() => openCancel(order, false)}>
                           Cancel order
+                        </Button>
+                      )}
+                      {isNotPickedUp(order) && (
+                        <Button size="sm" variant="secondary-destructive" disabled={busy === order.id} onClick={() => openCancel(order, true)}>
+                          Cancel: not picked up
+                        </Button>
+                      )}
+                      {order.refund?.status === "DUE" && (
+                        <Button size="sm" variant="primary" disabled={busy === order.id} onClick={() => (setRefundRef(""), setRefunding(order))}>
+                          Refund sent
                         </Button>
                       )}
                     </div>
@@ -314,7 +380,39 @@ export default function OrdersPage() {
               ))}
             </div>
           )}
+          {refusal?.kind === "cancel" && refusal.order.status === "CHECKING" && (
+            <Checkbox label="The money arrived in my GCash" checked={arrived} onCheckedChange={(v) => setArrived(v === true)} />
+          )}
+          {refusal?.kind === "cancel" && (
+            <p className="text-sm font-medium text-kumo-default">
+              {returning > 0 ? `You will need to return ${peso(returning)} from your GCash.` : "No refund will be recorded."}
+            </p>
+          )}
           <InputArea label="Reason" value={reason} onValueChange={setReason} maxLength={300} rows={3} className="w-full" />
+        </div>
+      </AdminDialog>
+
+      <AdminDialog
+        open={refunding !== null}
+        onClose={() => setRefunding(null)}
+        title="Refund sent"
+        description={refunding ? `${refunding.orderNumber}, ${peso(refunding.refund?.amount ?? 0)}` : undefined}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setRefunding(null)}>
+              Back
+            </Button>
+            <Button variant="primary" disabled={refundRef.trim().length < 4} onClick={submitRefund}>
+              Save refund
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <p className="text-sm text-kumo-subtle">
+            Send the money in your GCash app first{refunding?.refund?.number ? ` to ${showGcashNumber(refunding.refund.number)}` : ""}, then enter the reference number here.
+          </p>
+          <Input label="GCash reference number" value={refundRef} maxLength={60} onChange={(e) => setRefundRef(e.target.value)} className="w-full" />
         </div>
       </AdminDialog>
     </AdminPage>

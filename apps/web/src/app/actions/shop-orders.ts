@@ -26,6 +26,13 @@ import {
   RESEND_ORDER_DAYS,
   canTakeOrders,
   checkPaymentSettings,
+  checkPickupDate,
+  isNotPickedUp,
+  moneyReceived,
+  normalizeGcashNumber,
+  refundFor,
+  showDay,
+  todayPH,
   maxQuantity,
   orderAmounts,
   orderMessages,
@@ -61,6 +68,13 @@ const cloudName = () => process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME || process
 
 // ─── The shopper ─────────────────────────────────────────────────────────────
 
+export type RefundInfo = { status: "DUE" | "SENT"; amount: number; number: string | null; reference: string | null };
+
+const refundOf = (o: { refundStatus: string | null; refundAmount: number | null; refundNumber: string | null; refundRef: string | null }): RefundInfo | null =>
+  o.refundStatus === "DUE" || o.refundStatus === "SENT"
+    ? { status: o.refundStatus, amount: o.refundAmount ?? 0, number: o.refundNumber, reference: o.refundRef }
+    : null;
+
 export type ShopperOrder = {
   id: string;
   orderNumber: string;
@@ -77,6 +91,11 @@ export type ShopperOrder = {
   rejectReason: string | null;
   expiresAt: string;
   createdAt: string;
+  pickupDate: string | null;
+  /** The rules this order was made under. */
+  graceDays: number;
+  refundDown: boolean;
+  refund: RefundInfo | null;
   /** Where to pay. Only while the shopper still has to pay. */
   pay: { gcashName: string; gcashNumber: string; qrUrl: string | null } | null;
 };
@@ -89,6 +108,9 @@ export type OrderChoice = {
   maxQuantity: number;
   stock: number | null;
   downPercent: number;
+  pickupDays: number;
+  graceDays: number;
+  refundDown: boolean;
   /** An order the shopper already started for this product. */
   open: ShopperOrder | null;
 };
@@ -123,6 +145,10 @@ async function toShopperOrder(order: OrderRow, shopName: string, settings?: Shop
     rejectReason: order.rejectReason,
     expiresAt: order.expiresAt.toISOString(),
     createdAt: order.createdAt.toISOString(),
+    pickupDate: order.pickupDate,
+    graceDays: order.graceDays ?? 2,
+    refundDown: order.refundDown ?? true,
+    refund: refundOf(order),
     pay: s ? { gcashName: s.gcashName, gcashNumber: s.gcashNumber, qrUrl: s.qrUrl } : null,
   };
 }
@@ -173,6 +199,9 @@ export async function getOrderChoiceAction(shopId: string, productId: string): P
         maxQuantity: maxQuantity(product),
         stock: stockCount(product),
         downPercent: settings.downPaymentPercent,
+        pickupDays: settings.pickupDays,
+        graceDays: settings.graceDays,
+        refundDown: settings.refundDown,
         open: open ? await toShopperOrder(open, shop.shopName, settings) : null,
       },
     };
@@ -187,6 +216,7 @@ export async function createOrderAction(form: {
   productId: string;
   quantity: number;
   type: PaymentType;
+  pickupDate: string;
   conversationId?: string | null;
 }): Promise<{ success: true; order: ShopperOrder } | Fail> {
   try {
@@ -199,6 +229,9 @@ export async function createOrderAction(form: {
     const most = maxQuantity(product);
     if (!Number.isInteger(quantity) || quantity < 1) throw new OrderError("Choose how many you want.");
     if (quantity > most) throw new OrderError(most < MAX_QUANTITY ? `Only ${most} left. Choose ${most} or fewer.` : `You can order up to ${MAX_QUANTITY}.`);
+    const badDate = checkPickupDate(form?.pickupDate, settings.pickupDays);
+    if (badDate) throw new OrderError(badDate);
+    const pickup = { pickupDate: form.pickupDate, graceDays: settings.graceDays, refundDown: settings.refundDown };
     const amounts = orderAmounts(unitPrice, quantity, type, settings.downPaymentPercent);
     const key = shopKey(shop);
 
@@ -228,6 +261,7 @@ export async function createOrderAction(form: {
             total: amounts.total,
             amountDue: amounts.amountDue,
             unitPrice,
+            ...pickup,
             expiresAt: new Date(Date.now() + ORDER_HOURS * 3600_000),
           },
         });
@@ -251,6 +285,7 @@ export async function createOrderAction(form: {
           customerId: account.id,
           customerName: account.name || null,
           conversationId,
+          ...pickup,
           expiresAt: new Date(Date.now() + ORDER_HOURS * 3600_000),
         },
       });
@@ -316,6 +351,30 @@ export async function submitOrderProofAction(
   }
 }
 
+/** Where the shopper wants a refund sent. */
+export async function saveRefundNumberAction(orderId: string, number: string): Promise<{ success: true } | Fail> {
+  try {
+    const account = await requireAccount();
+    const order = await shopperOrder(orderId, account.id);
+    const checked = normalizeGcashNumber(number);
+    if (!checked) return fail("Enter a Philippine mobile number, like 0917 123 4567.");
+    const user = await prisma.user.findUnique({ where: { id: account.id }, select: { name: true } });
+    await prisma.$transaction(async (tx) => {
+      const done = await tx.shopOrder.updateMany({ where: { id: order.id, customerId: account.id, refundStatus: "DUE" }, data: { refundNumber: checked } });
+      if (!done.count) throw new OrderError("This order isn't waiting for a refund.");
+      await logOrder(tx, order.id, "REFUND_NUMBER", { id: account.id, name: user?.name ?? null });
+    });
+    const owner = await ownerOf(order.tenantId);
+    after(async () => {
+      if (owner) await tellShop(owner, "Refund to send", `${order.customerName || "A shopper"} gave a GCash number for the refund of order ${order.orderNumber}.`);
+    });
+    revalidatePath("/tenantdashboard/orders");
+    return { success: true };
+  } catch (e) {
+    return failed(e, "Couldn't save your number.");
+  }
+}
+
 /** The shopper gives up an order that isn't paid yet. */
 export async function cancelMyOrderAction(orderId: string): Promise<{ success: true } | Fail> {
   try {
@@ -339,7 +398,8 @@ export async function cancelMyOrderAction(orderId: string): Promise<{ success: t
 /** The shopper's recent orders, newest first. */
 export async function listMyOrdersAction(): Promise<{ success: true; data: ShopperOrder[] } | Fail> {
   try {
-    const account = await requireShopper();
+    // A restricted account can still see its orders and any refund owed to it.
+    const account = await requireAccount();
     await expireOrders();
     const rows = await prisma.shopOrder.findMany({ where: { customerId: account.id }, orderBy: { createdAt: "desc" }, take: 30 });
     const names = new Map<string, string>();
@@ -441,6 +501,10 @@ export type TenantOrder = {
   stockTaken: boolean;
   /** Pieces in stock now; null when the shop doesn't count this product. */
   stockNow: number | null;
+  pickupDate: string | null;
+  graceDays: number | null;
+  refundDown: boolean | null;
+  refund: RefundInfo | null;
   history: { action: string; actorName: string | null; note: string | null; createdAt: string }[];
 };
 
@@ -488,6 +552,10 @@ export async function getOrdersAction(): Promise<{ success: true; data: { settin
         decidedAt: r.decidedAt?.toISOString() ?? null,
         stockTaken: r.stockTaken,
         stockNow: product ? stockCount(product) : null,
+        pickupDate: r.pickupDate,
+        graceDays: r.graceDays,
+        refundDown: r.refundDown,
+        refund: refundOf(r),
         history: logs
           .filter((l) => l.orderId === r.id)
           .slice(0, 8)
@@ -561,13 +629,21 @@ export async function approveOrderAction(orderId: string): Promise<{ success: tr
       const next: OrderStatus = fresh.paymentType === "FULL" ? "PAID" : "RESERVED";
       const claimed = await tx.shopOrder.updateMany({
         where: { id: fresh.id, status: "CHECKING" },
-        data: { status: next, stockTaken: fresh.stockTaken || stock !== null, decidedAt: new Date(), rejectReason: null },
+        data: {
+          status: next,
+          stockTaken: fresh.stockTaken || stock !== null,
+          decidedAt: new Date(),
+          rejectReason: null,
+          // Checked late: the pickup date can't already be past on the day it is accepted.
+          ...(fresh.pickupDate && fresh.pickupDate < todayPH() && { pickupDate: todayPH() }),
+        },
       });
       if (!claimed.count) throw new OrderError("This receipt was already decided.");
       await logOrder(tx, fresh.id, "APPROVED", actor, stock ? `Stock ${stock.before} to ${stock.after}` : null);
       return { stock, order: { ...fresh, status: next } };
     });
-    after(() => tellAfter(order, tenant.userId, orderMessages.approved(order), "Your order was accepted"));
+    const day = order.pickupDate && order.pickupDate < todayPH() ? todayPH() : order.pickupDate;
+    after(() => tellAfter(order, tenant.userId, `${orderMessages.approved(order)}${day ? ` Pickup date: ${showDay(day)}.` : ""}`, "Your order was accepted"));
     revalidatePath("/tenantdashboard/orders");
     revalidatePath("/tenantdashboard/digital-storefront");
     return { success: true, stock: result.stock };
@@ -622,6 +698,56 @@ export async function balanceReceivedAction(orderId: string): Promise<{ success:
   }
 }
 
+/** The shopper came to the shop and paid in full there, so no receipt was sent. The pieces come off the stock. */
+export async function paidAtShopAction(orderId: string): Promise<{ success: true; stock: { before: number; after: number } | null } | Fail> {
+  try {
+    const tenant = await requireOrdersTenant();
+    const actor = await actorOf();
+    const order = await ownOrder(tenant.id, orderId);
+    const stock = await prisma.$transaction(async (tx) => {
+      const fresh = await tx.shopOrder.findFirst({ where: { id: order.id, tenantId: tenant.id } });
+      if (!fresh || !["AWAITING_PAYMENT", "REJECTED"].includes(fresh.status)) throw new OrderError("This order isn't waiting for payment anymore.");
+      const taken = fresh.stockTaken ? null : await adjustStock(tx, { tenantId: tenant.id, shopId: fresh.shopId }, fresh.productId, -fresh.quantity);
+      const claimed = await tx.shopOrder.updateMany({
+        where: { id: fresh.id, status: fresh.status },
+        data: { status: "PAID", paymentType: "FULL", amountDue: fresh.total, stockTaken: fresh.stockTaken || taken !== null, decidedAt: new Date(), rejectReason: null },
+      });
+      if (!claimed.count) throw new OrderError("This order just changed. Reload and try again.");
+      await logOrder(tx, fresh.id, "PAID_AT_SHOP", actor, taken ? `Stock ${taken.before} to ${taken.after}` : null);
+      return taken;
+    });
+    after(() => tellAfter(order, tenant.userId, orderMessages.paidAtShop(order), "Your order is paid"));
+    revalidatePath("/tenantdashboard/orders");
+    revalidatePath("/tenantdashboard/digital-storefront");
+    return { success: true, stock };
+  } catch (e) {
+    return failed(e, "Couldn't save the payment.");
+  }
+}
+
+/** A reserved order: the balance was paid and the shopper took the item, in one step. */
+export async function pickedUpAction(orderId: string): Promise<{ success: true } | Fail> {
+  try {
+    const tenant = await requireOrdersTenant();
+    const actor = await actorOf();
+    const order = await ownOrder(tenant.id, orderId);
+    await prisma.$transaction(async (tx) => {
+      const done = await tx.shopOrder.updateMany({
+        where: { id: order.id, tenantId: tenant.id, status: "RESERVED", paymentType: "DOWN" },
+        data: { status: "COMPLETED", decidedAt: new Date() },
+      });
+      if (!done.count) throw new OrderError("This order isn't waiting for a balance.");
+      await logOrder(tx, order.id, "BALANCE_RECEIVED", actor);
+      await logOrder(tx, order.id, "COMPLETED", actor);
+    });
+    after(() => tellAfter(order, tenant.userId, orderMessages.completed(order), "Your order is complete"));
+    revalidatePath("/tenantdashboard/orders");
+    return { success: true };
+  } catch (e) {
+    return failed(e, "Couldn't mark the order done.");
+  }
+}
+
 /** The shopper picked the order up. */
 export async function completeOrderAction(orderId: string): Promise<{ success: true } | Fail> {
   try {
@@ -644,32 +770,82 @@ export async function completeOrderAction(orderId: string): Promise<{ success: t
   }
 }
 
-/** The shop cancels an order. Pieces already taken off the stock go back. */
-export async function cancelOrderAction(orderId: string, why: string): Promise<{ success: true } | Fail> {
+/**
+ * The shop cancels an order. Pieces already taken off the stock go back, and
+ * money already received is marked to be returned.
+ */
+export async function cancelOrderAction(
+  orderId: string,
+  why: string,
+  opts: { notPickedUp?: boolean; receiptArrived?: boolean } = {},
+): Promise<{ success: true; refund: number } | Fail> {
   try {
     const tenant = await requireOrdersTenant();
     const actor = await actorOf();
     const reason = String(why ?? "").trim().slice(0, 300);
     if (reason.length < 3) return fail("Write why you are cancelling it.");
+    const notPickedUp = opts?.notPickedUp === true;
     const order = await ownOrder(tenant.id, orderId);
-    await prisma.$transaction(async (tx) => {
+    const money = await prisma.$transaction(async (tx) => {
       const fresh = await tx.shopOrder.findFirst({ where: { id: order.id, tenantId: tenant.id } });
       if (!fresh || !["AWAITING_PAYMENT", "CHECKING", "REJECTED", "RESERVED", "PAID"].includes(fresh.status)) {
         throw new OrderError("This order can't be cancelled now.");
       }
+      if (notPickedUp && !isNotPickedUp(fresh)) throw new OrderError("The pickup time for this order isn't over yet.");
+      const rules = { notPickedUp, receiptArrived: opts?.receiptArrived === true };
+      const refund = refundFor(fresh, rules);
+      const kept = Math.round((moneyReceived(fresh, rules.receiptArrived) - refund) * 100) / 100;
       const done = await tx.shopOrder.updateMany({
         where: { id: fresh.id, status: fresh.status },
-        data: { status: "CANCELLED", rejectReason: reason, decidedAt: new Date(), stockTaken: false },
+        data: {
+          status: "CANCELLED",
+          rejectReason: reason,
+          decidedAt: new Date(),
+          stockTaken: false,
+          refundStatus: refund > 0 ? "DUE" : null,
+          refundAmount: refund > 0 ? refund : null,
+        },
       });
       if (!done.count) throw new OrderError("This order just changed. Reload and try again.");
       if (fresh.stockTaken) await adjustStock(tx, { tenantId: tenant.id, shopId: fresh.shopId }, fresh.productId, fresh.quantity).catch(() => null);
-      await logOrder(tx, fresh.id, "CANCELLED", actor, reason);
+      await logOrder(tx, fresh.id, "CANCELLED", actor, notPickedUp ? `Not picked up. ${reason}` : reason);
+      if (refund > 0) await logOrder(tx, fresh.id, "REFUND_DUE", actor, peso(refund));
+      if (kept > 0) await logOrder(tx, fresh.id, "DOWN_KEPT", actor, peso(kept));
+      return { refund, kept };
     });
-    after(() => tellAfter(order, tenant.userId, orderMessages.cancelled(order, reason.endsWith(".") ? reason : `${reason}.`), "Your order was cancelled"));
+    after(async () => {
+      await tellAfter(order, tenant.userId, orderMessages.cancelled(order, reason.endsWith(".") ? reason : `${reason}.`), "Your order was cancelled");
+      if (money.refund > 0) await tellAfter(order, tenant.userId, orderMessages.refundDue(order, money.refund), "A refund is due to you");
+      if (money.kept > 0) await tellAfter(order, tenant.userId, orderMessages.downKept(order), "Your down payment was kept");
+    });
     revalidatePath("/tenantdashboard/orders");
     revalidatePath("/tenantdashboard/digital-storefront");
-    return { success: true };
+    return { success: true, refund: money.refund };
   } catch (e) {
     return failed(e, "Couldn't cancel the order.");
+  }
+}
+
+/** The shop returned the money from its own GCash and records the reference. */
+export async function refundSentAction(orderId: string, reference: string): Promise<{ success: true } | Fail> {
+  try {
+    const tenant = await requireOrdersTenant();
+    const actor = await actorOf();
+    const ref = String(reference ?? "").trim().slice(0, 60);
+    if (ref.length < 4) return fail("Enter the GCash reference number of the refund.");
+    const order = await ownOrder(tenant.id, orderId);
+    await prisma.$transaction(async (tx) => {
+      const done = await tx.shopOrder.updateMany({
+        where: { id: order.id, tenantId: tenant.id, refundStatus: "DUE" },
+        data: { refundStatus: "SENT", refundRef: ref, refundSentAt: new Date() },
+      });
+      if (!done.count) throw new OrderError("No refund is waiting for this order.");
+      await logOrder(tx, order.id, "REFUND_SENT", actor, `Reference ${ref}`);
+    });
+    after(() => tellAfter(order, tenant.userId, orderMessages.refundSent(order, order.refundAmount ?? 0, ref), "Your refund was sent"));
+    revalidatePath("/tenantdashboard/orders");
+    return { success: true };
+  } catch (e) {
+    return failed(e, "Couldn't save the refund.");
   }
 }

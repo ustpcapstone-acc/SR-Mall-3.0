@@ -6,7 +6,7 @@ import { randomBytes } from "crypto";
 import { prisma, type Prisma } from "@srmall/database";
 import { notify } from "@/lib/notify";
 import { stockCount } from "@/lib/products";
-import { DEFAULT_PAYMENT_SETTINGS, type OrderOffer, type ShopPaymentSettingsData } from "@/lib/shop-orders";
+import { DEFAULT_PAYMENT_SETTINGS, orderMessages, todayPH, type OrderOffer, type ShopPaymentSettingsData } from "@/lib/shop-orders";
 
 type Tx = Prisma.TransactionClient;
 
@@ -30,6 +30,9 @@ export async function readPaymentSettings(tenantId: string, db: Pick<Tx, "shopPa
         downPaymentPercent: row.downPaymentPercent,
         autoReply: row.autoReply,
         acceptReservations: row.acceptReservations,
+        pickupDays: row.pickupDays,
+        graceDays: row.graceDays,
+        refundDown: row.refundDown,
       }
     : { ...DEFAULT_PAYMENT_SETTINGS };
 }
@@ -67,6 +70,7 @@ export async function adjustStock(
 
 /** Unpaid orders past their time become Expired. Run before orders are read or made. */
 export async function expireOrders(now = new Date()) {
+  await remindPickups(now).catch((e) => console.error("[SHOP_ORDER] reminder", e));
   const gone = await prisma.shopOrder.findMany({ where: { status: "AWAITING_PAYMENT", expiresAt: { lt: now } }, select: { id: true } });
   if (!gone.length) return 0;
   await prisma.$transaction(async (tx) => {
@@ -81,6 +85,25 @@ export async function expireOrders(now = new Date()) {
     }
   });
   return gone.length;
+}
+
+/**
+ * On the pickup date, tell the shopper and the shop once. There is no scheduled
+ * job: this runs whenever orders are read or made.
+ */
+export async function remindPickups(now = new Date()) {
+  const due = await prisma.shopOrder.findMany({
+    where: { status: { in: ["RESERVED", "PAID"] }, pickupDate: todayPH(now.getTime()), pickupReminderAt: null },
+    take: 20,
+  });
+  for (const order of due) {
+    // Claimed first, so two people opening orders don't send it twice.
+    const claimed = await prisma.shopOrder.updateMany({ where: { id: order.id, pickupReminderAt: null }, data: { pickupReminderAt: now } });
+    if (!claimed.count) continue;
+    const shop = await prisma.tenant.findUnique({ where: { id: order.tenantId }, select: { userId: true } });
+    await tellShopper(order.customerId, "Pickup today", orderMessages.pickupToday(order));
+    if (shop) await tellShop(shop.userId, "Pickup today", `${order.customerName || "A shopper"} is set to pick up order ${order.orderNumber}: ${order.quantity} x ${order.productName}.`);
+  }
 }
 
 /** A line posted in a chat as the shop, optionally with buttons. */

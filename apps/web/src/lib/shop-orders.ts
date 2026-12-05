@@ -45,6 +45,64 @@ export const MAX_OPEN_ORDERS = 5;
 export const MAX_QUANTITY = 99;
 export const DOWN_PERCENT = { min: 10, max: 90, standard: 30 };
 export const GCASH_LIMITS = { name: 80 };
+/** How many days ahead a shopper may pick up, set by the shop. */
+export const PICKUP_DAYS = { min: 1, max: 7, standard: 3 };
+/** Days the shop waits after the pickup date. */
+export const GRACE_DAYS = [1, 2] as const;
+export const STANDARD_GRACE = 2;
+
+// Pickup dates are Philippine calendar days, written YYYY-MM-DD.
+export const todayPH = (now = Date.now()) => new Date(now + 8 * 3600_000).toISOString().slice(0, 10);
+export const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10);
+export const showDay = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-PH", { timeZone: "UTC", month: "long", day: "numeric", year: "numeric" });
+/** The last day the shop holds the item. */
+export const lastPickupDay = (pickupDate: string, graceDays: number | null) => addDays(pickupDate, graceDays ?? STANDARD_GRACE);
+
+/** The grace period is over and the item is still at the shop. */
+export function isNotPickedUp(o: { status: string; pickupDate: string | null; graceDays: number | null }, today = todayPH()) {
+  return (o.status === "RESERVED" || o.status === "PAID") && !!o.pickupDate && today > lastPickupDay(o.pickupDate, o.graceDays);
+}
+
+/** Why a chosen pickup date can't be used, or null when it can. */
+export function checkPickupDate(day: unknown, pickupDays: number, today = todayPH()): string | null {
+  const text = String(day ?? "");
+  const last = addDays(today, pickupDays);
+  const real = /^\d{4}-\d{2}-\d{2}$/.test(text) && !Number.isNaN(Date.parse(`${text}T00:00:00Z`)) && addDays(text, 0) === text;
+  if (!real) return "Choose when you will pick it up.";
+  if (text < today || text > last) return `Choose a pickup date from ${showDay(today)} to ${showDay(last)}.`;
+  return null;
+}
+
+/** The money the shop holds for an order. A receipt not yet approved counts only if the shop says it arrived. */
+export function moneyReceived(o: { status: string; amountDue: number; total: number }, receiptArrived = false) {
+  if (o.status === "RESERVED") return o.amountDue;
+  if (o.status === "PAID") return o.total;
+  return o.status === "CHECKING" && receiptArrived ? o.amountDue : 0;
+}
+
+/**
+ * What goes back when the shop cancels: everything, except a down payment on an
+ * item that wasn't picked up, when the shopper was told it is kept.
+ */
+export function refundFor(
+  o: { status: string; amountDue: number; total: number; refundDown: boolean | null },
+  opts: { notPickedUp?: boolean; receiptArrived?: boolean } = {},
+) {
+  if (opts.notPickedUp && o.status === "RESERVED" && o.refundDown === false) return 0;
+  return moneyReceived(o, opts.receiptArrived);
+}
+
+/** The pickup and refund rule, as the shopper agrees to it. */
+export function pickupRule(graceDays: number, refundDown: boolean) {
+  const days = `${graceDays} more ${graceDays === 1 ? "day" : "days"}`;
+  return (
+    `Pick up your item on your chosen date. You have ${days} after it. If you don't pick it up by then, the shop may cancel your order. ` +
+    (refundDown
+      ? "The shop will then return your payment to your GCash."
+      : "A down payment is then kept by the shop and not returned. A full payment is returned to your GCash.") +
+    " The shop sends any refund, not SR Mall."
+  );
+}
 
 /** Where a shop's GCash QR picture is kept (its own folder: the mall's QR codes are for payments staff only). */
 export const SHOP_QR_FOLDER = "shop-qr";
@@ -52,13 +110,14 @@ export const SHOP_QR_FOLDER = "shop-qr";
 export const ORDER_PROOF_FOLDER = "order-receipts";
 
 /** What a shopper agrees to before sending a receipt. */
-export const ORDER_TERMS = [
+export const orderTerms = (graceDays: number, refundDown: boolean) => [
+  pickupRule(graceDays, refundDown),
+  "If the shop cancels or has no stock, your payment is returned in full.",
   "Your receipt must be clear and show the amount, date and reference number.",
   "The amount must match what you were asked to pay.",
   "The money goes straight to the shop's GCash. SR Mall does not hold your money.",
   "Your order is confirmed only after the shop approves your receipt.",
   "If your receipt is rejected you will see the reason, and you can send a new one. If your money already arrived, do not send it twice.",
-  "Refunds and pickup are agreed with the shop.",
 ];
 
 export const ORDER_REJECT_REASONS = [
@@ -84,6 +143,9 @@ export type ShopPaymentSettingsData = {
   downPaymentPercent: number;
   autoReply: boolean;
   acceptReservations: boolean;
+  pickupDays: number;
+  graceDays: number;
+  refundDown: boolean;
 };
 
 export const DEFAULT_PAYMENT_SETTINGS: ShopPaymentSettingsData = {
@@ -94,6 +156,9 @@ export const DEFAULT_PAYMENT_SETTINGS: ShopPaymentSettingsData = {
   downPaymentPercent: DOWN_PERCENT.standard,
   autoReply: true,
   acceptReservations: false,
+  pickupDays: PICKUP_DAYS.standard,
+  graceDays: STANDARD_GRACE,
+  refundDown: true,
 };
 
 /** The shop can take reservations: switched on, with a name and number to pay. */
@@ -129,9 +194,16 @@ export function checkPaymentSettings(form: Partial<ShopPaymentSettingsData>, clo
     qrUrl = form.qrUrl;
     qrKey = form.qrKey ?? null;
   }
+  const pickupDays = Number(form?.pickupDays ?? PICKUP_DAYS.standard);
+  if (!Number.isInteger(pickupDays) || pickupDays < PICKUP_DAYS.min || pickupDays > PICKUP_DAYS.max) {
+    return `Pickup can be set from ${PICKUP_DAYS.min} to ${PICKUP_DAYS.max} days ahead.`;
+  }
+  const graceDays = Number(form?.graceDays ?? STANDARD_GRACE);
+  if (!(GRACE_DAYS as readonly number[]).includes(graceDays)) return "Choose 1 or 2 days of waiting after the pickup date.";
+  const refundDown = form?.refundDown !== false;
   const acceptReservations = form?.acceptReservations === true;
   if (acceptReservations && (!gcashName || !gcashNumber)) return "Add your GCash name and number before you accept reservations.";
-  return { gcashName, gcashNumber: gcashNumber || "", qrUrl, qrKey, downPaymentPercent, autoReply: form?.autoReply !== false, acceptReservations };
+  return { gcashName, gcashNumber: gcashNumber || "", qrUrl, qrKey, downPaymentPercent, autoReply: form?.autoReply !== false, acceptReservations, pickupDays, graceDays, refundDown };
 }
 
 /** A product's price typed as text ("49", "1,200.50") as a number; null for "Ask for price" and the like. */
@@ -170,6 +242,11 @@ export const orderMessages = {
       : `Paid. The shop accepted your payment of ${peso(o.amountDue)} for ${o.quantity} x ${o.productName} (order ${o.orderNumber}). You can pick it up.`,
   rejected: (o: { orderNumber: string }, reason: string) =>
     `The shop could not accept your receipt for order ${o.orderNumber}: ${reason} You can send a new receipt.`,
+  paidAtShop: (o: { orderNumber: string }) => `Payment received at the shop for order ${o.orderNumber}. It is paid in full.`,
+  pickupToday: (o: { orderNumber: string }) => `Order ${o.orderNumber} is set for pickup today.`,
+  refundDue: (o: { orderNumber: string }, amount: number) => `A refund of ${peso(amount)} is due for order ${o.orderNumber}. Open My account and give your GCash number so the shop can send it.`,
+  downKept: (o: { orderNumber: string }) => `The down payment for order ${o.orderNumber} is kept by the shop because the item was not picked up, as in the terms you agreed to.`,
+  refundSent: (o: { orderNumber: string }, amount: number, reference: string) => `The shop sent your refund of ${peso(amount)} for order ${o.orderNumber}. Reference ${reference}.`,
   balance: (o: { orderNumber: string }) => `Balance received. Order ${o.orderNumber} is paid in full.`,
   completed: (o: { orderNumber: string }) => `Order ${o.orderNumber} is complete. Thank you!`,
   cancelled: (o: { orderNumber: string }, reason: string) => `Order ${o.orderNumber} was cancelled: ${reason}`,

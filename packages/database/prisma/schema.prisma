@@ -878,6 +878,12 @@ model ShopPaymentSettings {
   /// Answer "Is it available?" with the stock.
   autoReply          Boolean  @default(true)
   acceptReservations Boolean  @default(false)
+  /// How many days ahead a shopper may choose to pick up.
+  pickupDays         Int      @default(3)
+  /// Days the shop waits after the pickup date.
+  graceDays          Int      @default(2)
+  /// Give the down payment back when the item isn't picked up.
+  refundDown         Boolean  @default(true)
   updatedAt          DateTime @default(now()) @updatedAt
 }
 
@@ -912,6 +918,18 @@ model ShopOrder {
   expiresAt      DateTime
   proofAt        DateTime?
   decidedAt      DateTime?
+  /// Philippine calendar day, YYYY-MM-DD.
+  pickupDate       String?
+  /// The rules the shopper was shown.
+  graceDays        Int?
+  refundDown       Boolean?
+  pickupReminderAt DateTime?
+  /// DUE or SENT; empty when nothing has to be returned.
+  refundStatus     String?
+  refundAmount     Float?
+  refundNumber     String?
+  refundRef        String?
+  refundSentAt     DateTime?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @default(now()) @updatedAt
 

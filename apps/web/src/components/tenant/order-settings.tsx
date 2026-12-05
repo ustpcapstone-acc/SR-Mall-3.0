@@ -8,8 +8,11 @@ import { toast } from "sonner";
 import { saveShopPaymentSettingsAction } from "@/app/actions/shop-orders";
 import { Panel } from "@/components/admin/page-kit";
 import { UploadBox } from "@/components/storefront/upload-box";
-import { DOWN_PERCENT, GCASH_LIMITS, SHOP_QR_FOLDER, normalizeGcashNumber, showGcashNumber, type ShopPaymentSettingsData } from "@/lib/shop-orders";
+import { DOWN_PERCENT, GCASH_LIMITS, GRACE_DAYS, PICKUP_DAYS, SHOP_QR_FOLDER, normalizeGcashNumber, showGcashNumber, type ShopPaymentSettingsData } from "@/lib/shop-orders";
 
+const daysWord = (n: number) => `${n} ${n === 1 ? "day" : "days"}`;
+const PICKUP_ITEMS = Object.fromEntries(Array.from({ length: PICKUP_DAYS.max - PICKUP_DAYS.min + 1 }, (_, i) => [String(PICKUP_DAYS.min + i), daysWord(PICKUP_DAYS.min + i)]));
+const GRACE_ITEMS = Object.fromEntries(GRACE_DAYS.map((n) => [String(n), daysWord(n)]));
 const PERCENTS = Array.from({ length: (DOWN_PERCENT.max - DOWN_PERCENT.min) / 10 + 1 }, (_, i) => DOWN_PERCENT.min + i * 10);
 
 export function OrderSettings({ saved, onSaved }: { saved: ShopPaymentSettingsData; onSaved: () => void }) {
@@ -114,6 +117,34 @@ export function OrderSettings({ saved, onSaved }: { saved: ShopPaymentSettingsDa
               </Select.Option>
             ))}
           </Select>
+          <Select
+            label="Pickup can be chosen up to"
+            description="How far ahead a shopper may set the pickup date."
+            value={String(form.pickupDays)}
+            items={PICKUP_ITEMS}
+            onValueChange={(v) => v && set({ pickupDays: Number(v) })}
+            className="w-full sm:w-64"
+          >
+            {Object.entries(PICKUP_ITEMS).map(([value, label]) => (
+              <Select.Option key={value} value={value}>
+                {label}
+              </Select.Option>
+            ))}
+          </Select>
+          <Select
+            label="Wait after the pickup date"
+            description="After this, the order shows as Not picked up and you may cancel it."
+            value={String(form.graceDays)}
+            items={GRACE_ITEMS}
+            onValueChange={(v) => v && set({ graceDays: Number(v) })}
+            className="w-full sm:w-64"
+          >
+            {Object.entries(GRACE_ITEMS).map(([value, label]) => (
+              <Select.Option key={value} value={value}>
+                {label}
+              </Select.Option>
+            ))}
+          </Select>
         </div>
       </Panel>
 
@@ -122,6 +153,15 @@ export function OrderSettings({ saved, onSaved }: { saved: ShopPaymentSettingsDa
           <div className="space-y-1">
             <Switch label="Auto reply with stock" checked={form.autoReply} onCheckedChange={(v) => set({ autoReply: Boolean(v) })} />
             <p className="text-sm text-kumo-subtle">When a shopper asks "Is it available?", the shop answers with how many are left. Turn it off to answer everyone yourself.</p>
+          </div>
+          <div className="space-y-1">
+            <Switch label="Return down payments" checked={form.refundDown} onCheckedChange={(v) => set({ refundDown: Boolean(v) })} />
+            <p className="text-sm text-kumo-subtle">
+              {form.refundDown
+                ? "An item not picked up: you return the down payment."
+                : "An item not picked up: you keep the down payment. Shoppers are told before they pay. Check consumer protection rules before using this."}{" "}
+              Full payments are always returned.
+            </p>
           </div>
           <div className="space-y-1">
             <Switch
