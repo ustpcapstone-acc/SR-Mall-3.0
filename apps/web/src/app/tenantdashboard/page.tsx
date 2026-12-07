@@ -9,6 +9,7 @@ import { getApprovedReviewsAction } from "@/app/actions/review";
 import { getStorefrontAction } from "@/app/actions/tenant";
 import { getTenantPaymentScheduleAction } from "@/app/actions/finance";
 import { AdminPage, EmptyNote, Panel, Stat, StatRow } from "@/components/admin/page-kit";
+import { PickupCalendar } from "@/components/tenant/pickup-calendar";
 import { ProductsLeft } from "@/components/tenant/products-left";
 import type { StoreProduct } from "@/types/storefront";
 
@@ -265,6 +266,8 @@ export default function TenantDashboard() {
           )}
         </Panel>
       </div>
+
+      <PickupCalendar />
 
       <ProductsLeft products={products} loading={isLoading} />
     </AdminPage>

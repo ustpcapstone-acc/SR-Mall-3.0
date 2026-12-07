@@ -225,6 +225,53 @@ export function orderAmounts(unitPrice: number, quantity: number, type: PaymentT
   return { total: total / 100, amountDue: due / 100, balance: (total - due) / 100 };
 }
 
+// ── Finding orders and pickups ───────────────────────────────────────────────
+
+type Searchable = {
+  customerName: string | null;
+  orderNumber: string;
+  productName: string;
+  referenceNo: string | null;
+  refund?: { reference: string | null } | null;
+};
+
+/** Orders matching every word typed: name, order number, product or GCash reference. Spaces in numbers don't matter. */
+export function searchOrders<T extends Searchable>(orders: T[], query: string): T[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const joined = words.join("");
+  return orders.filter((o) => {
+    const fields = [o.customerName, o.orderNumber, o.productName, o.referenceNo, o.refund?.reference].map((f) => (f ?? "").toLowerCase());
+    const text = fields.join(" ");
+    return words.every((w) => text.includes(w)) || fields.some((f) => f.replace(/\s+/g, "").includes(joined));
+  });
+}
+
+/** Orders still waiting for pickup, by the day chosen. */
+export function pickupsByDay<T extends { status: string; pickupDate: string | null }>(orders: T[]): Map<string, T[]> {
+  const days = new Map<string, T[]>();
+  for (const o of orders) {
+    if (!o.pickupDate || !["CHECKING", "RESERVED", "PAID"].includes(o.status)) continue;
+    days.set(o.pickupDate, [...(days.get(o.pickupDate) ?? []), o]);
+  }
+  return days;
+}
+
+/** The days of a month ("YYYY-MM") in weeks starting Sunday; null fills the gaps. */
+export function monthWeeks(month: string): (string | null)[][] {
+  const [y, m] = month.split("-").map(Number);
+  const first = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
+  const count = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const cells: (string | null)[] = [...Array<null>(first).fill(null), ...Array.from({ length: count }, (_, i) => `${month}-${String(i + 1).padStart(2, "0")}`)];
+  while (cells.length % 7) cells.push(null);
+  return Array.from({ length: cells.length / 7 }, (_, i) => cells.slice(i * 7, i * 7 + 7));
+}
+
+export const shiftMonth = (month: string, by: number) => {
+  const [y, m] = month.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1 + by, 1)).toISOString().slice(0, 7);
+};
+
 export const peso = (n: number) => `₱${Number(n || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 /** The words posted in the chat for each step. */
