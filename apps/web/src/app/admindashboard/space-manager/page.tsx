@@ -38,7 +38,7 @@ import { AUTO_LAYOUT, type FloorLayout } from "@/lib/floor-layout";
 import { useFloors } from "@/lib/use-floors";
 import { MAX_UNIT_RENT, NO_HOLD, twinMessage, unitKey, unitLock, type UnitHold } from "@/lib/unit-rules";
 import Link from "next/link";
-import { getMyStaffAccessAction } from "@/app/actions/staff";
+import { useMyStaffAccess } from "@/lib/use-staff-access";
 import { canOpen } from "@/lib/permissions";
 import { EditableSelect } from "@/components/editable-select";
 
@@ -128,16 +128,8 @@ export default function SpaceManagerPage() {
   const lock = unitLock(saved ? { status: saved.status!, tenant_id: (saved as { tenant_id?: string | null }).tenant_id } : null, hold);
   /** Who reserved each reserved unit, and how long is left to decide. */
   const [reservations, setReservations] = useState<Record<string, { name: string; left: string }>>({});
-  const [canSeeTenants, setCanSeeTenants] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    getMyStaffAccessAction().then(
-      (access) => alive && setCanSeeTenants(Boolean(access && canOpen(access, "/admindashboard/tenant-monitoring"))),
-    );
-    return () => {
-      alive = false;
-    };
-  }, []);
+  const myAccess = useMyStaffAccess();
+  const canSeeTenants = Boolean(myAccess && canOpen(myAccess, "/admindashboard/tenant-monitoring"));
   // Only what the editor changes; map positions are worked out on every load.
   const typed = (slot: Partial<FloorPlanSlot>, feature: string) => ({
     unit_id: slot.unit_id,

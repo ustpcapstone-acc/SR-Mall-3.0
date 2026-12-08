@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Dialog } from "@cloudflare/kumo";
 import { ArrowRight, Money } from "@phosphor-icons/react";
-import { getMyStaffAccessAction } from "@/app/actions/staff";
+import { useMyStaffAccess } from "@/lib/use-staff-access";
 import { DialogHeader } from "@/components/leasing/shared";
-import { canOpen, type StaffAccess } from "@/lib/permissions";
+import { canOpen } from "@/lib/permissions";
 
 /*
  * Payments are recorded on different pages depending on what the money is for.
@@ -48,15 +48,7 @@ export function RecordPaymentGuide({
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [access, setAccess] = useState<StaffAccess | null>(null);
-
-  useEffect(() => {
-    let alive = true;
-    getMyStaffAccessAction().then((a) => alive && setAccess(a));
-    return () => {
-      alive = false;
-    };
-  }, []);
+  const access = useMyStaffAccess();
 
   // Only offer the pages this staff role can open.
   const choices = access ? CHOICES.filter((c) => canOpen(access, c.href.split("?")[0])) : [];

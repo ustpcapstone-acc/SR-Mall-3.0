@@ -3,12 +3,25 @@
 import { useEffect, useState } from "react";
 import { getAdminTodoAction } from "@/app/actions/admin-todo";
 import type { TodoItem } from "@/lib/admin-todo";
+import { invalidateSharedRequest, sharedRequest } from "@/lib/shared-request";
 
 /** Tell the To do list that staff just decided something. */
 export const TODO_CHANGED_EVENT = "admin-todo-changed";
 export const announceTodoChanged = () => {
-  if (typeof window !== "undefined") window.dispatchEvent(new Event(TODO_CHANGED_EVENT));
+  if (typeof window === "undefined") return;
+  // Drop the shared answer once, so every list on screen reloads it with one call.
+  invalidateSharedRequest(TODO_KEY);
+  window.dispatchEvent(new Event(TODO_CHANGED_EVENT));
 };
+
+/*
+ * The sidebar badges and the Dashboard's list both show this. They share one
+ * request (Next.js sends a page's server calls one at a time, so a second copy
+ * only makes the page wait). Kept for a few seconds: long enough for both to
+ * use one answer, short enough that the minute refresh always asks again.
+ */
+const TODO_KEY = "admin-todo";
+const loadTodo = () => sharedRequest(TODO_KEY, () => getAdminTodoAction(), 5_000);
 
 /**
  * What is waiting on this admin account: null until it loads. Refreshes every
@@ -21,7 +34,7 @@ export function useAdminTodo(userId?: string | null): TodoItem[] | null {
     if (!userId) return;
     let alive = true;
     const load = () =>
-      getAdminTodoAction()
+      loadTodo()
         .then((res) => alive && res.success && setItems(res.data))
         .catch(() => {});
     void load();

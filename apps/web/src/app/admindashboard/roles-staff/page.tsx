@@ -18,7 +18,6 @@ import { toast } from "sonner";
 import {
   createStaffAction,
   deleteRoleAction,
-  getMyStaffAccessAction,
   listRolesAction,
   listStaffAction,
   resetStaffPasswordAction,
@@ -31,6 +30,8 @@ import {
 import { useDraft } from "@/lib/drafts/use-draft";
 import { DraftNote } from "@/components/drafts/draft-note";
 import { STAFF_SECTIONS, type StaffPermission } from "@/lib/permissions";
+import { loadMyStaffAccess } from "@/lib/use-staff-access";
+import { useAuth } from "@/app/providers";
 
 const sectionLabel = (key: string) =>
   STAFF_SECTIONS.find((s) => s.key === key)?.label ?? key;
@@ -422,6 +423,7 @@ function ResetPasswordForm({
 // ─── Page ────────────────────────────────────────────────────────────────────
 
 export default function RolesStaffPage() {
+  const userId = useAuth().user?.id;
   const [tab, setTab] = useState("staff");
   const [roles, setRoles] = useState<RoleRow[] | null>(null);
   const [staff, setStaff] = useState<StaffRow[] | null>(null);
@@ -444,7 +446,7 @@ export default function RolesStaffPage() {
     Promise.all([
       listRolesAction(),
       listStaffAction(),
-      getMyStaffAccessAction(),
+      loadMyStaffAccess(userId),
     ]).then(([r, s, me]) => {
       if (!alive) return;
       if (!r.success) return setLoadError(r.error);
@@ -457,7 +459,7 @@ export default function RolesStaffPage() {
     return () => {
       alive = false;
     };
-  }, [version]);
+  }, [version, userId]);
 
   const roleItems = useMemo(
     () =>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Banner, Button, Dialog, Input, InputArea, Loader, Table, Tabs } from "@cloudflare/kumo";
 import { toast } from "sonner";
 import {
@@ -11,7 +11,7 @@ import {
   saveLeaseSettingsAction,
   type RenewalRow,
 } from "@/app/actions/leasing";
-import { getMyStaffAccessAction } from "@/app/actions/staff";
+import { useMyStaffAccess } from "@/lib/use-staff-access";
 import { STAGE_LABEL, UPCOMING_WINDOW_DAYS, addDays, daysUntil, peso, renewalStage, type LeaseSettingsData, type RenewalStage } from "@/lib/leasing";
 import { paidThroughAfter } from "@/lib/rent-bills";
 import { useServerData } from "@/lib/use-server-page";
@@ -46,10 +46,8 @@ export default function RenewalsPage() {
   const [endId, setEndId] = useState<string | null>(null);
   const [editId, setEditId] = useState<string | null>(null);
   // Ending leases and reminder settings need the Leasing permission.
-  const [canLease, setCanLease] = useState(false);
-  useEffect(() => {
-    getMyStaffAccessAction().then((a) => setCanLease(!!a && (a.isSuperuser || a.permissions.includes("leasing"))));
-  }, []);
+  const myAccess = useMyStaffAccess();
+  const canLease = !!myAccess && (myAccess.isSuperuser || myAccess.permissions.includes("leasing"));
 
   const byTab = useMemo(() => {
     const groups: Record<Exclude<Tab, "SETTINGS">, RenewalRow[]> = { UPCOMING: [], DUE: [], GRACE: [], OVERDUE: [], ACTIVE: [], ENDED: [] };

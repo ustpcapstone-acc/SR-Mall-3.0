@@ -7,7 +7,8 @@ import { MagnifyingGlass } from "@phosphor-icons/react";
 import { AdminDialog, EmptyNote } from "@/components/admin/page-kit";
 import { OrderList } from "@/components/tenant/order-list";
 import { getOrdersAction } from "@/app/actions/shop-orders";
-import { getWorkspacesAction } from "@/app/actions/workspace";
+import { loadWorkspaces } from "@/lib/use-workspaces";
+import { useAuth } from "@/app/providers";
 import { searchOrders } from "@/lib/shop-orders";
 import { staffCanOpen } from "@/lib/tenant-permissions";
 import { useServerData } from "@/lib/use-server-page";
@@ -54,13 +55,14 @@ function Finder() {
 }
 
 export function FindOrderButton() {
+  const { user } = useAuth();
   const [allowed, setAllowed] = useState(false);
   const [open, setOpen] = useState(false);
 
   // Store staff see it only when their role opens Orders. The server checks again.
   useEffect(() => {
     let alive = true;
-    getWorkspacesAction()
+    loadWorkspaces(user?.id)
       .then((res) => {
         if (!alive || !res.success) return;
         const staff = res.data.staffPermissions;
@@ -70,7 +72,7 @@ export function FindOrderButton() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [user?.id]);
 
   if (!allowed) return null;
 

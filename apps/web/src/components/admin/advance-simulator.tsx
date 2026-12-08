@@ -9,7 +9,7 @@ import Link from "next/link";
 import { Banner, Button, Input, Loader, Select } from "@cloudflare/kumo";
 import { Calculator } from "lucide-react";
 import { getAdvanceSimulatorAction, type AdvanceSimulatorData } from "@/app/actions/advance-simulator";
-import { getMyStaffAccessAction } from "@/app/actions/staff";
+import { useMyStaffAccess } from "@/lib/use-staff-access";
 import { AdminDialog } from "@/components/admin/page-kit";
 import { simulateAdvance, type SimAdvance } from "@/lib/advance-simulator";
 import { MAX_MONTHS, STAGE_LABEL, peso } from "@/lib/leasing";
@@ -229,16 +229,9 @@ function Simulator() {
 
 /** The top bar button. Hidden from staff who can't open Tenant Monitoring. */
 export function AdvanceSimulatorButton() {
-  const [allowed, setAllowed] = useState(false);
+  const access = useMyStaffAccess();
+  const allowed = !!access && canOpen(access, "/admindashboard/tenant-monitoring");
   const [open, setOpen] = useState(false);
-
-  useEffect(() => {
-    let alive = true;
-    getMyStaffAccessAction().then((a) => alive && setAllowed(!!a && canOpen(a, "/admindashboard/tenant-monitoring")));
-    return () => {
-      alive = false;
-    };
-  }, []);
 
   if (!allowed) return null;
 

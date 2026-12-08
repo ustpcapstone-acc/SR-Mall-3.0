@@ -24,7 +24,7 @@ import { useChatUnread } from "@/lib/chat-unread";
 import { useComplaintUnread } from "@/lib/complaint-unread";
 import { useAdminTodo } from "@/lib/use-admin-todo";
 import { badgeCounts } from "@/lib/admin-todo";
-import { getMyStaffAccessAction } from "@/app/actions/staff";
+import { forgetMyStaffAccess, loadMyStaffAccess } from "@/lib/use-staff-access";
 import { canOpen, type StaffAccess } from "@/lib/permissions";
 
 /** Grouped by what staff are doing, in the order of a normal day. */
@@ -88,7 +88,7 @@ export const AdminSidebar = () => {
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let alive = true;
-    getMyStaffAccessAction()
+    loadMyStaffAccess(user?.id)
       .then((a) => {
         if (!alive) return;
         setAccess(a);
@@ -138,6 +138,7 @@ export const AdminSidebar = () => {
           <div role="alert" className="space-y-2 px-5 py-3 text-sm text-slate-500 dark:text-slate-400">
             <p>The menu could not load.</p>
             <button type="button" onClick={() => {
+                forgetMyStaffAccess(user?.id);
                 setFailed(false);
                 setAttempt((n) => n + 1);
               }} className="cursor-pointer font-semibold text-primary hover:underline">

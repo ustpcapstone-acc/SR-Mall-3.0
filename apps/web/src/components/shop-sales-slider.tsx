@@ -1,6 +1,6 @@
 "use client";
 
-import { isVideoUrl, optimizedImage } from "@/lib/media";
+import { isVideoUrl, optimizedImage, optimizedVideo, videoPoster } from "@/lib/media";
 import React, { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Tag, ArrowRight, ArrowLeft } from "lucide-react";
@@ -148,7 +148,8 @@ export const ShopSalesSlider = ({ shops }: { shops: any[] }) => {
             >
               {isVideoUrl(currentSale.imageUrl) ? (
                 <video
-                  src={currentSale.imageUrl}
+                  src={optimizedVideo(currentSale.imageUrl, 1280)}
+                  poster={videoPoster(currentSale.imageUrl, 1280)}
                   autoPlay
                   muted
                   loop

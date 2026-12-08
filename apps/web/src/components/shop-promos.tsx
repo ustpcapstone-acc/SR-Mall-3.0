@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Calendar } from "lucide-react";
 import { getShopActivePromosAction } from "@/app/actions/ads";
 import { formatPHDate } from "@/lib/ph-date";
+import { optimizedVideo, videoPoster } from "@/lib/media";
 
 type ShopPromo = {
   id: string;
@@ -69,7 +70,8 @@ export function ShopPromos({
               <div className="relative aspect-16/10 bg-black">
                 {isVideo ? (
                   <video
-                    src={p.promoVideo!}
+                    src={optimizedVideo(p.promoVideo, 720)}
+                    poster={videoPoster(p.promoVideo, 720)}
                     controls
                     muted
                     playsInline
@@ -120,7 +122,8 @@ export function ShopPromos({
               <div className="aspect-16/10 relative bg-black">
                 {isVideo ? (
                   <video
-                    src={p.promoVideo!}
+                    src={optimizedVideo(p.promoVideo, 720)}
+                    poster={videoPoster(p.promoVideo, 720)}
                     controls
                     muted
                     playsInline

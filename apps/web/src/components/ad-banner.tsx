@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { Search, X, Navigation, Tag } from "lucide-react";
 import Link from "next/link";
-import { optimizedImage, realPicture } from "@/lib/media";
+import { optimizedImage, optimizedVideo, realPicture, videoPoster } from "@/lib/media";
 
 // Default SR-MANAGE Ad when nothing is live
 const DEFAULT_AD = {
@@ -164,7 +164,9 @@ export const AdBanner = ({
             const active = index === currentIndex;
             return isVideo ? (
               <video
-                src={url}
+                src={optimizedVideo(url, 720)}
+                // First frame as a picture, so the slide isn't black while the video downloads.
+                poster={videoPoster(url, 1280)}
                 ref={(v) => {
                   // Only the slide on screen plays.
                   if (!v) return;

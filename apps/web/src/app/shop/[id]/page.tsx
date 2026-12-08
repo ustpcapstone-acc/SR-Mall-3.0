@@ -1,7 +1,7 @@
 "use client";
 
 import { formatPrice } from "@/lib/price";
-import { optimizedImage, realPicture, isVideoUrl } from "@/lib/media";
+import { optimizedImage, optimizedVideo, realPicture, isVideoUrl, videoPoster } from "@/lib/media";
 import {
   availabilityLabel,
   isOutOfStock,
@@ -397,7 +397,8 @@ export default function ShopProfilePage() {
             <div className="group/cover relative min-h-[300px] overflow-hidden bg-zinc-900 sm:min-h-[345px] lg:min-h-[360px]">
               {coverIsVideo ? (
                 <video
-                  src={coverUrl!}
+                  src={optimizedVideo(coverUrl, 1280)}
+                  poster={videoPoster(coverUrl, 1280)}
                   className="absolute inset-0 h-full w-full object-cover"
                   autoPlay
                   loop
@@ -972,7 +973,8 @@ export default function ShopProfilePage() {
                       <div className="relative aspect-16/10 bg-kumo-recessed">
                         {realPicture(sale.image_url) && isVideoUrl(sale.image_url) ? (
                           <video
-                            src={sale.image_url}
+                            src={optimizedVideo(sale.image_url, 720)}
+                            poster={videoPoster(sale.image_url, 720)}
                             controls
                             muted
                             playsInline

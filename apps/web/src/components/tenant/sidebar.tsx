@@ -18,7 +18,8 @@ import {
 import { useState, useEffect, useRef } from "react";
 import { Select } from "@cloudflare/kumo";
 import { toast } from "sonner";
-import { getWorkspacesAction, setWorkspaceAction, type WorkspaceSpace } from "@/app/actions/workspace";
+import { setWorkspaceAction, type WorkspaceSpace } from "@/app/actions/workspace";
+import { forgetWorkspaces, loadWorkspaces } from "@/lib/use-workspaces";
 import { staffCanOpen } from "@/lib/tenant-permissions";
 import { useAuth } from "@/app/providers";
 import { useChatUnread } from "@/lib/chat-unread";
@@ -75,7 +76,7 @@ export const TenantSidebar = ({
   useEffect(() => {
     let alive = true;
     const load = () =>
-      getWorkspacesAction().then((res) => {
+      loadWorkspaces(user?.id).then((res) => {
         if (!alive || !res.success) return;
         const key = `${user?.id}:${res.data.current}:${res.data.spaces.find((s) => s.id === res.data.current)?.shopId ?? ""}`;
         // Changed in another tab: reload so nothing from the old shop stays on screen.
@@ -84,7 +85,12 @@ export const TenantSidebar = ({
         setWs(res.data);
       });
     load();
-    const onVisible = () => document.visibilityState === "visible" && load();
+    // Back to this tab: ask fresh, to catch a switch made in another tab.
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      forgetWorkspaces(user?.id);
+      void load();
+    };
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       alive = false;

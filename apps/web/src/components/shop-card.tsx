@@ -1,7 +1,7 @@
 "use client";
 
 import { hasAssignedUnit } from "@/lib/products";
-import { optimizedImage } from "@/lib/media";
+import { optimizedImage, optimizedVideo, videoPoster } from "@/lib/media";
 import { useFloors } from "@/lib/use-floors";
 import React, { useRef, useState } from "react";
 import Link from "next/link";
@@ -110,7 +110,8 @@ export const ShopCard = ({ shop, onClick, onMessage }: ShopCardProps) => {
           <>
             <video
               ref={videoRef}
-              src={`${promoVideo}#t=0.1`}
+              src={`${optimizedVideo(promoVideo, 720)}#t=0.1`}
+              poster={videoPoster(promoVideo, 720)}
               muted
               loop
               playsInline

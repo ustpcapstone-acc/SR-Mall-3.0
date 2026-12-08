@@ -1,6 +1,6 @@
 "use client";
 
-import { optimizedImage, realPicture } from "@/lib/media";
+import { optimizedImage, optimizedVideo, realPicture, videoPoster } from "@/lib/media";
 import React, { useState, useEffect, useRef } from "react";
 import { Navbar } from "@/components/navbar";
 import { Footer } from "@/components/footer";
@@ -696,9 +696,11 @@ export default function PublicDigitalConcierge() {
               <div className="relative aspect-video overflow-hidden rounded-2xl sm:rounded-2xl bg-black">
                 <video
                   ref={campaignVideoRef}
-                  src={config?.featuredVideoUrl || "/vid/Download.mp4"}
+                  src={optimizedVideo(config?.featuredVideoUrl || "/vid/Download.mp4")}
+                  // A still of the first frame; without one the box is black until it plays.
+                  poster={videoPoster(config?.featuredVideoUrl)}
                   className="w-full h-full object-cover scale-[1.01] group-hover:scale-105 transition-transform duration-1200 ease-out"
-                  preload="none"
+                  preload={videoPoster(config?.featuredVideoUrl) ? "none" : "metadata"}
                   loop
                   muted
                   playsInline

@@ -63,7 +63,7 @@ import { BillReasonDialog } from "@/components/admin/bill-controls";
 import { ProofDialog } from "@/components/admin/proof-viewer";
 import { QrPaymentsButton } from "@/components/admin/qr-payments-dialog";
 import { TenantBills, type BillTaskMode } from "@/components/admin/tenant-bills";
-import { getMyStaffAccessAction } from "@/app/actions/staff";
+import { useMyStaffAccess } from "@/lib/use-staff-access";
 import type { PaymentLogEntry } from "@/lib/payments";
 import type { StaffAccess } from "@/lib/permissions";
 
@@ -922,10 +922,7 @@ export default function TenantMonitoring() {
   };
 
   // Staff with only the Payments permission see tenant details but can't change them.
-  const [access, setAccess] = useState<StaffAccess | null>(null);
-  useEffect(() => {
-    getMyStaffAccessAction().then(setAccess);
-  }, []);
+  const access: StaffAccess | null = useMyStaffAccess() ?? null;
   const holdsAny = (...keys: string[]) => !!access && (access.isSuperuser || access.permissions.some((p) => keys.includes(p)));
   const canManage = holdsAny("tenant_monitoring");
   const canMessage = holdsAny("tenant_monitoring", "messages");
