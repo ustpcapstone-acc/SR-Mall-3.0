@@ -732,7 +732,7 @@ export default function PublicDigitalConcierge() {
                     aria-pressed={!campaignMuted}
                     aria-label={campaignMuted ? "Turn sound on" : "Turn sound off"}
                     title={campaignMuted ? "Turn sound on" : "Turn sound off"}
-                    className="relative z-20 shrink-0 inline-flex items-center gap-1.5 h-9 sm:h-10 pl-2.5 pr-3.5 rounded-full bg-white text-kumo-default hover:bg-primary hover:text-white shadow-lg transition-colors focus:outline-hidden focus-visible:ring-2 focus-visible:ring-white/70"
+                    className="relative z-20 shrink-0 inline-flex items-center gap-1.5 h-9 sm:h-10 pl-2.5 pr-3.5 rounded-full bg-white text-slate-900 hover:bg-primary hover:text-white shadow-lg transition-colors focus:outline-hidden focus-visible:ring-2 focus-visible:ring-white/70"
                   >
                     {campaignMuted ? <VolumeX size={16} /> : <Volume2 size={16} />}
                     <span className="text-xs font-semibold">

@@ -6,7 +6,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Button, Input, Tabs } from "@cloudflare/kumo";
-import { X } from "@phosphor-icons/react";
+import { Eye, EyeSlash, X } from "@phosphor-icons/react";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@/app/providers";
 import { loginAction, signUpAction } from "@/app/actions/auth";
@@ -347,13 +347,6 @@ export const LoginModal = ({ isOpen, onClose, nextPath, initialRole = "CUSTOMER"
                       <div className="flex items-center justify-between gap-3">
                         <span className="text-sm font-medium text-kumo-default">Password</span>
                         <span className="flex gap-4">
-                          <button
-                            type="button"
-                            onClick={() => setShowPassword(!showPassword)}
-                            className="cursor-pointer text-sm font-medium text-kumo-subtle hover:text-kumo-default"
-                          >
-                            {showPassword ? "Hide password" : "Show password"}
-                          </button>
                           {!isSignUp && (
                             <button
                               type="button"
@@ -368,14 +361,25 @@ export const LoginModal = ({ isOpen, onClose, nextPath, initialRole = "CUSTOMER"
                           )}
                         </span>
                       </div>
-                      <Input
-                        {...register("password")}
-                        type={showPassword ? "text" : "password"}
-                        aria-label="Password"
-                        aria-invalid={!!errors.password}
-                        autoComplete={isSignUp ? "new-password" : "current-password"}
-                        className="w-full"
-                      />
+                      <div className="relative">
+                        <Input
+                          {...register("password")}
+                          type={showPassword ? "text" : "password"}
+                          aria-label="Password"
+                          aria-invalid={!!errors.password}
+                          autoComplete={isSignUp ? "new-password" : "current-password"}
+                          className="w-full pr-10"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword(!showPassword)}
+                          aria-label={showPassword ? "Hide password" : "Show password"}
+                          aria-pressed={showPassword}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer p-1 text-kumo-subtle hover:text-kumo-default"
+                        >
+                          {showPassword ? <EyeSlash size={18} aria-hidden /> : <Eye size={18} aria-hidden />}
+                        </button>
+                      </div>
                       {errors.password
                         ? fieldError(errors.password.message)
                         : isSignUp && <p className="text-sm text-kumo-subtle">At least 6 characters.</p>}

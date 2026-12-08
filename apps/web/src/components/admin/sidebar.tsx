@@ -22,6 +22,8 @@ import { useState, useEffect } from "react";
 import { useAuth } from "@/app/providers";
 import { useChatUnread } from "@/lib/chat-unread";
 import { useComplaintUnread } from "@/lib/complaint-unread";
+import { useAdminTodo } from "@/lib/use-admin-todo";
+import { badgeCounts } from "@/lib/admin-todo";
 import { getMyStaffAccessAction } from "@/app/actions/staff";
 import { canOpen, type StaffAccess } from "@/lib/permissions";
 
@@ -76,15 +78,27 @@ export const AdminSidebar = () => {
   const unreadMessages = useChatUnread(user?.id).total;
   // Open complaints with tenant activity no admin has opened yet.
   const unreadComplaints = useComplaintUnread(user?.id);
+  // Decisions waiting on each page: proofs, requests, bookings, renewals, promos.
+  const todo = useAdminTodo(user?.id);
+  const waiting = badgeCounts(todo ?? []);
   // Only the sections this account's role opens (the server enforces it too).
   const [access, setAccess] = useState<StaffAccess | null>(null);
+  // Set when the menu could not be loaded, so the sidebar never sits blank.
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let alive = true;
-    getMyStaffAccessAction().then((a) => alive && setAccess(a));
+    getMyStaffAccessAction()
+      .then((a) => {
+        if (!alive) return;
+        setAccess(a);
+        setFailed(!a);
+      })
+      .catch(() => alive && setFailed(true));
     return () => {
       alive = false;
     };
-  }, [user?.id]);
+  }, [user?.id, attempt]);
   // A group whose pages this role can't open is left out entirely.
   const visibleGroups = access
     ? navGroups
@@ -120,6 +134,17 @@ export const AdminSidebar = () => {
           "space-y-1",
         )}
       >
+        {failed && (
+          <div role="alert" className="space-y-2 px-5 py-3 text-sm text-slate-500 dark:text-slate-400">
+            <p>The menu could not load.</p>
+            <button type="button" onClick={() => {
+                setFailed(false);
+                setAttempt((n) => n + 1);
+              }} className="cursor-pointer font-semibold text-primary hover:underline">
+              Try again
+            </button>
+          </div>
+        )}
         {visibleGroups.map((group) => (
           <div key={group.title} role="group" aria-label={group.title} className="space-y-1 pb-3">
             <p className="px-5 pt-1 text-xs font-semibold text-slate-500 dark:text-slate-400">{group.title}</p>
@@ -151,10 +176,13 @@ export const AdminSidebar = () => {
                     {item.label}
                   </span>
                   {(() => {
-                    const badge = item.icon === MessageSquare ? unreadMessages : item.icon === ClipboardList ? unreadComplaints : 0;
+                    const badge = item.icon === MessageSquare ? unreadMessages : item.icon === ClipboardList ? unreadComplaints : (waiting[item.href] ?? 0);
                     return badge > 0 ? (
-                      <span className="flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-xs font-semibold text-white mr-2 shadow-md">
-                        {badge > 9 ? "9+" : badge}
+                      <span
+                        className="flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-xs font-semibold text-white mr-2 shadow-md"
+                        aria-label={`${badge} waiting`}
+                      >
+                        {badge > 99 ? "99+" : badge}
                       </span>
                     ) : null;
                   })()}

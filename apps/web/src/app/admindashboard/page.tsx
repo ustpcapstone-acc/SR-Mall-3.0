@@ -29,7 +29,10 @@ import { RecordCashPaymentModal } from "@/components/admin/record-cash-payment-m
 import { RecordPaymentGuide } from "@/components/admin/record-payment-guide";
 import { PaymentScheduleButton } from "@/components/payments/payment-schedule-button";
 import { DashboardAnalytics } from "@/components/admin/dashboard-analytics";
+import { TenantSpacesPanel } from "@/components/admin/tenant-spaces";
 import { toast } from "sonner";
+import { useAdminTodo } from "@/lib/use-admin-todo";
+import { TODO, todoAge, todoIsOld, type TodoItem, type TodoKey } from "@/lib/admin-todo";
 
 // ─── Formatting ──────────────────────────────────────────────────────────────
 
@@ -58,6 +61,7 @@ type ActivityItem = AdminDashboardData["activity"][number];
 
 export default function AdminDashboard() {
   const { user } = useAuth();
+  const todo = useAdminTodo(user?.id);
   const [data, setData] = useState<AdminDashboardData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [revenueRange, setRevenueRange] = useState<6 | 12>(6);
@@ -150,8 +154,10 @@ export default function AdminDashboard() {
     >
       {/* Needs attention comes first: it is the work waiting for today. */}
       <Panel title="Needs your attention" description="Queues waiting on an admin decision" flush>
-        <AttentionList attention={attention} />
+        <AttentionList attention={attention} todo={todo} />
       </Panel>
+
+      <TenantSpacesPanel />
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         <Stat
@@ -379,8 +385,27 @@ function CardLink({ href, children }: { href: string; children: React.ReactNode 
   );
 }
 
-function AttentionList({ attention }: { attention: AdminDashboardData["attention"] }) {
-  const rows = [
+function AttentionList({ attention, todo }: { attention: AdminDashboardData["attention"]; todo: TodoItem[] | null }) {
+  const found = (key: TodoKey) => todo?.find((t) => t.key === key);
+  /** How long the oldest one has waited, when the To do list knows. */
+  const ageOf = (key: TodoKey) => {
+    const item = found(key);
+    return item && item.count > 0 ? { text: todoAge(TODO[key].kind, item.oldest), old: todoIsOld(TODO[key].kind, item.oldest) } : null;
+  };
+  // Queues this panel did not show before; only the ones this account may open come back.
+  const added = (["rentRequests", "applications", "leases", "overdue", "complaints"] as TodoKey[])
+    .map((key) => ({ key, item: found(key) }))
+    .filter((r) => r.item && r.item.count > 0)
+    .map(({ key, item }) => ({
+      key,
+      count: item!.count,
+      label: TODO[key].label,
+      detail: TODO[key].detail,
+      href: TODO[key].href,
+      urgent: false,
+      age: ageOf(key),
+    }));
+  const base = [
     {
       key: "reservations",
       count: attention.reservations,
@@ -391,6 +416,7 @@ function AttentionList({ attention }: { attention: AdminDashboardData["attention
           : "Released automatically after 2 days",
       urgent: attention.urgentReservations > 0,
       href: "/admindashboard/bookings?tab=reservation",
+      age: ageOf("reservations"),
     },
     {
       key: "slips",
@@ -398,6 +424,7 @@ function AttentionList({ attention }: { attention: AdminDashboardData["attention
       label: "Payment proofs to check",
       detail: "Tenants uploaded proof of payment",
       href: "/admindashboard/tenant-monitoring?payment=verifying",
+      age: ageOf("slips"),
     },
     {
       key: "events",
@@ -405,6 +432,7 @@ function AttentionList({ attention }: { attention: AdminDashboardData["attention
       label: "Event inquiries",
       detail: "Booking requests from customers",
       href: "/admindashboard/bookings?tab=event",
+      age: ageOf("events"),
     },
     {
       key: "promos",
@@ -412,6 +440,7 @@ function AttentionList({ attention }: { attention: AdminDashboardData["attention
       label: "Promos to review",
       detail: "Tenant promotions awaiting approval",
       href: "/admindashboard/ad-scheduler",
+      age: ageOf("promos"),
     },
     {
       key: "reviews",
@@ -428,6 +457,10 @@ function AttentionList({ attention }: { attention: AdminDashboardData["attention
       href: "/admindashboard/messenger-hub",
     },
   ].filter((r) => r.count > 0);
+  // Whatever has waited longest comes first; the order is otherwise unchanged.
+  const rows = [...base.map((r) => ({ age: null as { text: string; old: boolean } | null, ...r })), ...added].sort(
+    (a, b) => Number(!!b.age?.old) - Number(!!a.age?.old),
+  );
 
   if (rows.length === 0) {
     return <EmptyNote title="All caught up">Nothing is waiting on you.</EmptyNote>;
@@ -446,6 +479,7 @@ function AttentionList({ attention }: { attention: AdminDashboardData["attention
             <span className="min-w-0 flex-1">
               <span className="block text-sm font-semibold text-kumo-default">{row.label}</span>
               <span className={cn("block text-sm", row.urgent ? "text-kumo-danger" : "text-kumo-subtle")}>{row.detail}</span>
+              {row.age && <span className={cn("block text-sm", row.age.old ? "font-medium text-kumo-danger" : "text-kumo-subtle")}>{row.age.text}</span>}
             </span>
             <CaretRight size={16} aria-hidden className="shrink-0 text-kumo-subtle" />
           </Link>

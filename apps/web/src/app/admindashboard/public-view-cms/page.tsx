@@ -1178,7 +1178,7 @@ export default function PublicViewCMSPage() {
                   <InputGroup label="Image">
                     <div className="flex gap-4 items-center">
                       {lostFoundForm.imageUrl && (
-                        <img src={lostFoundForm.imageUrl} className="w-16 h-16 rounded-xl object-cover" />
+                        <img src={lostFoundForm.imageUrl} alt="Item photo" className="w-16 h-16 rounded-xl object-cover" />
                       )}
                       <label className={cn(LINK_BUTTON, "shrink-0 border border-kumo-line text-kumo-default hover:bg-kumo-tint")}>
                         {isSaving ? "Uploading..." : "Upload image"}
