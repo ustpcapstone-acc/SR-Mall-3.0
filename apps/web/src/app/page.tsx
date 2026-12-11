@@ -9,7 +9,7 @@ import { SeeAllCard, SpaceCard } from "@/components/space-card";
 import { useFloors } from "@/lib/use-floors";
 import { AdBanner } from "@/components/ad-banner";
 import { UpcomingEventsSlider } from "@/components/upcoming-events-slider";
-import { ShopSalesSlider } from "@/components/shop-sales-slider";
+import { SalesAndPromos } from "@/components/landing/sales-and-promos";
 import dynamic from "next/dynamic";
 import {
   Search,
@@ -54,7 +54,6 @@ import { useRouter } from "next/navigation";
 import clsx from "clsx";
 import { useChatUnread } from "@/lib/chat-unread";
 import { AboutMall } from "@/components/landing/about-mall";
-import { HowToUse } from "@/components/landing/how-to-use";
 import { Reveal } from "@/components/landing/reveal";
 import { ShopsMarquee } from "@/components/landing/shops-marquee";
 
@@ -542,6 +541,9 @@ export default function PublicDigitalConcierge() {
       {/* Shop names and promos drifting across the page */}
       <ShopsMarquee shops={shops} promos={tenantPromos} />
 
+      {/* Sales and promos running now (all of them on /sales) */}
+      <SalesAndPromos shops={shops} promos={tenantPromos} />
+
       {/* About the mall */}
       <AboutMall
         config={config}
@@ -549,14 +551,8 @@ export default function PublicDigitalConcierge() {
         spacesForRent={slots.filter((sl) => sl.status === "AVAILABLE").length}
       />
 
-      {/* How customers use the site */}
-      <HowToUse />
-
       {/* Upcoming Events Slider */}
       <UpcomingEventsSlider />
-
-      {/* Shop Sales Slider */}
-      <ShopSalesSlider shops={shops} />
 
       {/* Featured Products Showcase */}
       {allFeaturedProducts.length > 0 && (

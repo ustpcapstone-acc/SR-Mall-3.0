@@ -492,6 +492,7 @@ export async function getAllTenantsAction() {
             email: true,
             name: true,
             role: true,
+            phone: true,
           },
         },
         reviews: {
@@ -500,7 +501,14 @@ export async function getAllTenantsAction() {
         },
         leases: {
           where: { status: "ACTIVE" },
-          select: { id: true, unitId: true, startDate: true, endDate: true, monthlyRent: true },
+          select: {
+            id: true,
+            unitId: true,
+            startDate: true,
+            endDate: true,
+            monthlyRent: true,
+            contracts: { where: { cancelledAt: null }, select: { endDate: true } },
+          },
         },
       },
     });
@@ -521,6 +529,9 @@ export async function getAllTenantsAction() {
           unitId: t.unitId,
           status: t.status,
           user: t.user,
+          phone: t.phone,
+          companyName: t.companyName,
+          businessAddress: t.businessAddress,
           customerAccount: CUSTOMER_ROLES.includes(t.user?.role),
           description: t.description,
           logoUrl: t.logoUrl,

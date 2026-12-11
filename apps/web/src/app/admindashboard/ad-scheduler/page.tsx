@@ -174,7 +174,7 @@ export default function AdScheduler() {
         isCloudStored: true,
         storageKey: result.key,
       }));
-      showToast("Media uploaded to cloud storage!", "success");
+      showToast("Media uploaded", "success");
     } catch (error: any) {
       showToast(error.message || "Upload failed. Please try again.", "error");
     } finally {
@@ -218,18 +218,18 @@ export default function AdScheduler() {
 
       if (res.success) {
         adDraft.clear();
-        showToast("Global Ad Deployed Successfully!", "success");
+        showToast("Mall ad published", "success");
         setIsModalOpen(false);
         setFormData(EMPTY_FORM);
         await fetchData();
       } else {
         showToast(
-          "Deployment Failed: " + (res.error || "Internal error occurred"),
+          res.error || "Couldn't publish the ad.",
           "error",
         );
       }
-    } catch (error: any) {
-      showToast("Critical Error: " + error.message, "error");
+    } catch {
+      showToast("Something went wrong. Please try again.", "error");
     } finally {
       setPublishing(false);
     }
@@ -274,19 +274,19 @@ export default function AdScheduler() {
 
       if (res.success) {
         adDraft.clear();
-        showToast("Campaign Updated Successfully!", "success");
+        showToast("Mall ad saved", "success");
         setIsEditModalOpen(false);
         setEditingAd(null);
         setFormData(EMPTY_FORM);
         await fetchData();
       } else {
         showToast(
-          "Update Failed: " + (res.error || "Internal error occurred"),
+          res.error || "Couldn't save the ad.",
           "error",
         );
       }
-    } catch (error: any) {
-      showToast("Critical Error: " + error.message, "error");
+    } catch {
+      showToast("Something went wrong. Please try again.", "error");
     } finally {
       setPublishing(false);
     }
@@ -473,7 +473,7 @@ export default function AdScheduler() {
           Cancel
         </Button>
         <Button type="submit" variant="primary" loading={publishing}>
-          {isEdit ? "Update Ad" : "Publish ad"}
+          {isEdit ? "Save changes" : "Publish ad"}
         </Button>
       </div>
     </form>
@@ -514,7 +514,7 @@ export default function AdScheduler() {
         actions={
           <>
             <Button variant="primary" icon={<Plus />} onClick={openCreate}>
-              Create Mall-Wide Ad
+              Create mall-wide ad
             </Button>
           </>
         }

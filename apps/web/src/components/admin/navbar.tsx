@@ -7,10 +7,12 @@ import { useRouter } from "next/navigation";
 import { DashboardThemeToggle } from "../theme-toggle";
 import { AdvanceSimulatorButton } from "./advance-simulator";
 import NotificationDropdown from "../notification-dropdown";
-import { Bell, ChevronDown, LogOut, Search, User } from "lucide-react";
+import { ChevronDown, LogOut, Menu, Search, User } from "lucide-react";
+import { useMyStaffAccess } from "@/lib/use-staff-access";
 
-export const AdminNavbar = () => {
+export const AdminNavbar = ({ onMenuClick }: { onMenuClick?: () => void }) => {
   const { logout, user } = useAuth();
+  const access = useMyStaffAccess();
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const router = useRouter();
 
@@ -21,14 +23,24 @@ export const AdminNavbar = () => {
 
   return (
     <nav className="fixed top-0 left-0 right-0 z-50 glass border-b border-slate-100 dark:border-slate-800 bg-white/80 dark:bg-[#161b26]/90 backdrop-blur-md">
-      <div className="px-4 sm:px-8 h-20 flex items-center justify-between">
-        {/* Left: Brand & Search */}
-        <div className="flex-1 flex items-center gap-8">
-          <div className="flex items-center gap-2">
-            <div className="w-10 h-10 bg-primary rounded-lg flex items-center justify-center">
+      <div className="px-3 sm:px-8 h-16 sm:h-20 flex items-center justify-between gap-2">
+        {/* Left: menu button (phones) and brand */}
+        <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-8">
+          {onMenuClick && (
+            <button
+              type="button"
+              onClick={onMenuClick}
+              aria-label="Open menu"
+              className="lg:hidden -ml-1 rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-charcoal dark:text-slate-400 dark:hover:bg-white/5 dark:hover:text-white"
+            >
+              <Menu size={22} />
+            </button>
+          )}
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="w-9 h-9 sm:w-10 sm:h-10 shrink-0 bg-primary rounded-lg flex items-center justify-center">
               <span className="text-white font-bold text-xl">S</span>
             </div>
-            <div>
+            <div className="hidden min-[400px]:block">
               <h1 className="text-charcoal dark:text-white font-semibold text-lg tracking-tight leading-none">
                 SR-MANAGE
               </h1>
@@ -39,16 +51,18 @@ export const AdminNavbar = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-4">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-4">
           <AdvanceSimulatorButton />
           <DashboardThemeToggle />
           <NotificationDropdown />
 
-          <div className="h-6 w-px bg-white/10 mx-2"></div>
+          <div className="hidden sm:block h-6 w-px bg-white/10 mx-2"></div>
 
           <div className="relative">
             <button
               onClick={() => setIsProfileOpen(!isProfileOpen)}
+              aria-label="Your account"
+              aria-expanded={isProfileOpen}
               className="flex items-center gap-3 px-3 py-1.5 bg-slate-50 dark:bg-zinc-800 rounded-full border border-slate-100 dark:border-white/5 transition-all hover:shadow-lg"
             >
               <div className="w-8 h-8 rounded-full bg-primary text-white flex items-center justify-center font-bold text-sm shadow-inner overflow-hidden border border-slate-100 dark:border-white/5">
@@ -63,7 +77,7 @@ export const AdminNavbar = () => {
                   {user?.name || "Admin Module"}
                 </span>
                 <span className="text-xs text-slate-500 dark:text-slate-400 font-medium tracking-tight">
-                  Super Administrator
+                  {access?.isSuperuser ? "Super Administrator" : "Mall staff"}
                 </span>
               </div>
               <ChevronDown

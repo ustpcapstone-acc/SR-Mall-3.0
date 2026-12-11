@@ -206,18 +206,10 @@ export function RegisterTenantModal({ isOpen, onClose, onSuccess }: Props) {
   }, []);
 
   const handleRegister = async () => {
-    console.log("handleRegister started", {
-      email,
-      shopName,
-      category,
-      unitId: slotId,
-      rentCost,
-    });
     setIsLoading(true);
     setErrorMsg(null);
 
     try {
-      console.log("Calling registerTenantAction...");
       const res = await draft.send(() =>
         registerTenantAction({
           email,
@@ -232,21 +224,17 @@ export function RegisterTenantModal({ isOpen, onClose, onSuccess }: Props) {
         setIsLoading(false);
         return;
       }
-      console.log("registerTenantAction result:", res);
 
       if (!res.success) {
-        console.error("Registration failed:", res.error);
-        setErrorMsg(res.error || "Failed to establish tenant account.");
+        setErrorMsg(res.error || "Couldn't add the tenant. Try again.");
         setIsLoading(false);
         return;
       }
 
-      console.log("Registration successful!");
       draft.clear();
 
       // PDF Generation with better error handling
       try {
-        console.log("Generating PDF...");
         const { generateVoucherPDF } = await import("@/utils/report-generator");
         await generateVoucherPDF({
           shopName,
@@ -258,11 +246,10 @@ export function RegisterTenantModal({ isOpen, onClose, onSuccess }: Props) {
           startDate,
           endDate,
         });
-        console.log("PDF generated successfully");
       } catch (e) {
         console.warn("PDF generation failed", e);
         setErrorMsg(
-          "Could not generate PDF voucher. Tenant was registered successfully.",
+          "The tenant was added, but the voucher PDF couldn't be created.",
         );
       }
 
@@ -971,13 +958,6 @@ export function RegisterTenantModal({ isOpen, onClose, onSuccess }: Props) {
                   role="button"
                   tabIndex={0}
                   onClick={(e) => {
-                    console.log("CLICKED!", {
-                      slotId,
-                      rentCost,
-                      startDate,
-                      endDate,
-                      canStep3,
-                    });
                     e.preventDefault();
                     e.stopPropagation();
                     if (isLoading) return;

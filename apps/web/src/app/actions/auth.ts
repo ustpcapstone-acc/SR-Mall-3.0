@@ -459,6 +459,39 @@ export async function getUsersPageAction(input: { page?: number; search?: string
   }
 }
 
+/** User Management: every account matching the list's search and group, for a spreadsheet. */
+export async function exportUsersAction(input: { search?: string; filter?: string } = {}) {
+  try {
+    await requireStaff("users");
+    const search = likeText(input.search);
+    const filter = String(input.filter ?? "ALL");
+    const rows = await prisma.user.findMany({
+      where: {
+        ...(filter === "BLACKLISTED" ? { isBlacklisted: true } : filter !== "ALL" ? { role: filter } : {}),
+        ...(search
+          ? {
+              OR: [
+                { name: { contains: search, mode: "insensitive" as const } },
+                { email: { contains: search, mode: "insensitive" as const } },
+              ],
+            }
+          : {}),
+      },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: 5000,
+      select: { name: true, email: true, role: true, isBlacklisted: true, createdAt: true },
+    });
+    return {
+      success: true as const,
+      data: rows.map((u) => ({ ...u, createdAt: u.createdAt.toISOString() })),
+    };
+  } catch (error) {
+    if (error instanceof AccessDenied) return { success: false as const, error: error.message };
+    console.error("[EXPORT_USERS_ERROR]:", error);
+    return { success: false as const, error: "Couldn't download the user list." };
+  }
+}
+
 export async function toggleUserBlacklistAction(
   userId: string,
   isBlacklisted: boolean,

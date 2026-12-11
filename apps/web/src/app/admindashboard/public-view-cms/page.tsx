@@ -327,7 +327,7 @@ export default function PublicViewCMSPage() {
       const res = await deleteLostAndFoundItem(id);
       if (res.success) {
         setLostAndFoundItems((prev) => prev.filter((i) => i.id !== id));
-        showToast("Item deleted successfully", "success");
+        showToast("Item deleted", "success");
       } else {
         showToast("Failed to delete item", "error");
       }
@@ -365,7 +365,7 @@ export default function PublicViewCMSPage() {
         setLostAndFoundItems(prev => [res.data, ...prev]);
         setIsLostFoundModalOpen(false);
         setLostFoundForm({ type: "FOUND", title: "", description: "", location: "", date: new Date().toISOString().split("T")[0], imageUrl: "" });
-        showToast("Item posted successfully!", "success");
+        showToast("Item posted", "success");
       } else {
         showToast(res.error || "Failed to post item", "error");
       }

@@ -5,6 +5,16 @@ import { addDays, addMonths, daysUntil, isOverdueBill } from "@/lib/leasing";
 import { phDayStart, toPHDateInput } from "@/lib/ph-date";
 import { prisma } from "@srmall/database";
 
+/** A bill's status in words for the activity list. */
+const BILL_WORDS: Record<string, string> = {
+  PAID: "paid",
+  PENDING: "waiting for payment",
+  OVERDUE: "overdue",
+  REVIEWING: "payment proof being checked",
+  REJECTED: "payment proof rejected",
+  VOID: "cancelled",
+};
+
 export async function getRecentActivity(limit = 10) {
   try {
     await requireStaffAny("dashboard");
@@ -43,8 +53,8 @@ export async function getRecentActivity(limit = 10) {
       activities.push({
         id: `inquiry-${inquiry.id}`,
         type: "booking",
-        title: "Booking Inquiry",
-        description: `${inquiry.eventType || "Event"} - ${inquiry.eventName || inquiry.name || "Special Exhibit"}`,
+        title: "Event booking request",
+        description: `${inquiry.eventType || "Event"}, ${inquiry.eventName || inquiry.name || "Special exhibit"}`,
         time: inquiry.createdAt,
         urgent: inquiry.status === "PENDING",
         status: inquiry.status,
@@ -58,8 +68,8 @@ export async function getRecentActivity(limit = 10) {
       activities.push({
         id: `invoice-${inv.id}`,
         type: "payment",
-        title: inv.status === "PAID" ? "Payment Received" : "Invoice Issued",
-        description: `${inv.tenant?.shopName || "Tenant"} - ₱${(inv.amount || 0).toLocaleString()} (${inv.status})`,
+        title: inv.status === "PAID" ? "Payment received" : "Bill sent",
+        description: `${inv.tenant?.shopName || "Tenant"}, ₱${(inv.amount || 0).toLocaleString()}, ${BILL_WORDS[inv.status] ?? String(inv.status).toLowerCase()}`,
         time: inv.createdAt,
         urgent: inv.status === "OVERDUE",
         status: inv.status,
@@ -73,8 +83,8 @@ export async function getRecentActivity(limit = 10) {
       activities.push({
         id: `promo-${promo.id}`,
         type: "promo",
-        title: promo.status === "PENDING" ? "Ad Approval Request" : "Active Campaign",
-        description: `${promo.tenant?.shopName || "Tenant"} - "${promo.title}"`,
+        title: promo.status === "PENDING" ? "Promo to review" : "Promo running",
+        description: `${promo.tenant?.shopName || "Tenant"}, "${promo.title}"`,
         time: promo.createdAt,
         urgent: promo.status === "PENDING",
         status: promo.status,
@@ -88,7 +98,7 @@ export async function getRecentActivity(limit = 10) {
       activities.push({
         id: `review-${review.id}`,
         type: "review",
-        title: "Customer Review",
+        title: "Customer review",
         description: `${review.user?.name || "Customer"} rated ${review.rating}★ ${review.tenant ? "for " + review.tenant.shopName : "for Mall Experience"}`,
         time: review.createdAt,
         urgent: review.rating <= 2,

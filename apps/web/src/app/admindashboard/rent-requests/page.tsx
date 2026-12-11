@@ -23,6 +23,7 @@ import {
   todayPH,
 } from "@/components/leasing/shared";
 import { ContractButton, ContractTermFields } from "@/components/leasing/contract-dialog";
+import { SearchField, Stat, StatRow } from "@/components/admin/page-kit";
 import { useFloors } from "@/lib/use-floors";
 import { useDraft } from "@/lib/drafts/use-draft";
 import { DraftNote } from "@/components/drafts/draft-note";
@@ -36,6 +37,7 @@ export default function RentRequestsPage() {
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("PENDING");
   const [openId, setOpenId] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
   const [version, setVersion] = useState(0);
   const reload = useCallback(() => setVersion((v) => v + 1), []);
 
@@ -59,7 +61,19 @@ export default function RentRequestsPage() {
     });
     return c;
   }, [rows]);
-  const visible = (rows ?? []).filter((r) => tab === "ALL" || r.status === tab);
+  const words = search.trim().toLowerCase();
+  const visible = (rows ?? []).filter(
+    (r) =>
+      (tab === "ALL" || r.status === tab) &&
+      (!words ||
+        [r.tenant.shopName, r.tenant.companyName, r.tenant.ownerName, r.tenant.ownerEmail, `unit ${r.unitId}`]
+          .some((v) => (v || "").toLowerCase().includes(words))),
+  );
+  // When the request waiting longest came in.
+  const oldest = useMemo(() => {
+    const waiting = (rows ?? []).filter((r) => r.status === "PENDING").map((r) => r.createdAt);
+    return waiting.length ? waiting.reduce((a, b) => (new Date(a) < new Date(b) ? a : b)) : null;
+  }, [rows]);
   const open = rows?.find((r) => r.id === openId) ?? null;
 
   return (
@@ -71,6 +85,24 @@ export default function RentRequestsPage() {
           the lease starts and a paid e-invoice is sent to the tenant.
         </p>
       </header>
+
+      {rows && (
+        <StatRow>
+          <Stat
+            label="Waiting for a decision"
+            value={counts.PENDING}
+            hint={oldest ? `Oldest sent ${formatPHDate(oldest)}` : "Nothing waiting"}
+            tone={counts.PENDING ? "warning" : "default"}
+            onClick={() => setTab("PENDING")}
+            active={tab === "PENDING"}
+          />
+          <Stat label="Approved" value={counts.APPROVED} hint="Leases started from a request" tone="success" onClick={() => setTab("APPROVED")} active={tab === "APPROVED"} />
+          <Stat label="Rejected" value={counts.REJECTED} onClick={() => setTab("REJECTED")} active={tab === "REJECTED"} />
+          <Stat label="All requests" value={counts.ALL} onClick={() => setTab("ALL")} active={tab === "ALL"} />
+        </StatRow>
+      )}
+
+      <SearchField value={search} onChange={setSearch} placeholder="Search shop, owner, email or unit" />
 
       <Tabs
         value={tab}
@@ -91,7 +123,7 @@ export default function RentRequestsPage() {
         </div>
       ) : visible.length === 0 ? (
         <p className="rounded-xl border border-kumo-line bg-kumo-base p-8 text-center text-sm text-kumo-subtle">
-          {tab === "PENDING" ? "No requests waiting for a decision." : "Nothing here yet."}
+          {words ? "No requests match your search." : tab === "PENDING" ? "No requests waiting for a decision." : "Nothing here yet."}
         </p>
       ) : (
         <div className="overflow-x-auto rounded-xl border border-kumo-line bg-kumo-base">

@@ -45,11 +45,13 @@ import {
 import { toast } from "sonner";
 import { useDraft } from "@/lib/drafts/use-draft";
 import { DraftNote } from "@/components/drafts/draft-note";
+import { SavedReplies } from "@/components/admin/saved-replies";
 import { isOffline } from "@/lib/drafts/online";
 
-const FILTER_TABS = ["All", "Tenant Messages", "Customer Chat Messages", "Unread"] as const;
+const FILTER_TABS = ["All", "Unanswered", "Tenant Messages", "Customer Chat Messages", "Unread"] as const;
 const FILTER_ITEMS: Record<string, string> = {
   All: "All conversations",
+  Unanswered: "Waiting for a reply",
   "Tenant Messages": "Tenant messages",
   "Customer Chat Messages": "Customer messages",
   Unread: "Unread",
@@ -569,6 +571,15 @@ function MessengerHubContent() {
 
 
 
+  /** The last message came from the tenant or customer, so the office owes a reply. */
+  const isWaiting = (c: any) => {
+    const last = c.messages?.[0];
+    if (!last) return false;
+    const sender = last.senderId === c.user?.id ? c.user : last.senderId === c.target?.id ? c.target : null;
+    return !!sender && sender.role !== "ADMIN";
+  };
+  const waitingChats = conversations.filter(isWaiting).length;
+
   // Filter conversations
   const filteredChats = conversations
     .filter((c) => {
@@ -599,6 +610,7 @@ function MessengerHubContent() {
       if (filter === "Tenant Messages") return isTenant;
       if (filter === "Customer Chat Messages") return !isTenant;
       if (filter === "Unread") return (c.unreadCount || 0) > 0 && c.id !== activeChatId;
+      if (filter === "Unanswered") return isWaiting(c);
       return true;
     })
     .sort(
@@ -649,6 +661,14 @@ function MessengerHubContent() {
             <p className="px-1 text-xs text-kumo-subtle">
               {filteredChats.length} conversation{filteredChats.length === 1 ? "" : "s"}
               {unreadChats > 0 && `, ${unreadChats} unread`}
+              {waitingChats > 0 && filter !== "Unanswered" && (
+                <>
+                  {", "}
+                  <button type="button" onClick={() => setFilter("Unanswered")} className="cursor-pointer font-medium text-kumo-warning hover:underline">
+                    {waitingChats} waiting for a reply
+                  </button>
+                </>
+              )}
             </p>
           </div>
 
@@ -850,6 +870,7 @@ function MessengerHubContent() {
                   </div>
                 )}
                 <DraftNote draft={draft} className="mb-2 text-xs" />
+                {!block.blockedByMe && <SavedReplies current={replyText} onPick={setReplyText} />}
                 <form onSubmit={handleSendReply} className="flex items-center gap-2">
                   <input
                     key={fileInputKey}

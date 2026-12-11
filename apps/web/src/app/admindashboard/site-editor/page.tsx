@@ -53,7 +53,7 @@ export default function SiteEditorPage() {
     setSaving(true);
     const res = await updateSiteConfig(config);
     if (res.success) {
-      alert("Global Site Configuration synced successfully! Changes are live.");
+      alert("Site settings saved. The changes are live.");
     } else {
       alert("Sync Failed. Please try again.");
     }

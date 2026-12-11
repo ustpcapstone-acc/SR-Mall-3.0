@@ -42,9 +42,12 @@ const CHOICES = [
 
 export function RecordPaymentGuide({
   onShowTenants,
+  onUnpaidBill,
 }: {
   /** On Tenant Monitoring itself: filter the list instead of navigating. */
   onShowTenants?: (onlyVerifying: boolean) => void;
+  /** On Payments itself: bills are paid from the list on that page. */
+  onUnpaidBill?: () => void;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -56,7 +59,8 @@ export function RecordPaymentGuide({
 
   const go = (c: (typeof CHOICES)[number]) => {
     setOpen(false);
-    if (onShowTenants && (c.key === "bill" || c.key === "slip")) onShowTenants(c.key === "slip");
+    if (onUnpaidBill && (c.key === "bill" || c.key === "slip")) onUnpaidBill();
+    else if (onShowTenants && (c.key === "bill" || c.key === "slip")) onShowTenants(c.key === "slip");
     else router.push(c.href);
   };
 
@@ -78,7 +82,13 @@ export function RecordPaymentGuide({
                 >
                   <span>
                     <span className="block text-sm font-semibold text-kumo-default">{c.title}</span>
-                    <span className="mt-0.5 block text-sm text-kumo-subtle">{c.how}</span>
+                    <span className="mt-0.5 block text-sm text-kumo-subtle">
+                      {onUnpaidBill && c.key === "bill"
+                        ? "Find it under Unpaid bills on this page and press Record payment."
+                        : onUnpaidBill && c.key === "slip"
+                          ? "Under Unpaid bills, choose Proof sent and press Check and approve."
+                          : c.how}
+                    </span>
                   </span>
                   <ArrowRight size={16} className="shrink-0 text-kumo-subtle" aria-hidden />
                 </button>

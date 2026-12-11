@@ -4,19 +4,19 @@ import { useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
 import { Button, Loader } from "@cloudflare/kumo";
-import { AdminPage, EmptyNote, Panel, Person, Stat, StatRow } from "@/components/admin/page-kit";
+import { AdminPage, EmptyNote, Panel, Stat, StatRow } from "@/components/admin/page-kit";
+import { BillSummary, UnpaidBills, type BillMode } from "@/components/admin/unpaid-bills";
 import { BillReasonDialog } from "@/components/admin/bill-controls";
 import { BillsToReview } from "@/components/admin/bills-to-review";
 import { CollectionReportPanel } from "@/components/admin/collection-report";
 import { RecordCashPaymentModal } from "@/components/admin/record-cash-payment-modal";
 import { RecordPaymentGuide } from "@/components/admin/record-payment-guide";
 import { getPaymentOverviewAction, type PaymentRecord } from "@/app/actions/payment-schedule";
-import { isAdvanceBill } from "@/lib/rent-bills";
 import { peso } from "@/lib/leasing";
-import { formatPHDate, toPHDateInput } from "@/lib/ph-date";
+import { formatPHDate } from "@/lib/ph-date";
 import { useServerData } from "@/lib/use-server-page";
 
-type Task = { mode: "record" | "approve" | "reject" | "cancel"; bill: PaymentRecord };
+type Task = { mode: BillMode; bill: PaymentRecord };
 
 const DONE = {
   record: "Payment recorded",
@@ -26,10 +26,6 @@ const DONE = {
 } as const;
 
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-
-/** Whole Philippine days since the due day. */
-const daysLate = (dueDate: string) =>
-  Math.round((Date.parse(toPHDateInput(new Date())) - Date.parse(toPHDateInput(dueDate))) / 86400000);
 
 /** What the dialogs need to know about a bill. */
 const billOf = (r: PaymentRecord) => ({
@@ -67,10 +63,10 @@ export default function PaymentsPage() {
   return (
     <AdminPage
       title="Payments"
-      description="Payment proofs to check, overdue bills and the money collected."
+      description="Payment proofs to check, every unpaid bill and the money collected."
       actions={
         <>
-          <RecordPaymentGuide />
+          <RecordPaymentGuide onUnpaidBill={() => document.getElementById("unpaid-bills")?.scrollIntoView({ behavior: "smooth" })} />
           <Link
             href="/admindashboard/tenant-monitoring?tab=history"
             className="inline-flex h-9 items-center rounded-lg border border-kumo-line px-3 text-sm font-medium text-kumo-default hover:bg-kumo-tint"
@@ -103,72 +99,40 @@ export default function PaymentsPage() {
 
           <BillsToReview version={version} onSent={refresh} />
 
-          <div className="grid items-start gap-6 xl:grid-cols-2">
-            <Panel
-              flush
-              title="Payment proofs to check"
-              description={
-                data.slips.count > data.slips.rows.length ? `Showing the oldest ${data.slips.rows.length} of ${data.slips.count}` : "Oldest first"
-              }
-            >
-              {data.slips.rows.length === 0 ? (
-                <EmptyNote title="No proofs waiting">New payment proofs from tenants appear here.</EmptyNote>
-              ) : (
-                <ul className="divide-y divide-kumo-line">
-                  {data.slips.rows.map((r) => (
-                    <li key={r.id} className="space-y-3 p-4 sm:px-5">
-                      <BillSummary bill={r} detail={`Due ${formatPHDate(r.dueDate)}`} />
-                      <div className="flex flex-wrap items-center justify-end gap-2">
-                        {r.slipUrl && (
-                          <a href={r.slipUrl} target="_blank" rel="noopener noreferrer" className="mr-auto text-sm font-medium text-kumo-link hover:underline">
-                            View proof
-                          </a>
-                        )}
-                        <Button size="sm" variant="secondary-destructive" onClick={() => setTask({ mode: "reject", bill: r })}>
-                          Reject
-                        </Button>
-                        <Button size="sm" variant="primary" onClick={() => setTask({ mode: "approve", bill: r })}>
-                          Check and approve
-                        </Button>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </Panel>
+          <Panel
+            flush
+            title="Payment proofs to check"
+            description={
+              data.slips.count > data.slips.rows.length ? `Showing the oldest ${data.slips.rows.length} of ${data.slips.count}` : "Oldest first"
+            }
+          >
+            {data.slips.rows.length === 0 ? (
+              <EmptyNote title="No proofs waiting">New payment proofs from tenants appear here.</EmptyNote>
+            ) : (
+              <ul className="divide-y divide-kumo-line">
+                {data.slips.rows.map((r) => (
+                  <li key={r.id} className="space-y-3 p-4 sm:px-5">
+                    <BillSummary bill={r} detail={`Due ${formatPHDate(r.dueDate)}`} />
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      {r.slipUrl && (
+                        <a href={r.slipUrl} target="_blank" rel="noopener noreferrer" className="mr-auto text-sm font-medium text-kumo-link hover:underline">
+                          View proof
+                        </a>
+                      )}
+                      <Button size="sm" variant="secondary-destructive" onClick={() => setTask({ mode: "reject", bill: r })}>
+                        Reject
+                      </Button>
+                      <Button size="sm" variant="primary" onClick={() => setTask({ mode: "approve", bill: r })}>
+                        Check and approve
+                      </Button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Panel>
 
-            <Panel
-              flush
-              title="Overdue bills"
-              description={
-                data.overdue.count > data.overdue.rows.length
-                  ? `Showing the oldest ${data.overdue.rows.length} of ${data.overdue.count}`
-                  : "Longest overdue first"
-              }
-            >
-              {data.overdue.rows.length === 0 ? (
-                <EmptyNote title="No overdue bills">Every bill past its due date is paid or being checked.</EmptyNote>
-              ) : (
-                <ul className="divide-y divide-kumo-line">
-                  {data.overdue.rows.map((r) => (
-                    <li key={r.id} className="space-y-3 p-4 sm:px-5">
-                      <BillSummary bill={r} detail={`${count(daysLate(r.dueDate), "day")} late, due ${formatPHDate(r.dueDate)}`} late />
-                      <div className="flex justify-end gap-2">
-                        {r.rentBill && (
-                          <Button size="sm" variant="secondary" onClick={() => setTask({ mode: "cancel", bill: r })}>
-                            Cancel bill
-                          </Button>
-                        )}
-                        <Button size="sm" variant="primary" onClick={() => setTask({ mode: "record", bill: r })}>
-                          Record payment
-                        </Button>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </Panel>
-          </div>
+          <UnpaidBills version={version} onAction={(mode, bill) => setTask({ mode, bill })} />
         </>
       )}
 
@@ -194,23 +158,5 @@ export default function PaymentsPage() {
         />
       )}
     </AdminPage>
-  );
-}
-
-function BillSummary({ bill, detail, late }: { bill: PaymentRecord; detail: string; late?: boolean }) {
-  return (
-    <div className="flex flex-wrap items-start justify-between gap-3">
-      {isAdvanceBill(bill) && <p className="w-full text-sm font-medium text-kumo-default">{bill.description}</p>}
-      <Person
-        square
-        name={bill.shopName || "New shop"}
-        detail={`${bill.unitId ? `Unit ${bill.unitId}, ` : ""}${bill.invoiceNumber}, ${bill.month}`}
-        image={bill.logoUrl}
-      />
-      <div className="ml-auto text-right">
-        <p className="text-sm font-semibold tabular-nums text-kumo-default">{peso(bill.amount)}</p>
-        <p className={late ? "text-sm font-medium text-kumo-danger" : "text-sm text-kumo-subtle"}>{detail}</p>
-      </div>
-    </div>
   );
 }

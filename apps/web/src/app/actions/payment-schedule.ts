@@ -175,12 +175,55 @@ const toRecord = (r: RawPayment): PaymentRecord => ({
   periodEnd: r.periodEnd ? new Date(r.periodEnd).toISOString() : null,
 });
 
-/** How many bills the home screen lists in each queue. */
+const TODAY_PH = `(now() AT TIME ZONE 'Asia/Manila')::date`;
+
+/** Bills still owed, by where they stand. A rejected proof leaves its bill owed. */
+const UNPAID = {
+  ALL: `"state" IN ('DUE', 'OVERDUE', 'REJECTED', 'VERIFYING')`,
+  OVERDUE: `("state" = 'OVERDUE' OR ("state" = 'REJECTED' AND ${inPH('"dueDate"')}::date < ${TODAY_PH}))`,
+  UPCOMING: `("state" = 'DUE' OR ("state" = 'REJECTED' AND ${inPH('"dueDate"')}::date >= ${TODAY_PH}))`,
+  VERIFYING: `"state" = 'VERIFYING'`,
+};
+
+export type UnpaidFilter = keyof typeof UNPAID;
+
+/** Admin: one page of the bills still owed, the earliest due date first. */
+export async function getUnpaidBillsAction(input: { search?: string; filter?: string; page?: number } = {}) {
+  try {
+    await requireStaffAny(...PAYMENT_STAFF);
+    const wanted = String(input?.filter ?? "ALL");
+    const filter: UnpaidFilter = Object.hasOwn(UNPAID, wanted) ? (wanted as UnpaidFilter) : "ALL";
+    const search = likeText(input?.search);
+    const params: unknown[] = search ? [`%${search}%`] : [];
+    const found = search ? `("shopName" ILIKE $1 OR "invoiceNumber" ILIKE $1 OR "unitId" ILIKE $1 OR "referenceNo" ILIKE $1)` : "TRUE";
+
+    const columns = Object.entries(UNPAID)
+      .map(([name, when]) => `COUNT(*) FILTER (WHERE ${when})::int AS "${name}"`)
+      .join(", ");
+    const [totals] = await prisma.$queryRawUnsafe<(Record<UnpaidFilter, number> & { amount: number })[]>(
+      `${PAYMENTS_SQL} SELECT ${columns}, COALESCE(SUM("amount") FILTER (WHERE ${UNPAID[filter]}), 0)::float AS "amount" FROM d WHERE ${found}`,
+      ...params,
+    );
+    const { amount, ...counts } = totals;
+    const total = counts[filter];
+    const page = clampPage(input?.page, total);
+    const rows = await prisma.$queryRawUnsafe<RawPayment[]>(
+      `${PAYMENTS_SQL} SELECT * FROM d WHERE ${found} AND ${UNPAID[filter]} ORDER BY "dueDate", "id" LIMIT ${PAGE_SIZE} OFFSET ${(page - 1) * PAGE_SIZE}`,
+      ...params,
+    );
+    return { success: true as const, data: { rows: rows.map(toRecord), counts, total, amount, page } };
+  } catch (error) {
+    console.error("[UNPAID_BILLS_ERROR]:", error);
+    return { success: false as const, error: "Couldn't load the unpaid bills." };
+  }
+}
+
+/** How many payment proofs the home screen lists. */
 const QUEUE_SIZE = 20;
 
 export type PaymentOverview = {
   slips: { count: number; amount: number; rows: PaymentRecord[] };
-  overdue: { count: number; amount: number; rows: PaymentRecord[] };
+  overdue: { count: number; amount: number };
   today: { count: number; amount: number };
   month: { count: number; amount: number };
 };
@@ -192,8 +235,7 @@ export async function getPaymentOverviewAction() {
     const now = `(now() AT TIME ZONE 'Asia/Manila')`;
     const groups = {
       slips: `"state" = 'VERIFYING'`,
-      // A rejected bill past its due day is still owed.
-      overdue: `("state" = 'OVERDUE' OR ("state" = 'REJECTED' AND ${inPH('"dueDate"')}::date < ${now}::date))`,
+      overdue: UNPAID.OVERDUE,
       today: `"state" = 'PAID' AND ${inPH('"paidAt"')}::date = ${now}::date`,
       month: `"state" = 'PAID' AND to_char(${inPH('"paidAt"')}, 'YYYY-MM') = to_char(${now}, 'YYYY-MM')`,
     };
@@ -203,17 +245,14 @@ export async function getPaymentOverviewAction() {
           `COUNT(*) FILTER (WHERE ${when})::int AS "${name}Count", COALESCE(SUM("amount") FILTER (WHERE ${when}), 0)::float AS "${name}Amount"`,
       )
       .join(", ");
-    // The longest waiting first: proofs by when they were sent, bills by due day.
-    const queue = (when: string, oldest: string) =>
-      prisma.$queryRawUnsafe<RawPayment[]>(`${PAYMENTS_SQL} SELECT * FROM d WHERE ${when} ORDER BY "${oldest}", "id" LIMIT ${QUEUE_SIZE}`);
-    const [[t], slips, overdue] = await Promise.all([
+    const [[t], slips] = await Promise.all([
       prisma.$queryRawUnsafe<Record<string, number>[]>(`${PAYMENTS_SQL} SELECT ${columns} FROM d`),
-      queue(groups.slips, "changedAt"),
-      queue(groups.overdue, "dueDate"),
+      // The proof waiting longest comes first.
+      prisma.$queryRawUnsafe<RawPayment[]>(`${PAYMENTS_SQL} SELECT * FROM d WHERE ${groups.slips} ORDER BY "changedAt", "id" LIMIT ${QUEUE_SIZE}`),
     ]);
     const data: PaymentOverview = {
       slips: { count: t.slipsCount, amount: t.slipsAmount, rows: slips.map(toRecord) },
-      overdue: { count: t.overdueCount, amount: t.overdueAmount, rows: overdue.map(toRecord) },
+      overdue: { count: t.overdueCount, amount: t.overdueAmount },
       today: { count: t.todayCount, amount: t.todayAmount },
       month: { count: t.monthCount, amount: t.monthAmount },
     };

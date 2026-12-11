@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowUpRight, Sparkles } from "lucide-react";
 import type { DigitalStorefront } from "@/types/storefront";
+import { optimizedImage, realPicture } from "@/lib/media";
+import { hasAssignedUnit } from "@/lib/products";
 
 type Promo = { id: string; title: string; tenantId?: string; tenant?: { id?: string; shopName?: string | null; user?: { name?: string | null } | null } | null };
 
@@ -67,6 +69,38 @@ function useMarquee(direction: 1 | -1, itemCount: number) {
   return ref;
 }
 
+const CARD_W = 280;
+
+/** The shop card that follows the pointer over a shop name (mouse and pen only). */
+function HoverCard({ shop, at }: { shop: DigitalStorefront; at: { x: number; y: number } }) {
+  const photo = realPicture(shop.gallery_urls?.[0]) ?? realPicture(shop.logo_url);
+  // Beside the pointer, flipped to the left near the right edge.
+  const left = at.x + 24 + CARD_W > window.innerWidth ? at.x - 24 - CARD_W : at.x + 24;
+  // Below the fixed top bar.
+  const top = Math.min(Math.max(at.y - 120, 84), window.innerHeight - 280);
+  return (
+    <div
+      aria-hidden
+      className="pointer-events-none fixed z-40 overflow-hidden rounded-2xl border border-kumo-line bg-kumo-base shadow-2xl"
+      style={{ left, top, width: CARD_W, transform: "rotate(-3deg)" }}
+    >
+      <div className="aspect-16/10 bg-kumo-recessed">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={photo ? optimizedImage(photo, 600) : LOGO} alt="" className="h-full w-full object-cover" />
+      </div>
+      <div className="space-y-0.5 p-4">
+        <p className="truncate font-semibold text-kumo-default">{shop.shop_name}</p>
+        <p className="truncate text-sm text-kumo-subtle">
+          {[shop.category, hasAssignedUnit(shop.unit_id) ? `Unit ${shop.unit_id}` : "Opening soon"].filter(Boolean).join(" · ")}
+        </p>
+        <p className={shop.is_open ? "text-sm font-medium text-kumo-success" : "text-sm text-kumo-subtle"}>
+          {shop.is_open ? "Open now" : "Closed"}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 /** Repeat a list until it is long enough to fill a wide screen, then double it for a seamless loop. */
 function loopItems<T>(items: T[], minCount: number) {
   if (!items.length) return [];
@@ -99,6 +133,11 @@ export function ShopsMarquee({ shops, promos }: { shops: DigitalStorefront[]; pr
   ];
 
   const shopRow = useMarquee(1, shopNames.length);
+  const [hover, setHover] = useState<{ shop: DigitalStorefront; x: number; y: number } | null>(null);
+  const canHover = useRef(false);
+  useEffect(() => {
+    canHover.current = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+  }, []);
   const bandRow = useMarquee(-1, band.length);
 
   if (!shopNames.length) return null;
@@ -130,6 +169,9 @@ export function ShopsMarquee({ shops, promos }: { shops: DigitalStorefront[]; pr
                 href={`/shop/${s.id}`}
                 tabIndex={copy ? -1 : undefined}
                 aria-hidden={copy || undefined}
+                onMouseMove={(e) => canHover.current && setHover({ shop: s, x: e.clientX, y: e.clientY })}
+                onMouseLeave={() => setHover(null)}
+                onClick={() => setHover(null)}
                 className="group flex items-center gap-[0.3em] px-[0.3em] text-[clamp(3rem,10vw,9rem)] leading-[1.1]"
               >
                 <span className="font-display font-semibold whitespace-nowrap text-white dark:text-zinc-950 transition-colors duration-300 [paint-order:stroke_fill] [-webkit-text-stroke:3px_var(--color-charcoal)] dark:[-webkit-text-stroke:3px_#ffffff] group-hover:text-primary group-hover:[-webkit-text-stroke-color:var(--color-primary)]">
@@ -145,6 +187,8 @@ export function ShopsMarquee({ shops, promos }: { shops: DigitalStorefront[]; pr
           })}
         </div>
       </div>
+
+      {hover && <HoverCard shop={hover.shop} at={hover} />}
 
       {bandLoop.length > 0 && (
         <div className="bg-primary py-3 text-white">

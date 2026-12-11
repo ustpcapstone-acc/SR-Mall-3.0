@@ -152,13 +152,7 @@ export default function AdminDashboard() {
         </>
       }
     >
-      {/* Needs attention comes first: it is the work waiting for today. */}
-      <Panel title="Needs your attention" description="Queues waiting on an admin decision" flush>
-        <AttentionList attention={attention} todo={todo} />
-      </Panel>
-
-      <TenantSpacesPanel />
-
+      {/* The numbers at a glance, then the work waiting for today. */}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         <Stat
           label="Collected this month"
@@ -205,6 +199,10 @@ export default function AdminDashboard() {
         />
       </div>
 
+      <Panel title="Needs your attention" description="Queues waiting on an admin decision" flush>
+        <AttentionList attention={attention} todo={todo} />
+      </Panel>
+
       <div className="grid items-start gap-6 lg:grid-cols-3">
         <Panel
           className="lg:col-span-2"
@@ -233,8 +231,6 @@ export default function AdminDashboard() {
           <OccupancyDonut occupancy={occupancy} rate={occupancyRate} />
         </Panel>
       </div>
-
-      <DashboardAnalytics />
 
       <div className="grid items-start gap-6 lg:grid-cols-3">
         <Panel
@@ -309,6 +305,8 @@ export default function AdminDashboard() {
         </Panel>
       </div>
 
+      <DashboardAnalytics />
+
       <div className="grid items-start gap-6 lg:grid-cols-3">
         <Panel
           title="Recent activity"
@@ -356,6 +354,8 @@ export default function AdminDashboard() {
           )}
         </Panel>
       </div>
+
+      <TenantSpacesPanel />
 
       {payingInvoice && (
         <RecordCashPaymentModal

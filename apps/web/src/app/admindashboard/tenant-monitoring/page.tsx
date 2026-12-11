@@ -10,14 +10,16 @@ import {
   CaretUpDown,
   ChatCircle,
   DownloadSimple,
+  EnvelopeSimple,
   FileText,
   ListDashes,
+  Phone,
   Receipt,
   SquaresFour,
   Trash,
   UserPlus,
 } from "@phosphor-icons/react";
-import { AdminDialog, AdminPage, EmptyNote, Panel, Person, SearchField, Stat, StatRow, PageTabs } from "@/components/admin/page-kit";
+import { AdminDialog, AdminPage, EmptyNote, Panel, Person, SearchField, Stat, PageTabs } from "@/components/admin/page-kit";
 import { useAuth } from "@/app/providers";
 import { CheckCircle, Edit, RefreshCw, X, AlertTriangle } from "lucide-react";
 import { formatPHDate } from "@/lib/ph-date";
@@ -50,7 +52,7 @@ import {
   generateTenantPDF,
   generatePaymentHistoryPDF,
 } from "@/utils/report-generator";
-import { isOverdueBill, reportStatus } from "@/lib/leasing";
+import { addDays, isOverdueBill, reportStatus } from "@/lib/leasing";
 import { MONTH_NAMES, type ReportFilter } from "@/lib/tenant-report";
 // Dynamic import used in handler to prevent SSR issues
 import { getAreaSlots } from "@/app/actions/space-slot";
@@ -83,7 +85,12 @@ interface Tenant {
     id: string;
     email: string;
     name: string;
+    phone?: string | null;
   };
+  /** Business phone, registered name and address from the application. */
+  phone?: string | null;
+  companyName?: string | null;
+  businessAddress?: string | null;
   /** The application is on a customer account, which changes role only on approval. */
   customerAccount?: boolean;
   category?: string;
@@ -94,6 +101,8 @@ interface Tenant {
   rentSource: "lease" | "listed" | "none";
   contractStart?: string;
   contractEnd?: string;
+  /** The first lease whose contract ends within LEASE_SOON_DAYS (or already ended). */
+  leaseEnding?: { unitId: string; lastDay: string; days: number } | null;
   rentCost?: number;
   paymentStatus?: string;
   /** A deposit slip is waiting to be checked, even if another bill is overdue. */
@@ -147,6 +156,37 @@ const PAGE_SIZES: Record<string, string> = { "8": "8", "12": "12", "24": "24", "
 const YEARS: Record<string, string> = Object.fromEntries([2024, 2025, 2026, 2027, 2028].map((y) => [String(y), String(y)]));
 
 const UNASSIGNED_UNIT = "PENDING_ASSIGNMENT";
+
+/** A contract ending within this many days counts as ending soon. */
+const LEASE_SOON_DAYS = 30;
+
+/** The lease whose contract runs out first, if that is within LEASE_SOON_DAYS. */
+function leaseEndingOf(leases: { unitId: string; contracts?: { endDate: string | Date }[] }[]) {
+  const today = new Date(toPHDay(new Date()));
+  const ends = leases
+    .map((l) => {
+      // A contract's endDate is the day after its last day; the newest one counts.
+      const last = (l.contracts ?? []).reduce<Date | null>((max, c) => {
+        const end = addDays(c.endDate, -1);
+        return !max || end > max ? end : max;
+      }, null);
+      if (!last) return null;
+      const days = Math.round((new Date(toPHDay(last)).getTime() - today.getTime()) / 86400000);
+      return { unitId: l.unitId, lastDay: last.toISOString(), days };
+    })
+    .filter((e): e is { unitId: string; lastDay: string; days: number } => !!e && e.days <= LEASE_SOON_DAYS)
+    .sort((a, b) => a.days - b.days);
+  return ends[0] ?? null;
+}
+
+/** A moment's calendar day in the Philippines, as YYYY-MM-DD. */
+const toPHDay = (d: Date) => new Date(d.getTime() + 8 * 3600000).toISOString().slice(0, 10);
+
+function endingText(e: { days: number; lastDay: string }) {
+  if (e.days < 0) return `Contract ended ${formatPHDate(e.lastDay)}`;
+  if (e.days === 0) return "Contract ends today";
+  return `Contract ends in ${e.days} day${e.days === 1 ? "" : "s"}, ${formatPHDate(e.lastDay)}`;
+}
 
 type Timeframe = "daily" | "weekly" | "monthly" | "yearly";
 
@@ -262,6 +302,8 @@ export default function TenantMonitoring() {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [paymentFilter, setPaymentFilter] = useState<string>("all");
+  /** Only tenants with a lease ending soon. */
+  const [endingOnly, setEndingOnly] = useState(false);
   // The dashboard's "Deposit slips to verify" shortcut opens the filtered list.
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("payment") === "verifying") {
@@ -394,6 +436,7 @@ export default function TenantMonitoring() {
               rentSource: rent.source,
               contractStart: rent.startDate ? formatPHDate(rent.startDate) : undefined,
               contractEnd: rent.paidThrough ? formatPHDate(rent.paidThrough) : undefined,
+              leaseEnding: leaseEndingOf(item.leases ?? []),
               description: item.description || "No store description provided.",
               rentCost: rent.monthlyRent,
               paymentStatus,
@@ -422,15 +465,10 @@ export default function TenantMonitoring() {
           overdue: enhancedTenants.filter(
             (tenant: Tenant) => tenant.paymentStatus === "🔴 Overdue",
           ).length,
-          paidTenants: enhancedTenants.filter((tenant: Tenant) => {
-            const tInvoices = invoicesResult.filter(
-              (inv: any) => inv.tenantId === tenant.id,
-            );
-            return (
-              tInvoices.some((inv: any) => inv.status === "PAID") ||
-              (tenant.paymentStatus === "🟢 Cleared" && tenant.status === "ACTIVE")
-            );
-          }).length,
+          // Same tenants the Cleared filter shows.
+          paidTenants: enhancedTenants.filter(
+            (tenant: Tenant) => tenant.paymentStatus === CLEARED && tenant.status !== "PAST" && tenant.status !== "REJECTED",
+          ).length,
           totalRevenue: enhancedTenants.reduce(
             (sum: number, tenant: Tenant) => sum + (tenant.rentCost || 0),
             0,
@@ -443,11 +481,11 @@ export default function TenantMonitoring() {
             .reduce((sum: number, inv: any) => sum + inv.amount, 0),
         });
       } else {
-        setToast({ msg: "Failed to load tenants", type: "error" });
+        setToast({ msg: "Couldn't load the tenants. Try again.", type: "error" });
       }
     } catch (error) {
       console.error("Error loading tenants:", error);
-      setToast({ msg: "Error loading tenants", type: "error" });
+      setToast({ msg: "Couldn't load the tenants. Check your connection.", type: "error" });
     } finally {
       loadInFlightRef.current = false;
       if (!silent) setLoading(false);
@@ -483,14 +521,14 @@ export default function TenantMonitoring() {
   };
 
   const handleRegistrationSuccess = (shopName: string, slotId: string) => {
-    setToast({ msg: `✓ ${shopName} registered successfully`, type: "success" });
+    setToast({ msg: `${shopName} was added`, type: "success" });
     loadTenants();
     setTimeout(() => setToast(null), 5000);
   };
 
   const handleApproveTenant = async (tenantId: string) => {
     if (!selectedUnitForApproval) {
-      setToast({ msg: "Please select a Unit ID to assign", type: "error" });
+      setToast({ msg: "Choose a unit to assign first.", type: "error" });
       return;
     }
 
@@ -502,17 +540,17 @@ export default function TenantMonitoring() {
       );
       if (result.success) {
         setToast({
-          msg: "✓ Merchant approved! User role changed to TENANT",
+          msg: "Application approved. The account is now a tenant account.",
           type: "success",
         });
         setSelectedTenant(null);
         setSelectedUnitForApproval("");
         loadTenants();
       } else {
-        setToast({ msg: result.error || "Failed to approve", type: "error" });
+        setToast({ msg: result.error || "Couldn't approve the application.", type: "error" });
       }
     } catch (error) {
-      setToast({ msg: "Error approving merchant", type: "error" });
+      setToast({ msg: "Couldn't approve the application. Check your connection.", type: "error" });
     } finally {
       setIsApproving(null);
     }
@@ -560,12 +598,12 @@ export default function TenantMonitoring() {
       if (!res) return;
       if (res.success) {
         editDraft.clear();
-        setToast({ msg: "Tenant updated successfully!", type: "success" });
+        setToast({ msg: "Tenant details saved", type: "success" });
         setIsEditModalOpen(false);
         setSelectedTenant(null);
         loadTenants();
       } else {
-        setToast({ msg: res.error || "Failed to update", type: "error" });
+        setToast({ msg: res.error || "Couldn't save the changes.", type: "error" });
       }
     } catch (e: any) {
       setToast({ msg: "Error: " + e.message, type: "error" });
@@ -600,7 +638,7 @@ export default function TenantMonitoring() {
       const result = await deleteTenantAction(tenantToDelete.id, adminUser?.id);
       if (result.success) {
         setToast({
-          msg: `✓ ${tenantToDelete.shopName} deleted successfully`,
+          msg: `${tenantToDelete.shopName} was deleted`,
           type: "success",
         });
         setTenantToDelete(null);
@@ -609,13 +647,13 @@ export default function TenantMonitoring() {
         loadAvailableSlots();
       } else {
         setToast({
-          msg: result.error || "Failed to delete tenant",
+          msg: result.error || "Couldn't delete the tenant.",
           type: "error",
         });
       }
     } catch (error: any) {
       setToast({
-        msg: error.message || "Error deleting tenant",
+        msg: error.message || "Couldn't delete the tenant.",
         type: "error",
       });
     } finally {
@@ -636,10 +674,10 @@ export default function TenantMonitoring() {
         startDate: formatPHDate(lease.startDate),
         endDate: formatPHDate(lease.endDate),
       });
-      setToast({ msg: "✓ Voucher downloaded", type: "success" });
+      setToast({ msg: "Voucher downloaded", type: "success" });
     } catch (e: any) {
       console.error("Voucher download error:", e);
-      setToast({ msg: "Could not generate voucher PDF", type: "error" });
+      setToast({ msg: "Couldn't create the voucher PDF.", type: "error" });
     } finally {
       setGeneratingDoc(null);
     }
@@ -649,10 +687,10 @@ export default function TenantMonitoring() {
     try {
       setGeneratingDoc(`receipt-${inv.id}`);
       await generateTenantReceiptPDF(inv, tenant);
-      setToast({ msg: "✓ Official receipt downloaded", type: "success" });
+      setToast({ msg: "Official receipt downloaded", type: "success" });
     } catch (e: any) {
       console.error("Receipt download error:", e);
-      setToast({ msg: "Could not generate receipt PDF", type: "error" });
+      setToast({ msg: "Couldn't create the receipt PDF.", type: "error" });
     } finally {
       setGeneratingDoc(null);
     }
@@ -682,10 +720,10 @@ export default function TenantMonitoring() {
             status: reportStatus(i.status, i.dueDate),
           })),
       );
-      setToast({ msg: "✓ Payment history report downloaded", type: "success" });
+      setToast({ msg: "Payment history downloaded", type: "success" });
     } catch (e: any) {
       console.error("Payment report error:", e);
-      setToast({ msg: "Could not generate the payment history report", type: "error" });
+      setToast({ msg: "Couldn't create the payment history report.", type: "error" });
     } finally {
       setGeneratingDoc(null);
     }
@@ -697,10 +735,10 @@ export default function TenantMonitoring() {
       const result = await getTenantReportDataAction({ tenantId: tenant.id });
       if (!result.success) throw new Error(result.error);
       await generateTenantPDF(result.data);
-      setToast({ msg: "✓ Tenant report downloaded", type: "success" });
+      setToast({ msg: "Tenant report downloaded", type: "success" });
     } catch (e: any) {
       console.error("Report download error:", e);
-      setToast({ msg: "Could not generate tenant report PDF", type: "error" });
+      setToast({ msg: "Couldn't create the tenant report PDF.", type: "error" });
     } finally {
       setGeneratingDoc(null);
     }
@@ -727,18 +765,18 @@ export default function TenantMonitoring() {
     if (!selectedTenant) return;
 
     if (billFormData.amount <= 0) {
-      setToast({ msg: "Invalid amount", type: "error" });
+      setToast({ msg: "Enter a valid amount.", type: "error" });
       return;
     }
 
     const dueDate = new Date(billFormData.dueDate);
     if (isNaN(dueDate.getTime())) {
-      setToast({ msg: "Invalid date format", type: "error" });
+      setToast({ msg: "Enter a valid due date.", type: "error" });
       return;
     }
 
     setSaving(true);
-    setToast({ msg: "Posting monthly bill...", type: "success" });
+    setToast({ msg: "Posting the bill…", type: "success" });
 
     try {
       const res = await billDraft.send(() =>
@@ -757,11 +795,11 @@ export default function TenantMonitoring() {
 
       if (res.success) {
         billDraft.clear();
-        setToast({ msg: "Invoice successfully generated!", type: "success" });
+        setToast({ msg: "Bill posted. The tenant was notified.", type: "success" });
         setIsBillModalOpen(false);
         loadTenants();
       } else {
-        setToast({ msg: "Failed: " + res.error, type: "error" });
+        setToast({ msg: res.error || "Couldn't post the bill.", type: "error" });
       }
     } catch (err: any) {
       setToast({ msg: "Error: " + err.message, type: "error" });
@@ -806,9 +844,11 @@ export default function TenantMonitoring() {
         paymentFilter === "all" ||
         t.paymentStatus === paymentFilter ||
         (paymentFilter === "🟡 Pending Verification" && !!t.hasSlipToVerify);
-      return matchesSearch && matchesStatus && matchesPayment;
+      return matchesSearch && matchesStatus && matchesPayment && (!endingOnly || !!t.leaseEnding);
     })
     .sort((a, b) => {
+      // Soonest first when looking at leases ending soon.
+      if (endingOnly) return (a.leaseEnding?.days ?? 0) - (b.leaseEnding?.days ?? 0);
       let comparison = 0;
       switch (sortBy) {
         case "name":
@@ -832,7 +872,7 @@ export default function TenantMonitoring() {
 
   useEffect(() => {
     setPage(1);
-  }, [searchQuery, statusFilter, paymentFilter, sortBy, sortOrder, pageSize, viewMode]);
+  }, [searchQuery, statusFilter, paymentFilter, endingOnly, sortBy, sortOrder, pageSize, viewMode]);
 
   useEffect(() => {
     if (page > totalPages) setPage(totalPages);
@@ -854,6 +894,7 @@ export default function TenantMonitoring() {
     return pages;
   })();
 
+  const endingCount = tenants.filter((t) => t.leaseEnding && t.status !== "PAST" && t.status !== "REJECTED").length;
   const multiplier = getTimeframeMultiplier(timeframe);
   const tfDetails = getTimeframeDetails(timeframe);
   // Money by payment date, Philippine time.
@@ -869,9 +910,10 @@ export default function TenantMonitoring() {
     }
   };
 
-  const showOnly = (status: string, payment: string) => {
+  const showOnly = (status: string, payment: string, ending = false) => {
     setStatusFilter(status);
     setPaymentFilter(payment);
+    setEndingOnly(ending);
   };
 
   const sortHeader = (field: "name" | "status" | "rent", label: string) => (
@@ -1200,7 +1242,8 @@ export default function TenantMonitoring() {
 
         {view === "tenants" && (
           <>
-        <StatRow>
+        {/* Nine cards: three rows of three on wide screens, so none sits alone. */}
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
           <Stat label="Total tenants" value={stats.total} onClick={() => showOnly("all", "all")} />
           <Stat label="Active" value={stats.active} onClick={() => showOnly("ACTIVE", "all")} active={statusFilter === "ACTIVE"} />
           <Stat
@@ -1235,8 +1278,23 @@ export default function TenantMonitoring() {
             hint={`Pending ${money(stats.pendingRevenue)}`}
             tone="success"
           />
-          <Stat label="Paid tenants" value={stats.paidTenants} hint="Settled accounts" />
-        </StatRow>
+          <Stat
+            label="Paid up"
+            value={stats.paidTenants}
+            hint="Tenants with nothing owed"
+            tone="success"
+            onClick={() => showOnly("all", CLEARED)}
+            active={paymentFilter === CLEARED && !endingOnly}
+          />
+          <Stat
+            label="Lease ending soon"
+            value={endingCount}
+            hint={`Contracts ending within ${LEASE_SOON_DAYS} days`}
+            tone={endingCount ? "warning" : "default"}
+            onClick={() => showOnly("all", "all", !endingOnly)}
+            active={endingOnly}
+          />
+        </div>
 
         <Panel flush>
           <div className="space-y-3 border-b border-kumo-line p-4 sm:px-5">
@@ -1276,7 +1334,10 @@ export default function TenantMonitoring() {
                 {filteredTenants.length === 1 ? "" : "s"}
                 {filteredTenants.length !== tenants.length && ` (${tenants.length} total)`}
               </p>
-              {(searchQuery || statusFilter !== "all" || paymentFilter !== "all") && (
+              {endingOnly && (
+                <p className="text-sm font-medium text-kumo-warning">Showing leases ending within {LEASE_SOON_DAYS} days, soonest first</p>
+              )}
+              {(searchQuery || statusFilter !== "all" || paymentFilter !== "all" || endingOnly) && (
                 <Button
                   size="sm"
                   variant="ghost"
@@ -1326,7 +1387,15 @@ export default function TenantMonitoring() {
                                 detail={`${tenant.user?.email ?? ""}${rating > 0 ? `, ${rating.toFixed(1)} stars` : ""}`}
                               />
                             </Table.Cell>
-                            <Table.Cell className="whitespace-nowrap text-sm text-kumo-default">{unitsText(tenant)}</Table.Cell>
+                            <Table.Cell className="whitespace-nowrap text-sm text-kumo-default">
+                              {unitsText(tenant)}
+                              {tenant.leaseEnding && (
+                                <p className={cn("text-sm font-medium", tenant.leaseEnding.days < 0 ? "text-kumo-danger" : "text-kumo-warning")}>
+                                  {endingText(tenant.leaseEnding)}
+                                  {tenant.units.length > 1 ? `, Unit ${tenant.leaseEnding.unitId}` : ""}
+                                </p>
+                              )}
+                            </Table.Cell>
                             <Table.Cell>
                               <TenantStatus status={tenant.status} />
                             </Table.Cell>
@@ -1381,6 +1450,11 @@ export default function TenantMonitoring() {
                         className="block h-full w-full cursor-pointer space-y-3 rounded-lg border border-kumo-line p-4 text-left hover:bg-kumo-tint"
                       >
                         <Person square name={tenant.shopName} image={tenant.logoUrl} detail={unitsText(tenant)} />
+                        {tenant.leaseEnding && (
+                          <span className={cn("block text-sm font-medium", tenant.leaseEnding.days < 0 ? "text-kumo-danger" : "text-kumo-warning")}>
+                            {endingText(tenant.leaseEnding)}
+                          </span>
+                        )}
                         <span className="flex items-center justify-between gap-2">
                           <TenantStatus status={tenant.status} />
                           <span className={cn("text-sm font-medium", pay.className)}>{pay.label}</span>
@@ -1520,6 +1594,8 @@ export default function TenantMonitoring() {
             </div>
             {selectedTenant.description && <p className="text-sm text-kumo-subtle">{selectedTenant.description}</p>}
 
+            <ContactCard tenant={selectedTenant} />
+
             <div className="flex flex-wrap gap-2">
               <Button variant="primary" icon={<Receipt />} onClick={handlePostMonthlyBill}>
                 Post Monthly Bill
@@ -1603,6 +1679,11 @@ export default function TenantMonitoring() {
             {detailTab === "details" ? (
               <div className="space-y-3">
                 <LeaseList tenant={selectedTenant} />
+                {selectedTenant.leaseEnding && (
+                  <p className={cn("text-sm font-medium", selectedTenant.leaseEnding.days < 0 ? "text-kumo-danger" : "text-kumo-warning")}>
+                    {endingText(selectedTenant.leaseEnding)}, Unit {selectedTenant.leaseEnding.unitId}. Renew it on the Renewals page.
+                  </p>
+                )}
                 <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                   <Fact label={tfDetails.rentColumnTitle}>{rentText(selectedTenant, multiplier)}</Fact>
                   <Fact label="Rating">{(selectedTenant.metrics?.rating || 0).toFixed(1)} out of 5</Fact>
@@ -1950,6 +2031,45 @@ function Choice({
 function TenantStatus({ status }: { status: string }) {
   const s = STATUS_TEXT[status] ?? STATUS_TEXT.INACTIVE;
   return <span className={cn("whitespace-nowrap text-sm font-medium", s.className)}>{s.label}</span>;
+}
+
+/** Who to reach about this tenant, with tap-to-call and email links. */
+function ContactCard({ tenant }: { tenant: Tenant }) {
+  const ownerPhone = tenant.user?.phone?.trim();
+  const shopPhone = tenant.phone?.trim();
+  const email = tenant.user?.email;
+  const rows: { label: string; value: string; href?: string; icon?: React.ReactNode }[] = [
+    ...(tenant.companyName ? [{ label: "Registered business", value: tenant.companyName }] : []),
+    ...(email ? [{ label: "Owner email", value: email, href: `mailto:${email}`, icon: <EnvelopeSimple aria-hidden /> }] : []),
+    ...(ownerPhone ? [{ label: "Owner phone", value: ownerPhone, href: `tel:${ownerPhone.replace(/[^+\d]/g, "")}`, icon: <Phone aria-hidden /> }] : []),
+    ...(shopPhone && shopPhone !== ownerPhone
+      ? [{ label: "Shop phone", value: shopPhone, href: `tel:${shopPhone.replace(/[^+\d]/g, "")}`, icon: <Phone aria-hidden /> }]
+      : []),
+    ...(tenant.businessAddress ? [{ label: "Business address", value: tenant.businessAddress }] : []),
+  ];
+  if (!rows.length) return null;
+  return (
+    <section aria-label="Contact" className="rounded-lg border border-kumo-line">
+      <h3 className="border-b border-kumo-line px-4 py-2 text-sm font-semibold text-kumo-default">Contact</h3>
+      <dl className="divide-y divide-kumo-line">
+        {rows.map((r) => (
+          <div key={r.label} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-2.5">
+            <dt className="text-sm text-kumo-subtle">{r.label}</dt>
+            <dd className="min-w-0 text-sm font-medium text-kumo-default wrap-anywhere">
+              {r.href ? (
+                <a href={r.href} className="inline-flex items-center gap-1.5 text-kumo-link hover:underline">
+                  {r.icon}
+                  {r.value}
+                </a>
+              ) : (
+                r.value
+              )}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
 }
 
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {

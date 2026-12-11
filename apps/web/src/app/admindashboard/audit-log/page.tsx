@@ -13,6 +13,19 @@ import { useDebounced, usePageFor, useServerData } from "@/lib/use-server-page";
 
 const NONE = { search: "", actorId: "", area: "", action: "", from: "", to: "" };
 
+/** Quick date ranges: how many days back from today, Philippine time. */
+const RANGES = [
+  { label: "Today", days: 0 },
+  { label: "Last 7 days", days: 6 },
+  { label: "Last 30 days", days: 29 },
+] as const;
+
+const daysAgoPH = (days: number) => {
+  const d = new Date(`${todayPH()}T12:00:00+08:00`);
+  d.setDate(d.getDate() - days);
+  return d.toLocaleDateString("en-CA", { timeZone: "Asia/Manila" });
+};
+
 function Choice({
   label,
   value,
@@ -112,6 +125,17 @@ export default function AuditLogPage() {
             />
             <Choice label="Area" value={filter.area} all="All areas" items={AUDIT_AREAS} onChange={(area) => set({ area })} />
             <Choice label="Action" value={filter.action} all="All actions" items={AUDIT_ACTIONS} onChange={(action) => set({ action })} />
+            <div role="group" aria-label="Quick dates" className="flex flex-wrap gap-1.5 pb-0.5">
+              {RANGES.map((r) => {
+                const from = daysAgoPH(r.days);
+                const on = filter.from === from && filter.to === todayPH();
+                return (
+                  <Button key={r.label} size="sm" variant={on ? "primary" : "secondary"} aria-pressed={on} onClick={() => set({ from, to: todayPH() })}>
+                    {r.label}
+                  </Button>
+                );
+              })}
+            </div>
             <Input label="From" type="date" value={filter.from} max={filter.to || todayPH()} onChange={(e) => set({ from: e.target.value })} className="w-44" />
             <Input label="To" type="date" value={filter.to} min={filter.from} max={todayPH()} onChange={(e) => set({ to: e.target.value })} className="w-44" />
             {filtered && (

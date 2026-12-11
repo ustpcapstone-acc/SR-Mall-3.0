@@ -140,7 +140,7 @@ export default function AdPromoManager() {
         setPromoVideo("");
       }
       setStorageKey(result.key);
-      showToast("Media uploaded successfully!", "success");
+      showToast("Media uploaded", "success");
     } catch (err: any) {
       showToast(err.message || "Upload failed. Please try again.", "error");
     } finally {

@@ -27,6 +27,7 @@ import {
 import { useDraft } from "@/lib/drafts/use-draft";
 import { DraftNote } from "@/components/drafts/draft-note";
 import { ContractButton, ContractStatusText } from "@/components/leasing/contract-dialog";
+import { SearchField, Stat, StatRow } from "@/components/admin/page-kit";
 
 type Tab = "UPCOMING" | "DUE" | "GRACE" | "OVERDUE" | "ACTIVE" | "ENDED" | "SETTINGS";
 
@@ -45,6 +46,7 @@ export default function RenewalsPage() {
   const [renewId, setRenewId] = useState<string | null>(null);
   const [endId, setEndId] = useState<string | null>(null);
   const [editId, setEditId] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
   // Ending leases and reminder settings need the Leasing permission.
   const myAccess = useMyStaffAccess();
   const canLease = !!myAccess && (myAccess.isSuperuser || myAccess.permissions.includes("leasing"));
@@ -72,7 +74,12 @@ export default function RenewalsPage() {
     { value: "ENDED", label: `Ended (${byTab.ENDED.length})` },
     ...(canLease ? [{ value: "SETTINGS" as const, label: "Settings" }] : []),
   ];
-  const list = tab === "SETTINGS" ? [] : byTab[tab];
+  const words = search.trim().toLowerCase();
+  const list = (tab === "SETTINGS" ? [] : byTab[tab]).filter(
+    (l) => !words || [l.shopName, l.ownerName, `unit ${l.unitId}`].some((v) => (v || "").toLowerCase().includes(words)),
+  );
+  const late = [...byTab.GRACE, ...byTab.OVERDUE];
+  const rentAtRisk = late.reduce((sum, l) => sum + l.monthlyRent, 0);
   const reach = Math.max(UPCOMING_WINDOW_DAYS, ...(data?.settings.reminderDays ?? []));
   const graceDays = data?.settings.graceDays ?? 0;
   const ABOUT: Record<Tab, string> = {
@@ -94,6 +101,45 @@ export default function RenewalsPage() {
           from the space automatically if they still have not paid when the grace period ends.
         </p>
       </header>
+
+      {data && (
+        <StatRow>
+          <Stat
+            label="Due soon"
+            value={byTab.UPCOMING.length + byTab.DUE.length}
+            hint={byTab.DUE.length ? `${byTab.DUE.length} due today` : `Within ${reach} days`}
+            tone={byTab.DUE.length ? "warning" : "default"}
+            onClick={() => setTab(byTab.DUE.length ? "DUE" : "UPCOMING")}
+            active={tab === "UPCOMING" || tab === "DUE"}
+          />
+          <Stat
+            label="In grace period"
+            value={byTab.GRACE.length}
+            hint={`${graceDays} day grace period`}
+            tone={byTab.GRACE.length ? "warning" : "default"}
+            onClick={() => setTab("GRACE")}
+            active={tab === "GRACE"}
+          />
+          <Stat
+            label="Overdue"
+            value={byTab.OVERDUE.length}
+            hint="Past the grace period"
+            tone={byTab.OVERDUE.length ? "danger" : "default"}
+            onClick={() => setTab("OVERDUE")}
+            active={tab === "OVERDUE"}
+          />
+          <Stat
+            label="Monthly rent at risk"
+            value={peso(rentAtRisk)}
+            hint={late.length ? `${late.length} late lease${late.length === 1 ? "" : "s"}` : "No late leases"}
+            tone={rentAtRisk ? "danger" : "default"}
+          />
+        </StatRow>
+      )}
+
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+        <SearchField value={search} onChange={setSearch} placeholder="Search shop, owner or unit" />
+      </div>
 
       <div className="overflow-x-auto">
         <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} tabs={tabs} />
@@ -117,7 +163,7 @@ export default function RenewalsPage() {
         <SettingsForm key={JSON.stringify(data.settings)} settings={data.settings} onSaved={reload} />
       ) : list.length === 0 ? (
         <p className="rounded-xl border border-kumo-line bg-kumo-base p-8 text-center text-sm text-kumo-subtle">
-          No leases here right now.
+          {words ? "No leases match your search." : "No leases here right now."}
         </p>
       ) : (
         <div className="overflow-x-auto rounded-xl border border-kumo-line bg-kumo-base">

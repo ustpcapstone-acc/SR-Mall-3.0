@@ -115,7 +115,7 @@ export function UpcomingEvents({
       }
       draft.clear();
       setEditingId(null);
-      toast.success("Event updated successfully");
+      toast.success("Event saved");
       await onChanged();
     } catch {
       toast.error("Error updating event");
@@ -137,7 +137,7 @@ export function UpcomingEvents({
         toast.error("Failed to save the event image");
         return;
       }
-      toast.success("Event image updated successfully");
+      toast.success("Event picture changed");
       await onChanged();
     } catch (error) {
       console.error("Upload error:", error);
@@ -157,7 +157,7 @@ export function UpcomingEvents({
         return;
       }
       setDeleteTarget(null);
-      toast.success("Event deleted successfully");
+      toast.success("Event deleted");
       await onChanged();
     } catch {
       toast.error("Failed to delete event");

@@ -33,7 +33,7 @@ export function ShopSalesPanel() {
     setBusy(sale.id);
     try {
       const result = await deleteAdminPostSaleAction(sale.tenantId, sale.id);
-      if (result.success) toast.success("Post sale deleted successfully");
+      if (result.success) toast.success("Shop sale deleted");
       else toast.error("Failed to delete post sale");
     } catch (e) {
       console.error("Error deleting post sale:", e);

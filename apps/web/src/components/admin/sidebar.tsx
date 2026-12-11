@@ -71,8 +71,13 @@ const navGroups = [
   },
 ];
 
-export const AdminSidebar = () => {
+export const AdminSidebar = ({ isMobileOpen = false, onMobileClose }: { isMobileOpen?: boolean; onMobileClose?: () => void }) => {
   const pathname = usePathname();
+  // Opening another page closes the menu on phones.
+  useEffect(() => {
+    onMobileClose?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname]);
   const { user } = useAuth();
   // Live unread chat count (same source as the bell's Messages tab).
   const unreadMessages = useChatUnread(user?.id).total;
@@ -107,7 +112,16 @@ export const AdminSidebar = () => {
     : [];
 
   return (
+    <>
+    {isMobileOpen && (
+      <div
+        aria-hidden
+        onClick={onMobileClose}
+        className="fixed inset-0 z-[45] bg-black/40 backdrop-blur-[2px] lg:hidden"
+      />
+    )}
     <aside
+      aria-label="Admin menu"
       className={clsx(
         "w-72",
         "bg-white",
@@ -117,12 +131,13 @@ export const AdminSidebar = () => {
         "dark:border-slate-800",
         "flex",
         "flex-col",
-        "h-[calc(100vh-5rem)]",
         "fixed",
-        "top-20",
         "left-0",
-        "z-40",
-        "transition-colors",
+        // Phones: a drawer over the page, from below the top bar.
+        "top-16 h-[calc(100dvh-4rem)] z-50 transition-transform duration-200",
+        isMobileOpen ? "translate-x-0 shadow-2xl" : "-translate-x-full",
+        // Wide screens: always there.
+        "sm:top-20 sm:h-[calc(100dvh-5rem)] lg:z-40 lg:translate-x-0 lg:shadow-none",
       )}
     >
       <div
@@ -197,5 +212,6 @@ export const AdminSidebar = () => {
         ))}
       </div>
     </aside>
+    </>
   );
 };
