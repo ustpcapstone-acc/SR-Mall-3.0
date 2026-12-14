@@ -12,6 +12,7 @@ import {
   ShoppingBag,
   Building2,
   Users,
+  FileText,
   X,
   Plus,
 } from "lucide-react";
@@ -35,6 +36,7 @@ type NavItem = { href: string; label: string; icon: typeof LayoutDashboard; mobi
 const homeItems: NavItem[] = [
   { href: "/tenantdashboard/home", label: "Home", icon: LayoutDashboard, mobileLabel: "Home" },
   { href: "/tenantdashboard/rent-a-space", label: "Rent a Space", icon: Building2, mobileLabel: "Rent a Space" },
+  { href: "/tenantdashboard/documents", label: "Documents", icon: FileText, mobileLabel: "Documents" },
   { href: "/tenantdashboard/customer-messenger?inbox=mall", label: "Messages", icon: MessageSquare, mobileLabel: "Messages" },
 ];
 

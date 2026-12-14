@@ -532,6 +532,13 @@ export async function getAllTenantsAction() {
           phone: t.phone,
           companyName: t.companyName,
           businessAddress: t.businessAddress,
+          // Which documents are on file; links are made one at a time when opened.
+          documents: (Array.isArray(t.documents) ? t.documents : []).map((d: any) => ({
+            type: String(d.type),
+            name: String(d.name ?? ""),
+            uploadedAt: d.uploadedAt ?? null,
+            expiresOn: d.expiresOn ?? null,
+          })),
           customerAccount: CUSTOMER_ROLES.includes(t.user?.role),
           description: t.description,
           logoUrl: t.logoUrl,

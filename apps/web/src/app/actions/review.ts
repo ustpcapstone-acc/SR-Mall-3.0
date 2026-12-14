@@ -9,7 +9,7 @@ import { currentAccount, requireStaff } from "@/lib/auth-server";
 import { holds, requireSelf, requireStore } from "@/lib/action-guard";
 import { prisma } from "@srmall/database";
 import { revalidatePath } from "next/cache";
-import { findInappropriateLanguage } from "@/lib/comment-moderation";
+import { REVIEW_MAX_LENGTH, findInappropriateLanguage } from "@/lib/comment-moderation";
 import { PAGE_SIZE, clampPage, likeText } from "@/lib/paging";
 
 /**
@@ -196,6 +196,10 @@ export async function submitReviewAction(
       };
     }
 
+    if ((comment?.trim().length ?? 0) > REVIEW_MAX_LENGTH) {
+      return { success: false, error: `Reviews can be up to ${REVIEW_MAX_LENGTH.toLocaleString()} characters.` };
+    }
+
     if (rating < 1 || rating > 5) {
       return {
         success: false,
@@ -329,6 +333,8 @@ export async function editMyReviewAction(
     if (!userId) return { success: false, error: "Unauthorized" };
     if (rating < 1 || rating > 5)
       return { success: false, error: "Invalid rating" };
+    if ((comment?.trim().length ?? 0) > REVIEW_MAX_LENGTH)
+      return { success: false, error: `Reviews can be up to ${REVIEW_MAX_LENGTH.toLocaleString()} characters.` };
 
     const existingReview = await prisma.review.findFirst({
       where: {

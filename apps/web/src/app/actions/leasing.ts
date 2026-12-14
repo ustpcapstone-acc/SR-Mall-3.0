@@ -480,7 +480,8 @@ export async function listRentRequestsAction(): Promise<{ success: true; data: R
 /** Short-lived link to one of a tenant's onboarding documents. */
 export async function getTenantDocumentLinkAction(tenantId: string, type: string) {
   try {
-    await requireStaff("leasing");
+    // Rent Requests (Leasing) and Tenant Monitoring both show these.
+    await requireStaffAny("leasing", "tenant_monitoring");
     const tenant = await prisma.tenant.findUnique({ where: { id: String(tenantId) }, select: { documents: true } });
     const docs = Array.isArray(tenant?.documents) ? (tenant!.documents as TenantDocument[]) : [];
     const doc = docs.find((d) => d.type === type);

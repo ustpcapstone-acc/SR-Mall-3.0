@@ -262,13 +262,13 @@ export default function SiteConfigCMS() {
               />
 
               <div className="absolute inset-x-0 bottom-0 top-0 flex flex-col items-center justify-center text-center px-4 sm:px-10">
-                <div className="space-y-4 max-w-xl">
+                <div className="space-y-3 max-w-xl">
                   <span className="inline-block px-4 py-1.5 bg-primary/20 backdrop-blur-md text-white text-xs font-semibold rounded-full border border-white/20 animate-fade-in shadow-xl">
                     {draft.isMaintenance
                       ? "⚠️ SYSTEM OFFLINE"
                       : "SR-MANAGE CONTENT PREVIEW"}
                   </span>
-                  <h1 className="font-display text-3xl md:text-5xl font-semibold tracking-tight leading-tight text-white drop-shadow-2xl">
+                  <h1 className="font-display text-2xl md:text-4xl font-semibold tracking-tight leading-tight text-white line-clamp-2 drop-shadow-2xl">
                     {draft.heroTitle}
                   </h1>
                   <p className="text-xs md:text-sm text-slate-200 font-medium leading-relaxed opacity-80 line-clamp-3">
@@ -276,8 +276,8 @@ export default function SiteConfigCMS() {
                   </p>
 
                   {!draft.isMaintenance && (
-                    <div className="pt-4 flex justify-center">
-                      <button className="px-8 py-4 bg-primary text-white text-xs font-semibold rounded-full shadow-2xl">
+                    <div className="pt-2 flex justify-center">
+                      <button className="px-6 py-3 bg-primary text-white text-xs font-semibold rounded-full shadow-2xl">
                         {draft.primaryBtnText}
                       </button>
                     </div>

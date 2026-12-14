@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { skipDuplicateCron } from "@/lib/cron-guard";
 import { runRenewalSweep } from "@/lib/leasing-server";
+import { runPermitReminders } from "@/lib/permit-reminders";
 import { runWeeklyDigest } from "@/lib/weekly-digest";
 import { processExpiredEventBookingsAction } from "@/app/actions/inquiry";
 
@@ -33,6 +34,12 @@ export async function GET(req: Request) {
     // the admin list fetches and /api/cron/process-reservations run it too.
     const eventBookings = await processExpiredEventBookingsAction();
 
+    // Business permits tenants uploaded: remind before and when they end.
+    const permits = await runPermitReminders(today).catch((e) => {
+      console.error("Permit reminders error:", e);
+      return null;
+    });
+
     // Monday → also publish the weekly operations digest (opt-in, default off).
     // Keeps the project on two cron entries, which fits Vercel's hobby tier.
     let digest = null;
@@ -43,6 +50,7 @@ export async function GET(req: Request) {
     return NextResponse.json({
       success: true,
       renewals,
+      permits,
       autoRejected: {
         eventBookings: eventBookings.rejected,
       },

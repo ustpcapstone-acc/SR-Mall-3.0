@@ -62,6 +62,9 @@ import {
   getPaymentLogAction,
 } from "@/app/actions/finance";
 import { BillReasonDialog } from "@/components/admin/bill-controls";
+import { TenantDocuments } from "@/components/admin/tenant-documents";
+import { documentCheck, permitText } from "@/lib/tenant-onboarding";
+import { toPHDateInput } from "@/lib/ph-date";
 import { ProofDialog } from "@/components/admin/proof-viewer";
 import { QrPaymentsButton } from "@/components/admin/qr-payments-dialog";
 import { TenantBills, type BillTaskMode } from "@/components/admin/tenant-bills";
@@ -103,6 +106,10 @@ interface Tenant {
   contractEnd?: string;
   /** The first lease whose contract ends within LEASE_SOON_DAYS (or already ended). */
   leaseEnding?: { unitId: string; lastDay: string; days: number } | null;
+  /** Business documents on file (no links; those are made when opened). */
+  documents?: { type: string; name: string; uploadedAt: string | null; expiresOn: string | null }[];
+  /** Missing required documents and the business permit's state. */
+  docCheck?: ReturnType<typeof documentCheck>;
   rentCost?: number;
   paymentStatus?: string;
   /** A deposit slip is waiting to be checked, even if another bill is overdue. */
@@ -181,6 +188,24 @@ function leaseEndingOf(leases: { unitId: string; contracts?: { endDate: string |
 
 /** A moment's calendar day in the Philippines, as YYYY-MM-DD. */
 const toPHDay = (d: Date) => new Date(d.getTime() + 8 * 3600000).toISOString().slice(0, 10);
+
+/** Missing documents or a business permit running out, for tenants still at the mall. */
+function docsNeedAction(t: Tenant) {
+  return !!t.docCheck?.needsAction && t.status !== "PAST" && t.status !== "REJECTED";
+}
+
+/** One short line about what's wrong with a tenant's documents, or nothing. */
+function DocsNote({ tenant, inline }: { tenant: Tenant; inline?: boolean }) {
+  if (!docsNeedAction(tenant)) return null;
+  const c = tenant.docCheck!;
+  const parts = [
+    c.missing.length ? `Missing ${c.missing.length === 1 ? c.missing[0] : `${c.missing.length} documents`}` : null,
+    permitText(c.permitState, c.permitDays, c.expiresOn, (d) => formatPHDate(`${d}T00:00:00+08:00`)),
+  ].filter(Boolean);
+  const danger = c.missing.length > 0 || c.permitState === "EXPIRED";
+  const Tag = inline ? "span" : "p";
+  return <Tag className={cn("text-sm font-medium", danger ? "text-kumo-danger" : "text-kumo-warning")}>{parts.join(". ")}.</Tag>;
+}
 
 function endingText(e: { days: number; lastDay: string }) {
   if (e.days < 0) return `Contract ended ${formatPHDate(e.lastDay)}`;
@@ -304,6 +329,8 @@ export default function TenantMonitoring() {
   const [paymentFilter, setPaymentFilter] = useState<string>("all");
   /** Only tenants with a lease ending soon. */
   const [endingOnly, setEndingOnly] = useState(false);
+  // Only tenants with missing documents or a business permit running out.
+  const [docsOnly, setDocsOnly] = useState(false);
   // The dashboard's "Deposit slips to verify" shortcut opens the filtered list.
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("payment") === "verifying") {
@@ -437,6 +464,7 @@ export default function TenantMonitoring() {
               contractStart: rent.startDate ? formatPHDate(rent.startDate) : undefined,
               contractEnd: rent.paidThrough ? formatPHDate(rent.paidThrough) : undefined,
               leaseEnding: leaseEndingOf(item.leases ?? []),
+              docCheck: documentCheck((item.documents ?? []) as any, toPHDateInput(new Date())),
               description: item.description || "No store description provided.",
               rentCost: rent.monthlyRent,
               paymentStatus,
@@ -844,7 +872,7 @@ export default function TenantMonitoring() {
         paymentFilter === "all" ||
         t.paymentStatus === paymentFilter ||
         (paymentFilter === "🟡 Pending Verification" && !!t.hasSlipToVerify);
-      return matchesSearch && matchesStatus && matchesPayment && (!endingOnly || !!t.leaseEnding);
+      return matchesSearch && matchesStatus && matchesPayment && (!endingOnly || !!t.leaseEnding) && (!docsOnly || docsNeedAction(t));
     })
     .sort((a, b) => {
       // Soonest first when looking at leases ending soon.
@@ -872,7 +900,7 @@ export default function TenantMonitoring() {
 
   useEffect(() => {
     setPage(1);
-  }, [searchQuery, statusFilter, paymentFilter, endingOnly, sortBy, sortOrder, pageSize, viewMode]);
+  }, [searchQuery, statusFilter, paymentFilter, endingOnly, docsOnly, sortBy, sortOrder, pageSize, viewMode]);
 
   useEffect(() => {
     if (page > totalPages) setPage(totalPages);
@@ -894,6 +922,7 @@ export default function TenantMonitoring() {
     return pages;
   })();
 
+  const docsCount = tenants.filter(docsNeedAction).length;
   const endingCount = tenants.filter((t) => t.leaseEnding && t.status !== "PAST" && t.status !== "REJECTED").length;
   const multiplier = getTimeframeMultiplier(timeframe);
   const tfDetails = getTimeframeDetails(timeframe);
@@ -914,6 +943,7 @@ export default function TenantMonitoring() {
     setStatusFilter(status);
     setPaymentFilter(payment);
     setEndingOnly(ending);
+    setDocsOnly(false);
   };
 
   const sortHeader = (field: "name" | "status" | "rent", label: string) => (
@@ -1337,7 +1367,16 @@ export default function TenantMonitoring() {
               {endingOnly && (
                 <p className="text-sm font-medium text-kumo-warning">Showing leases ending within {LEASE_SOON_DAYS} days, soonest first</p>
               )}
-              {(searchQuery || statusFilter !== "all" || paymentFilter !== "all" || endingOnly) && (
+              {docsOnly ? (
+                <p className="text-sm font-medium text-kumo-warning">Showing tenants with missing documents or a business permit running out</p>
+              ) : (
+                docsCount > 0 && (
+                  <Button size="sm" variant="secondary" icon={<FileText />} onClick={() => { showOnly("all", "all"); setDocsOnly(true); }}>
+                    Documents to check ({docsCount})
+                  </Button>
+                )
+              )}
+              {(searchQuery || statusFilter !== "all" || paymentFilter !== "all" || endingOnly || docsOnly) && (
                 <Button
                   size="sm"
                   variant="ghost"
@@ -1395,6 +1434,7 @@ export default function TenantMonitoring() {
                                   {tenant.units.length > 1 ? `, Unit ${tenant.leaseEnding.unitId}` : ""}
                                 </p>
                               )}
+                              <DocsNote tenant={tenant} />
                             </Table.Cell>
                             <Table.Cell>
                               <TenantStatus status={tenant.status} />
@@ -1455,6 +1495,7 @@ export default function TenantMonitoring() {
                             {endingText(tenant.leaseEnding)}
                           </span>
                         )}
+                        <DocsNote tenant={tenant} />
                         <span className="flex items-center justify-between gap-2">
                           <TenantStatus status={tenant.status} />
                           <span className={cn("text-sm font-medium", pay.className)}>{pay.label}</span>
@@ -1684,6 +1725,14 @@ export default function TenantMonitoring() {
                     {endingText(selectedTenant.leaseEnding)}, Unit {selectedTenant.leaseEnding.unitId}. Renew it on the Renewals page.
                   </p>
                 )}
+                {docsNeedAction(selectedTenant) && (
+                  <p className="text-sm font-medium text-kumo-warning">
+                    <DocsNote tenant={selectedTenant} inline />{" "}
+                    <button type="button" onClick={handleViewDocuments} className="cursor-pointer text-kumo-link hover:underline">
+                      See documents
+                    </button>
+                  </p>
+                )}
                 <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                   <Fact label={tfDetails.rentColumnTitle}>{rentText(selectedTenant, multiplier)}</Fact>
                   <Fact label="Rating">{(selectedTenant.metrics?.rating || 0).toFixed(1)} out of 5</Fact>
@@ -1825,6 +1874,8 @@ export default function TenantMonitoring() {
       >
         {selectedTenant && (
           <div className="space-y-6">
+            <TenantDocuments tenantId={selectedTenant.id} documents={selectedTenant.documents ?? []} check={selectedTenant.docCheck} />
+
             <section className="space-y-3">
               <h3 className="text-sm font-semibold text-kumo-default">Contract and voucher</h3>
               <LeaseList

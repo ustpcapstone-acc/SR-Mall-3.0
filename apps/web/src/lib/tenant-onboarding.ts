@@ -38,7 +38,51 @@ export const TENANT_DOCUMENTS: { type: TenantDocType; label: string; help: strin
   },
 ];
 
-export type TenantDocument = { type: TenantDocType; name: string; url: string; key?: string; mime: string; size: number };
+export type TenantDocument = {
+  type: TenantDocType;
+  name: string;
+  url: string;
+  key?: string;
+  mime: string;
+  size: number;
+  /** When the file was added (ISO). Older uploads don't have it. */
+  uploadedAt?: string;
+  /** Business permit only: the last day it is valid, YYYY-MM-DD. */
+  expiresOn?: string;
+};
+
+/** A business permit this close to its end date counts as "expiring soon". */
+export const PERMIT_SOON_DAYS = 30;
+
+export type PermitState = "EXPIRED" | "SOON" | "OK" | "NO_DATE" | "NONE";
+
+/** What's missing or running out in a tenant's documents. `today` is YYYY-MM-DD, Manila. */
+export function documentCheck(docs: Pick<TenantDocument, "type" | "expiresOn">[], today: string) {
+  const missing = TENANT_DOCUMENTS.filter((t) => t.required && !docs.some((d) => d.type === t.type)).map((t) => t.label);
+  const permit = docs.find((d) => d.type === "BUSINESS_PERMIT");
+  const expiresOn = permit?.expiresOn ?? null;
+  let permitDays: number | null = null;
+  if (expiresOn) permitDays = Math.round((Date.parse(`${expiresOn}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000);
+  const permitState: PermitState = !permit
+    ? "NONE"
+    : permitDays === null
+      ? "NO_DATE"
+      : permitDays < 0
+        ? "EXPIRED"
+        : permitDays <= PERMIT_SOON_DAYS
+          ? "SOON"
+          : "OK";
+  return { missing, permitState, expiresOn, permitDays, needsAction: missing.length > 0 || permitState === "EXPIRED" || permitState === "SOON" };
+}
+
+/** Plain words for the business permit's state, or null when there's nothing to say. */
+export function permitText(state: PermitState, days: number | null, expiresOn: string | null, format: (ymd: string) => string) {
+  if (state === "EXPIRED") return `Business permit expired on ${format(expiresOn!)}`;
+  if (state === "SOON") return days === 0 ? "Business permit expires today" : `Business permit expires in ${days} day${days === 1 ? "" : "s"}`;
+  return null;
+}
+
+export const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export type TenantApplication = {
   // Step 1: account

@@ -4,6 +4,7 @@ import { confirmAction } from "@/components/confirm-dialog";
 import React, { useState, useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 import { Button, InputArea, cn } from "@cloudflare/kumo";
+import { REVIEW_MAX_LENGTH } from "@/lib/comment-moderation";
 import { Star, MessageSquare, LogIn, AlertTriangle, X } from "lucide-react";
 import clsx from "clsx";
 import {
@@ -39,6 +40,30 @@ interface Review {
     email?: string;
     role?: string;
   };
+}
+
+/** Reviews longer than this many characters start shortened, with "Read more". */
+const SHORT_TEXT = 280;
+
+/** A review's words; a long one starts at a few lines and opens in place. */
+function ReviewText({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > SHORT_TEXT || text.split("\n").length > 5;
+  return (
+    <div className="mt-3">
+      <p className={cn("whitespace-pre-line text-base leading-relaxed text-kumo-default wrap-anywhere", long && !open && "line-clamp-4")}>{text}</p>
+      {long && (
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+          className="mt-1 cursor-pointer text-sm font-medium text-primary hover:underline"
+        >
+          {open ? "Show less" : "Read more"}
+        </button>
+      )}
+    </div>
+  );
 }
 
 /** How many reviews show before "Show more". */
@@ -406,9 +431,7 @@ export const FeedbackSection = ({
                               </div>
                             </div>
                           </div>
-                          {text && (
-                            <p className="mt-3 whitespace-pre-line text-base leading-relaxed text-kumo-default wrap-anywhere">{text}</p>
-                          )}
+                          {text && <ReviewText text={text} />}
                           {review.reply && (
                             <div className="mt-3 border-l-2 border-primary/40 pl-3">
                               <p className="text-sm font-semibold text-primary">Reply from the shop</p>
@@ -534,8 +557,18 @@ export const FeedbackSection = ({
                       placeholder="What did you enjoy? What could be better?"
                       disabled={isSubmitting || isCommentingPaused}
                       rows={5}
+                      maxLength={REVIEW_MAX_LENGTH}
                       className="w-full"
                     />
+                    <p
+                      aria-live="polite"
+                      className={cn(
+                        "-mt-1 text-right text-xs tabular-nums",
+                        comment.length >= REVIEW_MAX_LENGTH ? "font-medium text-kumo-danger" : "text-kumo-subtle",
+                      )}
+                    >
+                      {comment.length.toLocaleString()} / {REVIEW_MAX_LENGTH.toLocaleString()} characters
+                    </p>
 
                     <DraftNote draft={draft} />
 

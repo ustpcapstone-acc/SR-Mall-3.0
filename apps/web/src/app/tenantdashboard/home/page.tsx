@@ -12,6 +12,7 @@ import { formatPHDate } from "@/lib/ph-date";
 import { useFloors } from "@/lib/use-floors";
 import { InvoiceButton, StatusText } from "@/components/leasing/shared";
 import { GettingStarted } from "@/components/tenant/getting-started";
+import { DocumentsReminder } from "@/components/tenant/documents-reminder";
 
 type Data = Extract<Awaited<ReturnType<typeof getRentASpaceAction>>, { success: true }>["data"];
 
@@ -117,6 +118,8 @@ export default function TenantHomePage() {
           Your account at SR Mall. Each space you rent has its own workspace for its storefront, promos and payments.
         </p>
       </header>
+
+      <DocumentsReminder />
 
       <GettingStarted
         progress={{ hasSpace: spaces.length > 0, hasPendingRequest: pending.length > 0, storefront: data.storefront }}

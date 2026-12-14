@@ -271,7 +271,7 @@ export default function AdPromoManager() {
               onChange={setCategory}
               className="w-full"
             />
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-3">
               <Input label="Starts" type="date" required value={startDate} onChange={(e) => setStartDate(e.target.value)} className="w-full" />
               <Input label="Ends" type="date" required value={endDate} onChange={(e) => setEndDate(e.target.value)} className="w-full" />
             </div>

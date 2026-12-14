@@ -5,7 +5,7 @@ import { optimizedImage } from "@/lib/media";
 import React, { useState, useEffect, useRef, Suspense, useCallback } from "react";
 import { useSearchParams } from "next/navigation";
 import { Button, Input, Loader, Select, cn } from "@cloudflare/kumo";
-import { PaperPlaneRight, Paperclip } from "@phosphor-icons/react";
+import { CaretLeft, PaperPlaneRight, Paperclip } from "@phosphor-icons/react";
 import { AdminDialog, EmptyNote, Person, SearchField } from "@/components/admin/page-kit";
 import {
   getAdminConversations,
@@ -65,6 +65,8 @@ function MessengerHubContent() {
 
   const [conversations, setConversations] = useState<any[]>([]);
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
+  // Phones show one column at a time: the list, or the open chat.
+  const [phoneView, setPhoneView] = useState<"list" | "chat">(queryConversationId || queryTenantId ? "chat" : "list");
   const [messages, setMessages] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingMessages, setLoadingMessages] = useState(false);
@@ -393,6 +395,7 @@ function MessengerHubContent() {
   }, [activeChatId, fetchMessages]);
 
   const handleSelectChat = (chat: any) => {
+    setPhoneView("chat");
     if (chat.id === activeChatId) return;
     setActiveChatId(chat.id);
     setReplyText("");
@@ -642,7 +645,7 @@ function MessengerHubContent() {
 
       <div className="flex min-h-0 flex-1 overflow-hidden rounded-xl border border-kumo-line bg-kumo-base">
         {/* Left column: inbox */}
-        <div className="flex w-80 shrink-0 flex-col border-r border-kumo-line">
+        <div className={cn("w-full flex-col border-kumo-line md:flex md:w-80 md:shrink-0 md:border-r", phoneView === "chat" && activeChat ? "hidden" : "flex")}>
           <div className="space-y-2 border-b border-kumo-line p-3">
             <SearchField value={searchQuery} onChange={setSearchQuery} placeholder="Search conversations" className="sm:w-full" />
             <Select
@@ -744,11 +747,19 @@ function MessengerHubContent() {
         </div>
 
         {/* Center column: conversation */}
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className={cn("min-w-0 flex-1 flex-col md:flex", phoneView === "chat" && activeChat ? "flex" : "hidden")}>
           {activeChat ? (
             <>
               <div className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-kumo-line px-4">
                 <div className="flex min-w-0 items-center gap-3">
+                  <Button
+                    variant="ghost"
+                    shape="square"
+                    icon={<CaretLeft />}
+                    aria-label="Back to conversations"
+                    className="md:hidden"
+                    onClick={() => setPhoneView("list")}
+                  />
                   <Avatar name={activeDisplayName} src={activeOtherUser?.avatarUrl} />
                   <div className="min-w-0">
                     <h2 className="truncate text-sm font-semibold text-kumo-default">{activeDisplayName}</h2>

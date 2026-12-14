@@ -99,3 +99,6 @@ export function findInappropriateLanguage(text?: string | null): string | null {
 
   return null;
 }
+
+/** Longest review a visitor can post, in characters. */
+export const REVIEW_MAX_LENGTH = 1000;
