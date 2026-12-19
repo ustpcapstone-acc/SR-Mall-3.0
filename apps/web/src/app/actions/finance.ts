@@ -17,7 +17,8 @@ import { safeUserSelect } from "@/lib/user-select";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { sendNotifyEmail } from "@/lib/notify-email";
-import { notify, resolveChannels } from "@/lib/notify";
+import { notify } from "@/lib/notify";
+import { sendPaymentReceipt } from "@/lib/payment-receipt";
 
 export async function getTenantInvoices(tenantId: string) {
   try {
@@ -263,8 +264,7 @@ export async function recordPaymentAction(invoiceId: string, form: ReceiptForm):
       paidOn: paidAt,
     });
 
-    // 💰 Notify tenant of payment confirmation (in-app), then email only if
-    // they have the EMAIL channel switched on for this alert.
+    // Bell notice, plus the emailed receipt (always: it's their proof of payment).
     const tenantUserId = bill.tenant?.userId;
     if (tenantUserId) {
       await notify("PAYMENT_CONFIRMED", {
@@ -277,20 +277,8 @@ export async function recordPaymentAction(invoiceId: string, form: ReceiptForm):
         link: "/tenantdashboard/payments",
         email: false,
       });
-
-      const prefs = await resolveChannels("PAYMENT_CONFIRMED", [tenantUserId]);
-      const wantsEmail = prefs[tenantUserId]?.enabled && prefs[tenantUserId]?.channels.includes("EMAIL");
-      const email = bill.tenant.user?.email;
-      if (wantsEmail && email) {
-        after(() =>
-          sendNotifyEmail({
-            type: "PAYMENT_CONFIRMED",
-            email,
-            data: { unitId: bill.unitId ?? bill.tenant.unitId, shopName: bill.tenant.shopName, referenceNo },
-          }).catch((err: any) => console.error("Failed to dispatch payment confirmation email:", err)),
-        );
-      }
     }
+    after(() => sendPaymentReceipt(bill, { method, referenceNo, paidAt }));
 
     refresh();
     return { success: true, note };
@@ -325,6 +313,7 @@ export async function approveSlipAction(invoiceId: string, form: ReceiptForm): P
       "Invoice Approved",
       `${bill.invoiceNumber} for ${bill.month} (${peso(bill.amount)}) is approved. Your payment has been recorded.`,
     );
+    after(() => sendPaymentReceipt(bill, { method, referenceNo, paidAt }));
     refresh();
     return { success: true, note };
   } catch (e) {
