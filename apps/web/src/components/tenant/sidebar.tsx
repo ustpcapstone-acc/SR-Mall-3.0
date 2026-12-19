@@ -15,6 +15,7 @@ import {
   FileText,
   X,
   Plus,
+  Lock,
 } from "lucide-react";
 import { useState, useEffect, useRef } from "react";
 import { Select } from "@cloudflare/kumo";
@@ -26,6 +27,7 @@ import { useAuth } from "@/app/providers";
 import { useChatUnread } from "@/lib/chat-unread";
 import { useComplaintUnread } from "@/lib/complaint-unread";
 import clsx from "clsx";
+import { VerifiedBadge } from "@/components/verified-badge";
 
 /** One workspace per shop: "FS8: Shop name", or what's missing. */
 const spaceLabel = (sp: { unitId: string; shopName: string }) => `${sp.unitId}: ${sp.shopName || "New shop"}`;
@@ -53,6 +55,10 @@ const spaceItems: NavItem[] = [
   { href: "/tenantdashboard/staff", label: "Staff", icon: Users, mobileLabel: "Staff" },
 ];
 
+/** Open before the mall office verifies the account; the rest is locked. */
+const OPEN_UNVERIFIED = ["/tenantdashboard/home", "/tenantdashboard/documents", "/tenantdashboard/customer-messenger"];
+const LOCKED_NOTE = "Available once your account is verified";
+
 interface TenantSidebarProps {
   isMobileOpen?: boolean;
   onMobileClose?: () => void;
@@ -72,6 +78,8 @@ export const TenantSidebar = ({
     spaces: WorkspaceSpace[];
     staffPermissions: string[] | null;
     staffRole: string | null;
+    shopName: string;
+    verified: boolean;
   } | null>(null);
   // The workspace this tab's screens were loaded for.
   const loadedFor = useRef<string | null>(null);
@@ -113,6 +121,9 @@ export const TenantSidebar = ({
     : (ws ? ws.current === "home" : pathname.startsWith("/tenantdashboard/home") || pathname.startsWith("/tenantdashboard/rent-a-space"))
       ? homeItems
       : spaceItems;
+  // Unknown while loading: shown open, so a verified tenant never sees a flash of locks.
+  const unverified = ws ? !ws.verified : false;
+  const isLocked = (item: NavItem) => unverified && !OPEN_UNVERIFIED.includes(item.href.split("?")[0]);
   const wsItems: Record<string, string> = {
     home: "Home",
     ...Object.fromEntries((ws?.spaces ?? []).map((sp) => [sp.id, spaceLabel(sp)])),
@@ -186,6 +197,12 @@ export const TenantSidebar = ({
             >
               Workspace
             </p>
+            {ws && !staffPerms && ws.shopName && (
+              <p className="mt-2 flex items-center gap-1.5 text-sm font-semibold text-slate-700 dark:text-slate-200">
+                <span className="truncate">{ws.shopName}</span>
+                {ws.verified && <VerifiedBadge size={16} />}
+              </p>
+            )}
             {ws && staffPerms && (
               <p className="mt-2 text-sm font-semibold text-slate-700 dark:text-slate-200">
                 {ws.spaces[0] ? `Unit ${ws.spaces[0].unitId}` : "Your space"}
@@ -208,7 +225,7 @@ export const TenantSidebar = ({
                 ))}
               </Select>
             )}
-            {ws && !staffPerms && (
+            {ws && !staffPerms && !unverified && (
               <Link
                 href="/tenantdashboard/rent-a-space"
                 onClick={() => onMobileClose?.()}
@@ -268,6 +285,25 @@ export const TenantSidebar = ({
                 )}
               </>
             );
+            if (isLocked(item)) {
+              return (
+                <div
+                  key={item.href}
+                  aria-disabled="true"
+                  title={LOCKED_NOTE}
+                  className="flex min-h-[56px] cursor-not-allowed items-center gap-3 rounded-[1.25rem] px-4 py-4 text-sm font-bold text-slate-400 opacity-60 lg:gap-4 lg:px-5 dark:text-slate-500"
+                >
+                  <div className="shrink-0 rounded-xl bg-slate-50 p-2.5 dark:bg-white/5">
+                    <Icon size={20} />
+                  </div>
+                  <span className="flex-1 text-xs tracking-tight">
+                    {isMobile ? item.mobileLabel : item.label}
+                    <span className="block text-xs font-normal">{LOCKED_NOTE}</span>
+                  </span>
+                  <Lock size={16} aria-hidden className="mr-1 shrink-0" />
+                </div>
+              );
+            }
             return (
               <div key={item.href} onClick={handleLinkClick}>
                 {isActive ? (

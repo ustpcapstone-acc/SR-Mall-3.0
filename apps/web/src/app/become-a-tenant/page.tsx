@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Banner, Button, Checkbox, Input, Loader } from "@cloudflare/kumo";
-import { Check, FileText, UploadSimple, X } from "@phosphor-icons/react";
+import { Check } from "@phosphor-icons/react";
 import { toast } from "sonner";
 import { Navbar } from "@/components/navbar";
 import { Footer } from "@/components/footer";
@@ -19,19 +19,13 @@ import { SHOP_CATEGORIES } from "@/lib/shop-categories";
 import { RentalTerms } from "@/components/rental-terms";
 import { TERMS_ERROR } from "@/lib/terms";
 import {
-  DOC_MAX_BYTES,
-  DOC_TYPES,
   PASSWORD_MIN,
-  TENANT_DOCUMENTS,
-  TENANT_DOC_FOLDER,
   checkAccount,
   checkBusiness,
-  checkDocuments,
   type StepErrors,
   type TenantApplication,
-  type TenantDocType,
-  type TenantDocument,
 } from "@/lib/tenant-onboarding";
+import { DocumentChecklist } from "@/components/tenant/document-checklist";
 import { useDraft } from "@/lib/drafts/use-draft";
 import { DraftNote } from "@/components/drafts/draft-note";
 import { EditableSelect } from "@/components/editable-select";
@@ -39,7 +33,6 @@ import { EditableSelect } from "@/components/editable-select";
 const STEPS = [
   { title: "Account", description: "Your sign-in details" },
   { title: "Business", description: "Company and store" },
-  { title: "Documents", description: "Business papers" },
   { title: "Review", description: "Check and submit" },
 ];
 
@@ -55,13 +48,9 @@ const EMPTY: TenantApplication = {
   documents: [],
 };
 
-function formatSize(bytes: number) {
-  return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
-}
-
 function Stepper({ step }: { step: number }) {
   return (
-    <ol className="grid grid-cols-4 gap-2" aria-label="Registration steps">
+    <ol className="grid grid-cols-3 gap-2" aria-label="Registration steps">
       {STEPS.map((s, i) => {
         const state = i < step ? "done" : i === step ? "current" : "todo";
         return (
@@ -86,91 +75,6 @@ function Stepper({ step }: { step: number }) {
         );
       })}
     </ol>
-  );
-}
-
-function DocumentField({
-  label,
-  help,
-  required,
-  doc,
-  error,
-  onChange,
-}: {
-  label: string;
-  help: string;
-  required: boolean;
-  doc?: TenantDocument;
-  error?: string;
-  onChange: (file: File | null) => Promise<void>;
-}) {
-  const input = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false);
-
-  const pick = async (file: File | null) => {
-    setBusy(true);
-    try {
-      await onChange(file);
-    } finally {
-      setBusy(false);
-      if (input.current) input.current.value = "";
-    }
-  };
-
-  return (
-    <div className={`rounded-lg border p-4 ${error ? "border-kumo-danger" : "border-kumo-line"}`}>
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0">
-          <p className="font-medium text-kumo-default">
-            {label} {!required && <span className="font-normal text-kumo-subtle">(optional)</span>}
-          </p>
-          <p className="text-sm text-kumo-subtle">{help}</p>
-        </div>
-        <input
-          ref={input}
-          type="file"
-          accept={DOC_TYPES.join(",")}
-          className="sr-only"
-          aria-label={`Upload ${label}`}
-          onChange={(e) => pick(e.target.files?.[0] ?? null)}
-        />
-        {!doc && (
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            icon={<UploadSimple />}
-            loading={busy}
-            onClick={() => input.current?.click()}
-            className="shrink-0"
-          >
-            Upload
-          </Button>
-        )}
-      </div>
-      {doc && (
-        <div className="mt-3 flex items-center gap-3 rounded-md bg-kumo-recessed p-3">
-          <FileText size={20} className="shrink-0 text-kumo-subtle" aria-hidden />
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm text-kumo-default">{doc.name}</p>
-            <p className="text-xs text-kumo-subtle">{formatSize(doc.size)}</p>
-          </div>
-          <Button type="button" size="sm" variant="ghost" loading={busy} onClick={() => input.current?.click()}>
-            Replace
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            shape="square"
-            icon={<X />}
-            aria-label={`Remove ${label}`}
-            onClick={() => pick(null)}
-          />
-        </div>
-      )}
-      {error && <p className="mt-2 text-sm text-kumo-danger">{error}</p>}
-    </div>
   );
 }
 
@@ -238,36 +142,6 @@ export default function BecomeATenantPage() {
     setErrors((er) => ({ ...er, [field]: undefined }));
   };
 
-  const docOf = (type: TenantDocType) => form.documents.find((d) => d.type === type);
-
-  const uploadDoc = async (type: TenantDocType, file: File | null) => {
-    setErrors((er) => ({ ...er, [type]: undefined }));
-    if (!file) {
-      setForm((f) => ({ ...f, documents: f.documents.filter((d) => d.type !== type) }));
-      return;
-    }
-    if (!DOC_TYPES.includes(file.type)) {
-      setErrors((er) => ({ ...er, [type]: "Please upload a PDF, JPG or PNG file." }));
-      return;
-    }
-    if (file.size > DOC_MAX_BYTES) {
-      setErrors((er) => ({ ...er, [type]: "The file must be 10 MB or smaller." }));
-      return;
-    }
-    const body = new FormData();
-    body.append("file", file);
-    body.append("folder", TENANT_DOC_FOLDER);
-    try {
-      const res = await fetch("/api/upload", { method: "POST", body });
-      const data = await res.json();
-      if (!res.ok || !data.url) throw new Error(data.error || "Upload failed.");
-      const doc: TenantDocument = { type, name: file.name, url: data.url, key: data.key, mime: file.type, size: file.size };
-      setForm((f) => ({ ...f, documents: [...f.documents.filter((d) => d.type !== type), doc] }));
-    } catch (err) {
-      setErrors((er) => ({ ...er, [type]: err instanceof Error ? err.message : "Upload failed. Please try again." }));
-    }
-  };
-
   const goTo = (next: number) => {
     setStep(next);
     setBanner(null);
@@ -292,9 +166,7 @@ export default function BecomeATenantPage() {
           : checkAccount(form)
         : step === 1
           ? checkBusiness(form)
-          : step === 2
-            ? checkDocuments(form.documents)
-            : {};
+          : {};
     if (Object.keys(stepErrors).length) {
       setErrors(stepErrors);
       setBanner("Please fix the highlighted fields.");
@@ -342,9 +214,15 @@ export default function BecomeATenantPage() {
     draft.clear();
     setRegistered(true);
     // A customer stays signed in as they are while the application waits.
-    if (res.user) login(res.user.id, res.user.name, res.user.email, res.user.role);
-    else toast.success("Application sent. We'll tell you the decision.");
-    router.replace(res.redirectTo);
+    if (res.user) {
+      login(res.user.id, res.user.name, res.user.email, res.user.role);
+      router.replace(res.redirectTo);
+      return;
+    }
+    // A customer stays on this page to upload their documents.
+    toast.success("Application sent. Now upload your business documents.");
+    setApplicant(await getApplicantAction());
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   return (
@@ -364,16 +242,17 @@ export default function BecomeATenantPage() {
             <div className="flex justify-center py-16">
               <Loader />
             </div>
-          ) : applicant?.problem && !registered ? (
+          ) : applicant?.problem && (!registered || applicant.waiting) ? (
             <section className="space-y-4 rounded-xl border border-kumo-line bg-kumo-base p-5 shadow-sm sm:p-8">
               <h2 className="text-xl font-semibold text-kumo-default">
                 {applicant.waiting ? "Your application is waiting for review" : "This account can't apply"}
               </h2>
               <p className="text-kumo-subtle">
                 {applicant.waiting
-                  ? `We have your application for ${applicant.waiting.shopName}. Your account stays a customer account until the mall office approves it.`
+                  ? `We have your application for ${applicant.waiting.shopName}. Upload your business documents below. Your account stays a customer account until the mall office verifies them.`
                   : applicant.problem}
               </p>
+              {applicant.waiting && <DocumentChecklist />}
               <Link href="/account" className="inline-block font-medium text-kumo-link hover:underline">
                 Go to My Account
               </Link>
@@ -482,23 +361,6 @@ export default function BecomeATenantPage() {
 
               {step === 2 && (
                 <>
-                  <p className="text-sm text-kumo-subtle">PDF, JPG or PNG, up to 10 MB each. Only SR Mall staff can see them.</p>
-                  {TENANT_DOCUMENTS.map((d) => (
-                    <DocumentField
-                      key={d.type}
-                      label={d.label}
-                      help={d.help}
-                      required={d.required}
-                      doc={docOf(d.type)}
-                      error={errors[d.type]}
-                      onChange={(file) => uploadDoc(d.type, file)}
-                    />
-                  ))}
-                </>
-              )}
-
-              {step === 3 && (
-                <>
                   <div>
                     <div className="flex items-center justify-between">
                       <h3 className="font-medium text-kumo-default">Account</h3>
@@ -526,21 +388,12 @@ export default function BecomeATenantPage() {
                       <ReviewRow label="Address" value={form.businessAddress} />
                     </dl>
                   </div>
-                  <div>
-                    <div className="flex items-center justify-between">
-                      <h3 className="font-medium text-kumo-default">Documents</h3>
-                      <Button type="button" size="sm" variant="ghost" onClick={() => goTo(2)}>
-                        Edit
-                      </Button>
-                    </div>
-                    <dl className="divide-y divide-kumo-line">
-                      {TENANT_DOCUMENTS.map((d) => (
-                        <ReviewRow key={d.type} label={d.label} value={docOf(d.type)?.name ?? ""} />
-                      ))}
-                    </dl>
-                  </div>
+                  <p className="rounded-lg border border-kumo-line bg-kumo-recessed p-3 text-sm text-kumo-subtle">
+                    Next, upload your business documents ({applicant ? "on this page, after you send the application" : "from your tenant dashboard"}).
+                    The mall office checks them and verifies your account.
+                  </p>
                   <Checkbox
-                    label="I confirm these details and documents are accurate and belong to my business."
+                    label="I confirm these details are accurate and belong to my business."
                     checked={agreed}
                     onCheckedChange={(v) => setAgreed(v === true)}
                   />

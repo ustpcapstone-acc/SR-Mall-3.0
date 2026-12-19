@@ -1,6 +1,7 @@
 "use client";
 
 import { hasAssignedUnit } from "@/lib/products";
+import { VerifiedBadge } from "@/components/verified-badge";
 import { optimizedImage, optimizedVideo, videoPoster } from "@/lib/media";
 import { useFloors } from "@/lib/use-floors";
 import React, { useRef, useState } from "react";
@@ -203,7 +204,10 @@ export const ShopCard = ({ shop, onClick, onMessage }: ShopCardProps) => {
             />
           )}
           <div className="min-w-0">
-            <h3 className="line-clamp-2 font-display text-lg font-semibold leading-tight text-kumo-default">{shop_name}</h3>
+            <h3 className="line-clamp-2 font-display text-lg font-semibold leading-tight text-kumo-default">
+              {shop_name}
+              {shop.verified && <VerifiedBadge size={16} className="ml-1 align-[-2px]" />}
+            </h3>
             <p className="truncate text-sm text-kumo-subtle">{location}</p>
           </div>
         </div>

@@ -23,6 +23,8 @@ import { buildTenantReport, type ReportFilter } from "@/lib/tenant-report";
 import { findShop, listPublicShops, ownShop, shopKey, shopOfLease, type Shop } from "@/lib/shops";
 import { resolveWorkspace } from "@/lib/workspace-server";
 import { forgetAccount, type Account } from "@/lib/auth-server";
+import { documentCheck, type TenantDocument } from "@/lib/tenant-onboarding";
+import { toPHDateInput } from "@/lib/ph-date";
 
 /** A shop in the shape the pages use. */
 const toStorefront = (s: Shop) =>
@@ -30,6 +32,7 @@ const toStorefront = (s: Shop) =>
     id: s.id,
     tenant_id: s.tenantId,
     shop_name: s.shopName,
+    verified: s.status === "ACTIVE",
     unit_id: s.unitId,
     is_open: s.isOpen,
     description: s.description,
@@ -538,6 +541,7 @@ export async function getAllTenantsAction() {
             name: String(d.name ?? ""),
             uploadedAt: d.uploadedAt ?? null,
             expiresOn: d.expiresOn ?? null,
+            returned: d.returned?.reason ? { reason: String(d.returned.reason), at: String(d.returned.at ?? "") } : null,
           })),
           customerAccount: CUSTOMER_ROLES.includes(t.user?.role),
           description: t.description,
@@ -737,12 +741,16 @@ export async function approveTenantAction(tenantId: string, unitId?: string) {
     if (tenant.user?.isBlacklisted) {
       return { success: false, error: "This account is blocked. Unblock it in User Management first." };
     }
+    // Verified means the required documents are in and none was sent back.
+    const docs = documentCheck(Array.isArray(tenant.documents) ? (tenant.documents as TenantDocument[]) : [], toPHDateInput(new Date()));
+    if (docs.missing.length) return { success: false, error: `Can't verify yet: ${docs.missing.join(", ")} not uploaded.` };
+    if (docs.returned.length) return { success: false, error: `Can't verify yet: the ${docs.returned.join(", ")} was sent back and not uploaded again.` };
 
     const entry = await auditEntry(staff.id, {
       area: "TENANTS",
       action: "APPROVED",
       targetId: tenantId,
-      summary: `Approved the tenant ${tenant.shopName || "New shop"}`,
+      summary: `Verified the tenant account ${tenant.shopName || "New shop"}`,
       changes: auditChanges([
         ["Status", tenant.status, "ACTIVE"],
         ["Unit", tenant.unitId, unitId || tenant.unitId],
@@ -777,8 +785,8 @@ export async function approveTenantAction(tenantId: string, unitId?: string) {
     const { notify } = await import("@/lib/notify");
     await notify("MERCHANT_APPLICATION_UPDATE", {
       recipients: [tenant.userId],
-      title: `Welcome to SR Mall 🎉 · ${tenant.shopName}`,
-      message: `Your application was approved${unitId && unitId !== "PENDING_ASSIGNMENT" ? ` for Unit ${unitId}` : ""}. ${fromCustomer ? "Sign in again as a tenant, with the same email and password." : "Your tenant dashboard is ready."} Set up your storefront to go live.`,
+      title: `Your account is verified · ${tenant.shopName}`,
+      message: `The mall office checked your documents and verified your account${unitId && unitId !== "PENDING_ASSIGNMENT" ? `. Unit ${unitId} is yours` : ""}. ${fromCustomer ? "Sign in again as a tenant, with the same email and password." : "Your whole tenant dashboard is open now."} You can rent a space and set up your storefront.`,
       link: fromCustomer ? "/login?role=tenant" : "/tenantdashboard",
       email: false,
     });
@@ -787,12 +795,12 @@ export async function approveTenantAction(tenantId: string, unitId?: string) {
     if (tenant.user && tenant.user.email) {
       try {
         const { sendMallEmail } = await import("@/lib/mall-email");
-        await sendMallEmail(tenant.user.email, "Your SR Mall tenant application was approved", {
-          eyebrow: "Tenant application",
-          title: "Your application was approved",
+        await sendMallEmail(tenant.user.email, "Your SR Mall tenant account is verified", {
+          eyebrow: "Tenant account",
+          title: "Your account is verified",
           message: fromCustomer
-            ? `Hello ${tenant.user.name || "there"}, your account is now a tenant account. Sign in as a tenant with the same email and password, then set up your storefront.`
-            : `Hello ${tenant.user.name || "there"}, your tenant dashboard is ready. Set up your storefront so customers can find your shop.`,
+            ? `Hello ${tenant.user.name || "there"}, the mall office checked your documents and your account is now a verified tenant account. Sign in as a tenant with the same email and password, then rent a space and set up your storefront.`
+            : `Hello ${tenant.user.name || "there"}, the mall office checked your documents and verified your account. Your whole tenant dashboard is open: rent a space and set up your storefront.`,
           details: [
             ["Shop", tenant.shopName],
             ["Unit", unitId && unitId !== "PENDING_ASSIGNMENT" ? unitId : null],

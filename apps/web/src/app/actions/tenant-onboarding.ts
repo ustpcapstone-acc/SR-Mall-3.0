@@ -17,7 +17,6 @@ import { acceptanceData } from "@/lib/terms-server";
 import {
   checkAccount,
   checkBusiness,
-  checkDocuments,
   type StepErrors,
   type TenantApplication,
 } from "@/lib/tenant-onboarding";
@@ -119,14 +118,14 @@ export async function registerTenantAction(input: TenantApplication, acceptedTer
       category: cleanCategory(input?.category, ""),
       phone: String(input?.phone ?? "").trim(),
       businessAddress: String(input?.businessAddress ?? "").trim(),
-      documents: Array.isArray(input?.documents) ? input.documents : [],
+      // Uploaded later, from the tenant dashboard (or the waiting page for customers).
+      documents: [],
     };
 
     // Same checks as the form, run again here: the browser can't be trusted.
     const steps: [number, StepErrors][] = [
       [0, customer ? {} : checkAccount(a)],
       [1, checkBusiness(a)],
-      [2, checkDocuments(a.documents)],
     ];
     for (const [step, errors] of steps) {
       if (Object.keys(errors).length) {
@@ -212,14 +211,15 @@ export async function registerTenantAction(input: TenantApplication, acceptedTer
         roles: ["ADMIN"],
         title: customer ? "New tenant application" : "New tenant registration",
         message: customer
-          ? `${a.shopName} (${a.companyName}) applied from the customer account ${a.email} and uploaded their documents.`
-          : `${a.shopName} (${a.companyName}) registered as a tenant and uploaded their documents.`,
+          ? `${a.shopName} (${a.companyName}) applied from the customer account ${a.email}. Their documents come next; verify the account once they are in.`
+          : `${a.shopName} (${a.companyName}) registered as a tenant. Their documents come next; verify the account once they are in.`,
         link: "/admindashboard/tenant-monitoring",
       });
     });
 
     // The customer stays signed in as a customer while the office reviews it.
-    if (customer) return { success: true, redirectTo: "/account", user: null };
+    // They upload their documents on the waiting page.
+    if (customer) return { success: true, redirectTo: "/become-a-tenant", user: null };
 
     await startSession(user.id, "TENANT");
     return {

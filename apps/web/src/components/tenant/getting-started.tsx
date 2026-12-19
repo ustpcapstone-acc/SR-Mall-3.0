@@ -6,6 +6,8 @@ import { Button } from "@cloudflare/kumo";
 import { Check } from "@phosphor-icons/react";
 
 export type SetupProgress = {
+  /** The mall office verified the account (documents checked). */
+  verified: boolean;
   hasSpace: boolean;
   hasPendingRequest: boolean;
   storefront: { logo: boolean; description: boolean; product: boolean };
@@ -25,7 +27,7 @@ export function GettingStarted({
   opening: boolean;
 }) {
   const router = useRouter();
-  const { hasSpace, hasPendingRequest, storefront } = progress;
+  const { verified, hasSpace, hasPendingRequest, storefront } = progress;
   const missing = [
     !storefront.logo && "a logo",
     !storefront.description && "a description",
@@ -35,14 +37,21 @@ export function GettingStarted({
   const steps = [
     { title: "Create your account", done: true, help: "Done." },
     {
+      title: "Get your account verified",
+      done: verified,
+      help: "Upload your business documents above. The mall office checks them and verifies your account.",
+    },
+    {
       title: "Choose a space and send a request",
       done: hasSpace || hasPendingRequest,
-      help: "Pick an available space on Rent a Space and choose how many months.",
-      action: (
+      help: verified
+        ? "Pick an available space on Rent a Space and choose how many months."
+        : "Available once your account is verified.",
+      action: verified ? (
         <Button variant="primary" onClick={() => router.push("/tenantdashboard/rent-a-space")}>
           Choose a space
         </Button>
-      ),
+      ) : undefined,
     },
     {
       title: "Pay at the management office and get approved",

@@ -122,7 +122,7 @@ export default function TenantHomePage() {
       <DocumentsReminder />
 
       <GettingStarted
-        progress={{ hasSpace: spaces.length > 0, hasPendingRequest: pending.length > 0, storefront: data.storefront }}
+        progress={{ verified: data.verified, hasSpace: spaces.length > 0, hasPendingRequest: pending.length > 0, storefront: data.storefront }}
         opening={opening === "/tenantdashboard/digital-storefront"}
         onOpenStorefront={() => spaces[0] && open(spaces[0].id, "/tenantdashboard/digital-storefront")}
       />

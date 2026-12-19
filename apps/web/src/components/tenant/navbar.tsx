@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/app/providers";
 // @ts-ignore
@@ -8,6 +8,8 @@ import { useRouter } from "next/navigation";
 import { DashboardThemeToggle } from "../theme-toggle";
 import NotificationDropdown from "../notification-dropdown";
 import { FindOrderButton } from "./find-order";
+import { VerifiedBadge } from "@/components/verified-badge";
+import { loadWorkspaces } from "@/lib/use-workspaces";
 import { Bell, ChevronDown, LogOut, Search, User, Menu } from "lucide-react";
 
 interface TenantNavbarProps {
@@ -18,6 +20,19 @@ export const TenantNavbar = ({ onMenuClick }: TenantNavbarProps) => {
   const { logout, user } = useAuth();
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const router = useRouter();
+  /** null while loading. */
+  const [verified, setVerified] = useState<boolean | null>(null);
+  useEffect(() => {
+    let alive = true;
+    loadWorkspaces(user?.id)
+      .then((res) => {
+        if (alive && res.success) setVerified(res.data.verified);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [user?.id]);
 
   const handleLogout = () => {
     logout();
@@ -86,8 +101,9 @@ export const TenantNavbar = ({ onMenuClick }: TenantNavbarProps) => {
                 <span className="text-xs font-bold text-charcoal dark:text-white">
                   {user?.name?.split(" ")[0] || "Tenant"}
                 </span>
-                <span className="text-xs text-slate-500 dark:text-slate-400 font-medium tracking-tight">
-                  Account
+                <span className="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400 font-medium tracking-tight">
+                  {verified && <VerifiedBadge size={12} />}
+                  {verified === null ? "Account" : verified ? "Verified" : "Not verified yet"}
                 </span>
               </div>
               <ChevronDown

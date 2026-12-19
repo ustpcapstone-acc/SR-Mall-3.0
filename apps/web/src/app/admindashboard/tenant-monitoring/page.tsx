@@ -63,6 +63,7 @@ import {
 } from "@/app/actions/finance";
 import { BillReasonDialog } from "@/components/admin/bill-controls";
 import { TenantDocuments } from "@/components/admin/tenant-documents";
+import { VerifiedBadge } from "@/components/verified-badge";
 import { documentCheck, permitText } from "@/lib/tenant-onboarding";
 import { toPHDateInput } from "@/lib/ph-date";
 import { ProofDialog } from "@/components/admin/proof-viewer";
@@ -107,7 +108,7 @@ interface Tenant {
   /** The first lease whose contract ends within LEASE_SOON_DAYS (or already ended). */
   leaseEnding?: { unitId: string; lastDay: string; days: number } | null;
   /** Business documents on file (no links; those are made when opened). */
-  documents?: { type: string; name: string; uploadedAt: string | null; expiresOn: string | null }[];
+  documents?: { type: string; name: string; uploadedAt: string | null; expiresOn: string | null; returned?: { reason: string; at: string } | null }[];
   /** Missing required documents and the business permit's state. */
   docCheck?: ReturnType<typeof documentCheck>;
   rentCost?: number;
@@ -122,8 +123,8 @@ interface Tenant {
 }
 
 const STATUS_TEXT: Record<string, { label: string; className: string }> = {
-  ACTIVE: { label: "Active", className: "text-kumo-success" },
-  PENDING: { label: "Waiting for approval", className: "text-kumo-warning" },
+  ACTIVE: { label: "Verified", className: "text-kumo-success" },
+  PENDING: { label: "Not verified yet", className: "text-kumo-warning" },
   INACTIVE: { label: "Inactive", className: "text-kumo-subtle" },
   SUSPENDED: { label: "Suspended", className: "text-kumo-danger" },
   REJECTED: { label: "Rejected", className: "text-kumo-danger" },
@@ -200,9 +201,10 @@ function DocsNote({ tenant, inline }: { tenant: Tenant; inline?: boolean }) {
   const c = tenant.docCheck!;
   const parts = [
     c.missing.length ? `Missing ${c.missing.length === 1 ? c.missing[0] : `${c.missing.length} documents`}` : null,
+    c.returned.length ? `Sent back: ${c.returned.join(", ")}` : null,
     permitText(c.permitState, c.permitDays, c.expiresOn, (d) => formatPHDate(`${d}T00:00:00+08:00`)),
   ].filter(Boolean);
-  const danger = c.missing.length > 0 || c.permitState === "EXPIRED";
+  const danger = c.missing.length > 0 || c.returned.length > 0 || c.permitState === "EXPIRED";
   const Tag = inline ? "span" : "p";
   return <Tag className={cn("text-sm font-medium", danger ? "text-kumo-danger" : "text-kumo-warning")}>{parts.join(". ")}.</Tag>;
 }
@@ -555,30 +557,23 @@ export default function TenantMonitoring() {
   };
 
   const handleApproveTenant = async (tenantId: string) => {
-    if (!selectedUnitForApproval) {
-      setToast({ msg: "Choose a unit to assign first.", type: "error" });
-      return;
-    }
-
     try {
       setIsApproving(tenantId);
-      const result = await approveTenantAction(
-        tenantId,
-        selectedUnitForApproval,
-      );
+      // The unit is optional: a verified tenant can rent one from their dashboard.
+      const result = await approveTenantAction(tenantId, selectedUnitForApproval || undefined);
       if (result.success) {
         setToast({
-          msg: "Application approved. The account is now a tenant account.",
+          msg: "Account verified. The tenant can now use the whole dashboard.",
           type: "success",
         });
         setSelectedTenant(null);
         setSelectedUnitForApproval("");
         loadTenants();
       } else {
-        setToast({ msg: result.error || "Couldn't approve the application.", type: "error" });
+        setToast({ msg: result.error || "Couldn't verify the account.", type: "error" });
       }
     } catch (error) {
-      setToast({ msg: "Couldn't approve the application. Check your connection.", type: "error" });
+      setToast({ msg: "Couldn't verify the account. Check your connection.", type: "error" });
     } finally {
       setIsApproving(null);
     }
@@ -1659,19 +1654,27 @@ export default function TenantMonitoring() {
             {canManage && selectedTenant.status === "PENDING" && (
               <section className="space-y-3 rounded-lg border border-kumo-line bg-kumo-recessed p-4">
                 <div>
-                  <h3 className="text-sm font-semibold text-kumo-default">Approve Application</h3>
+                  <h3 className="text-sm font-semibold text-kumo-default">Verify account</h3>
                   <p className="text-sm text-kumo-subtle">
                     {selectedTenant.customerAccount
-                      ? "Applied with a customer account. Approving makes it a tenant account; rejecting keeps it a customer account."
-                      : "Assign a unit to approve this merchant. Rejecting turns the new account into a customer account."}
+                      ? "Applied with a customer account. Verifying makes it a tenant account; rejecting keeps it a customer account."
+                      : "Check the documents, then verify the account. Rejecting turns the new account into a customer account."}
+                  </p>
+                  <p className={cn("mt-1 text-sm font-medium", selectedTenant.docCheck?.ready ? "text-kumo-default" : "text-kumo-warning")}>
+                    {selectedTenant.docCheck?.ready
+                      ? "All required documents are in."
+                      : `${selectedTenant.docCheck?.requiredDone ?? 0} of ${selectedTenant.docCheck?.requiredCount ?? 3} required documents ready. You can verify once they are all in.`}{" "}
+                    <button type="button" onClick={handleViewDocuments} className="cursor-pointer font-normal text-kumo-link hover:underline">
+                      See documents
+                    </button>
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <Choice
-                    label="Unit to assign"
+                    label="Unit to assign (optional)"
                     value={selectedUnitForApproval || "none"}
                     items={{
-                      none: "Select a unit",
+                      none: "No unit yet",
                       ...Object.fromEntries(availableSlots.map((slot) => [slot.unit_id, `${slot.unit_id}, ${slot.sqm_size} sqm`])),
                     }}
                     onChange={(v) => setSelectedUnitForApproval(v === "none" ? "" : v)}
@@ -1680,10 +1683,10 @@ export default function TenantMonitoring() {
                   <Button
                     variant="primary"
                     loading={isApproving === selectedTenant.id}
-                    disabled={!selectedUnitForApproval}
+                    disabled={!selectedTenant.docCheck?.ready}
                     onClick={() => handleApproveTenant(selectedTenant.id)}
                   >
-                    Approve &amp; Assign Unit
+                    Verify account
                   </Button>
                 </div>
                 <div className="space-y-2 border-t border-kumo-line pt-3">
@@ -1874,7 +1877,21 @@ export default function TenantMonitoring() {
       >
         {selectedTenant && (
           <div className="space-y-6">
-            <TenantDocuments tenantId={selectedTenant.id} documents={selectedTenant.documents ?? []} check={selectedTenant.docCheck} />
+            <TenantDocuments
+              tenantId={selectedTenant.id}
+              documents={selectedTenant.documents ?? []}
+              check={selectedTenant.docCheck}
+              canReturn={canManage}
+              onReturned={(type, reason) => {
+                // Show it at once; the list reloads behind it.
+                setSelectedTenant((t) => {
+                  if (!t) return t;
+                  const documents = (t.documents ?? []).map((d) => (d.type === type ? { ...d, returned: { reason, at: new Date().toISOString() } } : d));
+                  return { ...t, documents, docCheck: documentCheck(documents as any, toPHDateInput(new Date())) };
+                });
+                loadTenants();
+              }}
+            />
 
             <section className="space-y-3">
               <h3 className="text-sm font-semibold text-kumo-default">Contract and voucher</h3>
@@ -2081,7 +2098,12 @@ function Choice({
 
 function TenantStatus({ status }: { status: string }) {
   const s = STATUS_TEXT[status] ?? STATUS_TEXT.INACTIVE;
-  return <span className={cn("whitespace-nowrap text-sm font-medium", s.className)}>{s.label}</span>;
+  return (
+    <span className={cn("inline-flex items-center gap-1 whitespace-nowrap text-sm font-medium", s.className)}>
+      {status === "ACTIVE" && <VerifiedBadge size={16} />}
+      {s.label}
+    </span>
+  );
 }
 
 /** Who to reach about this tenant, with tap-to-call and email links. */

@@ -51,6 +51,8 @@ export async function getWorkspacesAction(): Promise<
         /** null for the owner; the sections a staff account can open. */
         staffPermissions: string[] | null;
         staffRole: string | null;
+        /** The mall office verified the account (ACTIVE). Until then most pages are locked. */
+        verified: boolean;
       };
     }
   | Fail
@@ -77,6 +79,7 @@ export async function getWorkspacesAction(): Promise<
         shopName: tenant.shopName,
         staffPermissions: tenant.staff?.permissions ?? null,
         staffRole: tenant.staff?.roleName ?? null,
+        verified: tenant.status === "ACTIVE",
         spaces: spaces.map((s) => ({
           id: s.id,
           unitId: s.unitId,

@@ -49,7 +49,12 @@ export type TenantDocument = {
   uploadedAt?: string;
   /** Business permit only: the last day it is valid, YYYY-MM-DD. */
   expiresOn?: string;
+  /** Sent back by the mall office: why, and when (ISO). A new upload clears it. */
+  returned?: { reason: string; at: string };
 };
+
+/** Longest reason the mall office can give for sending a document back. */
+export const RETURN_REASON_MAX = 300;
 
 /** A business permit this close to its end date counts as "expiring soon". */
 export const PERMIT_SOON_DAYS = 30;
@@ -57,8 +62,12 @@ export const PERMIT_SOON_DAYS = 30;
 export type PermitState = "EXPIRED" | "SOON" | "OK" | "NO_DATE" | "NONE";
 
 /** What's missing or running out in a tenant's documents. `today` is YYYY-MM-DD, Manila. */
-export function documentCheck(docs: Pick<TenantDocument, "type" | "expiresOn">[], today: string) {
+export function documentCheck(docs: Pick<TenantDocument, "type" | "expiresOn" | "returned">[], today: string) {
   const missing = TENANT_DOCUMENTS.filter((t) => t.required && !docs.some((d) => d.type === t.type)).map((t) => t.label);
+  // Sent back by the mall office and not uploaded again yet.
+  const returned = TENANT_DOCUMENTS.filter((t) => docs.some((d) => d.type === t.type && d.returned)).map((t) => t.label);
+  const requiredCount = TENANT_DOCUMENTS.filter((t) => t.required).length;
+  const requiredDone = TENANT_DOCUMENTS.filter((t) => t.required && docs.some((d) => d.type === t.type && !d.returned)).length;
   const permit = docs.find((d) => d.type === "BUSINESS_PERMIT");
   const expiresOn = permit?.expiresOn ?? null;
   let permitDays: number | null = null;
@@ -72,7 +81,18 @@ export function documentCheck(docs: Pick<TenantDocument, "type" | "expiresOn">[]
         : permitDays <= PERMIT_SOON_DAYS
           ? "SOON"
           : "OK";
-  return { missing, permitState, expiresOn, permitDays, needsAction: missing.length > 0 || permitState === "EXPIRED" || permitState === "SOON" };
+  return {
+    missing,
+    returned,
+    requiredCount,
+    requiredDone,
+    /** Everything required is in and nothing was sent back: the account can be verified. */
+    ready: missing.length === 0 && returned.length === 0,
+    permitState,
+    expiresOn,
+    permitDays,
+    needsAction: missing.length > 0 || returned.length > 0 || permitState === "EXPIRED" || permitState === "SOON",
+  };
 }
 
 /** Plain words for the business permit's state, or null when there's nothing to say. */

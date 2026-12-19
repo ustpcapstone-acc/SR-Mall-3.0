@@ -195,6 +195,8 @@ export async function getRentASpaceAction() {
       success: true as const,
       data: {
         shopName: tenant.shopName,
+        /** The mall office verified the account; until then no rent requests. */
+        verified: tenant.status === "ACTIVE",
         /** What the storefront still lacks (for the Home checklist). */
         storefront: {
           logo: !!shop?.logoUrl,
@@ -249,6 +251,9 @@ export async function getRentASpaceAction() {
 export async function createRentRequestAction(input: { unitId: string; months: number; note?: string }) {
   try {
     const tenant = await myTenant();
+    if (tenant.status === "PENDING") {
+      return fail("Your account isn't verified yet. Upload your documents on Home; once the mall office verifies them you can rent a space.");
+    }
     const unitId = String(input?.unitId ?? "");
     const months = Number(input?.months);
     const note = String(input?.note ?? "").trim().slice(0, 1000) || null;
@@ -551,7 +556,10 @@ export async function approveRentRequestAction(
       if (req.tenant.user.role !== "TENANT") {
         throw new UserError("This account isn't a tenant yet. Approve its application in Tenant Monitoring first.");
       }
-      if (!["ACTIVE", "PENDING"].includes(req.tenant.status)) {
+      if (req.tenant.status === "PENDING") {
+        throw new UserError("This tenant's account isn't verified yet. Verify it in Tenant Monitoring first.");
+      }
+      if (req.tenant.status !== "ACTIVE") {
         throw new UserError(`This tenant's account is ${req.tenant.status.toLowerCase()}. Reactivate it first.`);
       }
 

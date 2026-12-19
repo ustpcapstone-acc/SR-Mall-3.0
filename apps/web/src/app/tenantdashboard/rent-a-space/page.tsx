@@ -97,6 +97,13 @@ export default function RentASpacePage() {
         </p>
       </header>
 
+      {!data.verified && (
+        <Banner
+          variant="default"
+          description="Your account isn't verified yet. Upload your business documents on Home; once the mall office verifies them you can send a rent request."
+        />
+      )}
+
       {/* Your spaces */}
       <section className="space-y-3">
         <h2 className="text-lg font-semibold text-kumo-default">Your spaces</h2>

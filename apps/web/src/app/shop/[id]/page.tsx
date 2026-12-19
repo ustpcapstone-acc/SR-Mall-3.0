@@ -1,6 +1,7 @@
 "use client";
 
 import { formatPrice } from "@/lib/price";
+import { VerifiedBadge } from "@/components/verified-badge";
 import { optimizedImage, optimizedVideo, realPicture, isVideoUrl, videoPoster } from "@/lib/media";
 import {
   availabilityLabel,
@@ -517,6 +518,7 @@ export default function ShopProfilePage() {
                   <div className="min-w-0 pb-0.5">
                     <h1 className="font-display text-3xl sm:text-4xl lg:text-5xl font-semibold tracking-tight text-white">
                       {shop.shop_name}
+                      {shop.verified && <VerifiedBadge size={24} className="ml-2 align-middle" />}
                     </h1>
                     {shop.category && (
                       <p className="mt-1.5 text-xs font-semibold text-white/70">
