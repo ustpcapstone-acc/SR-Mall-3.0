@@ -1,0 +1,174 @@
+/**
+ * Mall Map: the traced floor plan (mall-map-data.ts) combined with the
+ * office's changes and the units linked to places. Plain math here, no
+ * Leaflet, so it works on the server and in tests too.
+ */
+import {
+  CATEGORIES,
+  FLOORS,
+  GEO,
+  LABEL_AT,
+  PLACES,
+  type MapCategoryId,
+  type MapFloorId,
+  type Pt,
+} from "@/lib/mall-map-data";
+
+/** What the office changed on one place (null: the plan's own value). */
+export type MapEdit = {
+  name?: string | null;
+  category?: string | null;
+  description?: string | null;
+  unitId?: string | null;
+  hidden?: boolean;
+  photoUrl?: string | null;
+  hours?: string | null;
+  phone?: string | null;
+  keywords?: string | null;
+};
+
+/** A shop's public profile, for the place panel. */
+export type MapShop = {
+  id: string;
+  name: string;
+  logoUrl: string | null;
+  cover: string | null;
+  category: string | null;
+  description: string | null;
+  phone: string | null;
+  openingHours: string | null;
+  isOpen: boolean;
+  /** A sale running now. */
+  sale: { title: string; endsOn: string } | null;
+};
+
+/** A unit linked to a place: its shop when rented, and whether it is free. */
+export type MapUnit = {
+  slotId: string;
+  unitId: string;
+  status: string;
+  sqm: number;
+  rent: number;
+  /** The first photo of the space. */
+  photo: string | null;
+  shop: MapShop | null;
+};
+
+export type MapPlace = {
+  id: string;
+  floor: MapFloorId;
+  cat: MapCategoryId;
+  name: string;
+  desc: string;
+  tag: string | null;
+  kind: "unit" | "area";
+  poly: Pt[];
+  center: Pt;
+  /** The number on its badge; null for icon badges (restrooms, stairs, parking, areas). */
+  num: number | null;
+  areaM2: number;
+  /** True when the area was measured from the drawing, not given on the plan. */
+  areaIsPlan: boolean;
+  hidden: boolean;
+  unit: MapUnit | null;
+  unitId: string | null;
+  photoUrl: string | null;
+  hours: string | null;
+  phone: string | null;
+  keywords: string | null;
+  /** The office changed something here. */
+  edited: boolean;
+  /** The name on the floor plan, before any change. */
+  planName: string;
+};
+
+export const CATEGORY = Object.fromEntries(CATEGORIES.map((c) => [c.id, c])) as Record<MapCategoryId, (typeof CATEGORIES)[number]>;
+export const FLOOR = Object.fromEntries(FLOORS.map((f) => [f.id, f])) as Record<MapFloorId, (typeof FLOORS)[number]>;
+const ICON_CATS = new Set<MapCategoryId>(["restroom", "transit", "parking"]);
+
+/* ---------- plan point to latitude / longitude ---------- */
+const M_PER_DEG = 111320;
+const rad = (d: number) => (d * Math.PI) / 180;
+
+export function toLatLng(pt: Pt): [number, number] {
+  const { anchor, bearing, scale } = GEO;
+  const dx = (pt[0] - anchor.x) * scale;
+  const dy = (pt[1] - anchor.y) * scale;
+  const s = Math.sin(rad(bearing));
+  const c = Math.cos(rad(bearing));
+  const east = dx * s + dy * c;
+  const north = dx * c - dy * s;
+  return [anchor.lat + north / M_PER_DEG, anchor.lng + east / (M_PER_DEG * Math.cos(rad(anchor.lat)))];
+}
+
+/** Metres between two plan points. */
+export const planDistance = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1]) * GEO.scale;
+
+function centroid(poly: Pt[]): Pt {
+  let a = 0;
+  let x = 0;
+  let y = 0;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const f = poly[j][0] * poly[i][1] - poly[i][0] * poly[j][1];
+    a += f;
+    x += (poly[j][0] + poly[i][0]) * f;
+    y += (poly[j][1] + poly[i][1]) * f;
+  }
+  if (Math.abs(a) < 1e-9) return poly[0];
+  return [x / (3 * a), y / (3 * a)];
+}
+
+function areaOf(poly: Pt[]) {
+  let a = 0;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) a += poly[j][0] * poly[i][1] - poly[i][0] * poly[j][1];
+  return Math.abs(a / 2) * GEO.scale * GEO.scale;
+}
+
+const circlePoly = (cx: number, cy: number, r: number, n = 40): Pt[] =>
+  Array.from({ length: n }, (_, i) => [cx + r * Math.cos((i / n) * 2 * Math.PI), cy + r * Math.sin((i / n) * 2 * Math.PI)]);
+
+/** Every place of the plan, with the office's changes and linked units applied (hidden ones included). */
+export function buildPlaces(edits: Record<string, MapEdit> = {}, units: Record<string, MapUnit> = {}): MapPlace[] {
+  let n = 0;
+  return PLACES.map((p) => {
+    const poly = p.circle ? circlePoly(...p.circle) : (p.poly ?? []);
+    const kind = p.kind === "area" ? "area" : "unit";
+    const e = edits[p.id] ?? {};
+    const cat = (e.category && e.category in CATEGORY ? e.category : p.cat) as MapCategoryId;
+    const iconBadge = kind === "area" || ICON_CATS.has(cat);
+    const unit = e.unitId ? (units[e.unitId] ?? null) : null;
+    // A rented unit shows its shop's name, unless the office typed one.
+    const name = e.name || (unit?.shop && unit.status === "OCCUPIED" ? unit.shop.name : null) || p.name;
+    return {
+      id: p.id,
+      floor: p.floor,
+      cat,
+      name,
+      desc: e.description ?? p.desc ?? "",
+      tag: p.tag ?? null,
+      kind,
+      poly,
+      center: LABEL_AT[p.id] ?? (p.circle ? [p.circle[0], p.circle[1]] : centroid(poly)),
+      num: iconBadge ? null : ++n,
+      areaM2: p.area ?? Math.round(areaOf(poly)),
+      areaIsPlan: !p.area,
+      hidden: !!e.hidden,
+      unit,
+      unitId: e.unitId ?? null,
+      photoUrl: e.photoUrl ?? null,
+      hours: e.hours ?? null,
+      phone: e.phone ?? null,
+      keywords: e.keywords ?? null,
+      edited: !!edits[p.id],
+      planName: p.name,
+    };
+  });
+}
+
+/** How a linked unit's availability reads to visitors. */
+export function unitState(unit: MapUnit | null): { word: string; tone: "free" | "pending" | "taken" } | null {
+  if (!unit) return null;
+  if (unit.status === "AVAILABLE") return { word: "Available to rent", tone: "free" };
+  if (unit.status === "RESERVED") return { word: "Pending", tone: "pending" };
+  return { word: unit.status === "OCCUPIED" ? "Rented" : "Not available", tone: "taken" };
+}

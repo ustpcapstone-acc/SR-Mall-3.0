@@ -4,6 +4,7 @@
  */
 import { addDays, addMonths } from "@/lib/leasing";
 import { formatPHDate, phDayStart, toPHDateInput } from "@/lib/ph-date";
+import { systemNow } from "@/lib/clock";
 
 export const PERIODS = { today: "Today", week: "This week", month: "This month", year: "This year" } as const;
 export type Period = keyof typeof PERIODS;
@@ -21,7 +22,7 @@ const span = (start: Date, end: Date) => {
   return toPHDateInput(start) === toPHDateInput(last) ? formatPHDate(start) : `${formatPHDate(start)} to ${formatPHDate(last)}`;
 };
 
-export function periodRange(period: Period, now: Date = new Date()) {
+export function periodRange(period: Period, now: Date = systemNow()) {
   const today = toPHDateInput(now);
   const todayStart = phDayStart(today);
   let buckets: Bucket[];

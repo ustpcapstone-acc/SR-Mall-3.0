@@ -7,6 +7,7 @@ import type { ScheduleEntry, ScheduleStatus } from "@/app/actions/payment-schedu
 import { addDays, addMonths, daysUntil, invoiceStatus, peso } from "@/lib/leasing";
 import { formatPHDate } from "@/lib/ph-date";
 import { monthsCovered } from "@/lib/rent-bills";
+import { systemNow } from "@/lib/clock";
 
 /**
  * UPCOMING: a month with no bill yet. COVERED: the lease is paid through it, but
@@ -60,7 +61,7 @@ export function contractSchedule({
   contract,
   lease,
   bills,
-  now = new Date(),
+  now = systemNow(),
 }: {
   contract: { startDate: Date | string; endDate: Date | string; months: number; monthlyRent: number; cancelled: boolean };
   lease: { active: boolean; paidThrough: Date | string };

@@ -6,6 +6,7 @@ import { Navbar } from "@/components/navbar";
 import { PublicHeader } from "@/components/public-header";
 import { ABOUT_SECTIONS, type AboutSections } from "@/lib/about";
 import { optimizedImage } from "@/lib/media";
+import { ConsentedMapEmbed } from "@/components/cookie-consent";
 
 const CARD = "rounded-2xl border border-kumo-line bg-kumo-base";
 const SOCIAL_ICONS: Record<string, typeof Globe> = { Facebook, Instagram, Website: Globe };
@@ -223,14 +224,7 @@ export function AboutView({ config, sections }: { config: Record<string, any> | 
                   <Heading>Location</Heading>
                   <div className={location.imageUrl ? "grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]" : ""}>
                     <div className={`${CARD} relative min-h-88 overflow-hidden sm:min-h-104`}>
-                      <iframe
-                        title="Map to SR Mall"
-                        src={location.mapSrc}
-                        className="absolute inset-0 size-full border-0"
-                        allowFullScreen
-                        loading="lazy"
-                        referrerPolicy="no-referrer-when-downgrade"
-                      />
+                      <ConsentedMapEmbed src={location.mapSrc} className="absolute inset-0 size-full border-0" />
                     </div>
                     {location.imageUrl && <Picture url={location.imageUrl} alt="SR Mall" className="aspect-4/3 lg:aspect-auto lg:min-h-full" />}
                   </div>

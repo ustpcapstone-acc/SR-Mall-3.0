@@ -9,6 +9,7 @@
  * nodemailer / googleapis are imported lazily so the Workers bundle never
  * loads them unless Gmail is actually used.
  */
+import { emailsHeld } from "@/lib/email-hold";
 
 export async function sendGmail(options: {
   to: string;
@@ -20,6 +21,12 @@ export async function sendGmail(options: {
   html?: string;
 }) {
   const { to, cc, bcc, subject, text, html } = options;
+
+  // A scheduled job on simulated time (lib/clock-server runJob): log, don't send.
+  if (emailsHeld()) {
+    console.info("[EMAIL_HELD] simulated time, not sent:", subject);
+    return { success: true, method: "Held (simulated time)" };
+  }
 
   // ─── Option 0: Resend (HTTP, works on Cloudflare Workers) ───
   const resendKey = process.env.RESEND_API_KEY;

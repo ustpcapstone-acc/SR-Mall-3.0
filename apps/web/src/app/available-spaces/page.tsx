@@ -6,12 +6,10 @@ import { Footer } from "@/components/footer";
 import { ChatBox } from "@/components/chat-box";
 import { ChatLauncher } from "@/components/chat-launcher";
 import { FilterRow, PublicHeader, PublicSearch } from "@/components/public-header";
-import { PublicFloorMap } from "@/components/public-floor-map";
+import { PublicMallMap } from "@/components/mall-map/public-mall-map";
 import { SpaceCard } from "@/components/space-card";
 import { Loader2, Store } from "lucide-react";
 import { getPublicAreaSlots } from "@/app/actions/space-slot";
-import { getPublicFloorLayoutsAction } from "@/app/actions/floors";
-import { AUTO_LAYOUT, type FloorLayout } from "@/lib/floor-layout";
 import { useFloors } from "@/lib/use-floors";
 import { useAuth } from "@/app/providers";
 import { AreaSlot } from "@srmall/database";
@@ -30,7 +28,7 @@ const SIZES = [
 
 const VIEWS = [
   { id: "list", label: "List" },
-  { id: "map", label: "Floor map" },
+  { id: "map", label: "Mall map" },
 ];
 
 export default function AvailableSpacesPage() {
@@ -41,7 +39,6 @@ export default function AvailableSpacesPage() {
   const [view, setView] = useState("list");
   const [floorChoice, setFloorChoice] = useState("all");
   const [sizeChoice, setSizeChoice] = useState("any");
-  const [layouts, setLayouts] = useState<Record<string, FloorLayout>>({});
   const { floors } = useFloors();
   const [selectedSlot, setSelectedSlot] = useState<AreaSlot | null>(null);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
@@ -52,15 +49,9 @@ export default function AvailableSpacesPage() {
 
   useEffect(() => {
     fetchSlots();
+    // The home page's "Open the full map" link.
+    if (new URLSearchParams(window.location.search).get("view") === "map") setView("map");
   }, []);
-
-  // The map's saved positions and floor plans are only needed once it is opened.
-  useEffect(() => {
-    if (view !== "map") return;
-    getPublicFloorLayoutsAction()
-      .then((res) => res.success && setLayouts(res.data))
-      .catch(() => {});
-  }, [view]);
 
   const fetchSlots = async (silent = false) => {
     if (!silent) setLoading(true);
@@ -83,8 +74,7 @@ export default function AvailableSpacesPage() {
   // Only floors that have something to rent.
   const floorOptions = floors.filter((f) => listed.some((s) => s.floor === f.id));
   const chosenFloor = floorOptions.some((f) => f.id === floorChoice) ? floorChoice : "all";
-  // The map draws one floor at a time.
-  const shownFloor = view === "map" && chosenFloor === "all" ? (floorOptions[0]?.id ?? "all") : chosenFloor;
+  const shownFloor = chosenFloor;
   const size = SIZES.find((s) => s.id === sizeChoice) ?? SIZES[0];
   const filteredSlots = listed.filter(
     (slot) =>
@@ -98,7 +88,7 @@ export default function AvailableSpacesPage() {
     setSizeChoice("any");
     setFloorChoice("all");
   };
-  const onMap = view === "map" && shownFloor !== "all";
+  const onMap = view === "map";
 
   const openSlot = (slot: AreaSlot) =>
     slotAccess(slot as any, user?.id).open
@@ -147,18 +137,16 @@ export default function AvailableSpacesPage() {
           {!loading && listed.length > 0 && (
             <div className="mb-6 space-y-3">
               <FilterRow label="View" options={VIEWS} value={view} onChange={setView} />
-              {floorOptions.length > 0 && (
+              {/* The mall map has its own floors and search. */}
+              {!onMap && floorOptions.length > 0 && (
                 <FilterRow
                   label="Floor"
-                  options={[
-                    ...(view === "list" ? [{ id: "all", label: "All floors" }] : []),
-                    ...floorOptions.map((f) => ({ id: f.id, label: f.name })),
-                  ]}
+                  options={[{ id: "all", label: "All floors" }, ...floorOptions.map((f) => ({ id: f.id, label: f.name }))]}
                   value={shownFloor}
                   onChange={setFloorChoice}
                 />
               )}
-              <FilterRow label="Size" options={SIZES} value={sizeChoice} onChange={setSizeChoice} />
+              {!onMap && <FilterRow label="Size" options={SIZES} value={sizeChoice} onChange={setSizeChoice} />}
             </div>
           )}
 
@@ -169,21 +157,10 @@ export default function AvailableSpacesPage() {
             </div>
           ) : onMap ? (
             <>
-              <p className="mb-4 text-sm text-kumo-subtle" role="status">
-                {filteredSlots.length > 0
-                  ? `${filteredSlots.length} ${filteredSlots.length === 1 ? "unit matches" : "units match"} on this floor`
-                  : "No unit on this floor matches. Try another floor or size."}
+              <p className="mb-4 text-sm text-kumo-subtle">
+                Units you can rent are green, pending ones orange. Pick a place to see its details.
               </p>
-              <PublicFloorMap
-                key={shownFloor}
-                units={slots
-                  .filter((s) => s.floor === shownFloor)
-                  .sort((a, b) => a.unit_id.localeCompare(b.unit_id, undefined, { numeric: true, sensitivity: "base" }))}
-                layout={layouts[shownFloor] ?? AUTO_LAYOUT}
-                matches={new Set(filteredSlots.map((s) => s.id))}
-                viewerId={user?.id}
-                onOpen={openSlot}
-              />
+              <PublicMallMap slots={slots} viewerId={user?.id} onOpen={openSlot} />
             </>
           ) : filteredSlots.length > 0 ? (
             <>

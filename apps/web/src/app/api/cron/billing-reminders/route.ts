@@ -1,13 +1,15 @@
 import { NextResponse } from "next/server";
 import { skipDuplicateCron } from "@/lib/cron-guard";
+import { runJob, skipWhileSimulated } from "@/lib/clock-server";
 import { prisma } from "@srmall/database";
 import { sendMallEmail } from "@/lib/mall-email";
 import { signalChat } from "@/lib/chat-signal";
 import { peso } from "@/lib/leasing";
 import { formatPHDate } from "@/lib/ph-date";
 import { notify, resolveChannels } from "@/lib/notify";
+import { systemNow } from "@/lib/clock";
 
-export async function GET(req: Request) {
+async function handle(req: Request) {
   const skip = skipDuplicateCron(req);
   if (skip) return skip;
   // Sends messages and email, so (like the lease job) only Vercel's scheduler or
@@ -17,7 +19,7 @@ export async function GET(req: Request) {
     return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
   }
   try {
-    const today = new Date();
+    const today = systemNow();
     today.setHours(0, 0, 0, 0); // Normalize to midnight
 
     // Fetch all pending invoices
@@ -188,4 +190,11 @@ export async function GET(req: Request) {
       { status: 500 }
     );
   }
+}
+
+// On the system clock; while it is simulated the job's emails are held (lib/clock-server).
+export async function GET(req: Request) {
+  const waiting = await skipWhileSimulated(req);
+  if (waiting) return waiting;
+  return runJob(() => handle(req));
 }

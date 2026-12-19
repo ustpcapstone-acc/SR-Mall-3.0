@@ -5,6 +5,7 @@
  */
 import { addMonths, daysUntil, renewalStage, type LeaseSettingsData } from "@/lib/leasing";
 import { phDayStart, toPHDateInput } from "@/lib/ph-date";
+import { systemNow } from "@/lib/clock";
 
 /** Bills still waiting for money (a slip being checked counts). */
 export const OPEN_BILL = ["PENDING", "OVERDUE", "REJECTED", "REVIEWING"];
@@ -52,7 +53,7 @@ export function checkLeaseEdit(
   lease: { startDate: Date; endDate: Date; monthlyRent: number },
   form: LeaseEdit,
   openBill: string | null,
-  now: Date = new Date(),
+  now: Date = systemNow(),
 ): string | { endDate: Date; monthlyRent: number; reason: string; dateChanged: boolean } {
   const reason = String(form?.reason ?? "").trim().slice(0, 500);
   const monthlyRent = Math.round(Number(form?.monthlyRent) * 100) / 100;
@@ -124,7 +125,7 @@ type PayableLease = {
  * The month choices that stay inside the contract. Rent already due can always
  * be paid one month at a time, with or without a newer contract.
  */
-export function advanceChoices(lease: PayableLease, now: Date = new Date()) {
+export function advanceChoices(lease: PayableLease, now: Date = systemNow()) {
   const { endDate, contractEnd } = lease;
   return ADVANCE_MONTHS.filter(
     (months) =>
@@ -139,7 +140,7 @@ export function advanceBlocker(
   lease: PayableLease & { status: string },
   hasOpenBill: boolean,
   settings: LeaseSettingsData,
-  now: Date = new Date(),
+  now: Date = systemNow(),
 ): string | null {
   if (lease.status !== "ACTIVE") return "This lease has ended.";
   if (hasOpenBill) return "Pay your open bill first.";
@@ -153,7 +154,7 @@ export function advanceBlocker(
 }
 
 /** What paying `months` ahead costs and covers; null for a number not offered. */
-export function advanceQuote(lease: PayableLease, months: number, now: Date = new Date()) {
+export function advanceQuote(lease: PayableLease, months: number, now: Date = systemNow()) {
   if (!(advanceChoices(lease, now) as readonly number[]).includes(months)) return null;
   return {
     periodStart: new Date(lease.endDate),

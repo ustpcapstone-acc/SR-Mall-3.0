@@ -949,3 +949,36 @@ model ShopOrderLog {
 
   @@index([orderId, createdAt])
 }
+
+/// Mall Map (admin): changes to one place on the traced floor plan
+/// (apps/web/src/lib/mall-map-data.ts). Empty fields keep the plan's own value.
+model MallMapPlace {
+  /// The place id from the plan, e.g. "retail-13".
+  id          String   @id
+  name        String?
+  category    String?
+  description String?
+  /// AreaSlot.unit_id this place is: the map shows its shop and availability.
+  unitId      String?
+  hidden      Boolean  @default(false)
+  /// A photo the office uploaded, for places without a shop (food court, restrooms).
+  photoUrl    String?
+  /// Opening hours as the office writes them, e.g. "Daily, 10:00 AM to 9:00 PM".
+  hours       String?
+  phone       String?
+  /// Extra words search should find, e.g. "CR, comfort room".
+  keywords    String?
+  updatedAt   DateTime @updatedAt
+  updatedById String?
+}
+
+/// The system clock (lib/clock): real time, or a simulated time the full
+/// admin set for a demo. One row, id "main". Simulated time keeps ticking:
+/// now = real time + offsetMs.
+model SystemClock {
+  id          String   @id @default("main")
+  enabled     Boolean  @default(false)
+  offsetMs    Float    @default(0)
+  updatedAt   DateTime @updatedAt
+  updatedById String?
+}

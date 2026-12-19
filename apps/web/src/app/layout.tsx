@@ -39,6 +39,8 @@ export const viewport = {
 };
 
 import { Toaster } from "sonner";
+import { CookieConsent } from "@/components/cookie-consent";
+import { ClockSync } from "@/components/system-clock";
 import { ConfirmHost } from "@/components/confirm-dialog";
 import { ConnectionBanner } from "@/components/drafts/connection-banner";
 
@@ -67,6 +69,8 @@ export default function RootLayout({
             <Toaster richColors position="top-right" />
               <ConfirmHost />
             <ConnectionBanner />
+            <CookieConsent />
+            <ClockSync />
           </AuthProvider>
         </ThemeProvider>
       </body>

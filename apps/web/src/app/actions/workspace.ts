@@ -22,6 +22,7 @@ import {
   tenantSpaces,
   workspaceHome,
 } from "@/lib/workspace-server";
+import { systemNow } from "@/lib/clock";
 
 type Fail = { success: false; error: string };
 
@@ -217,7 +218,7 @@ export async function getSpacePaymentsAction(query: {
     // current space, everything is listed.
     const rows = lease ? visible.filter((r) => spaceOfBill(spaces, r)?.id === lease.id) : visible;
 
-    const now = new Date();
+    const now = systemNow();
     // Paying ahead stops where the contract ends.
     const contractEnd = lease
       ? contractedUntil(

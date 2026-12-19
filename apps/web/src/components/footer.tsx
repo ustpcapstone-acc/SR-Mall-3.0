@@ -2,6 +2,8 @@
 
 import { optimizedImage } from "@/lib/media";
 import Link from "next/link";
+import { LEGAL_LINKS } from "@/lib/legal";
+import { openCookieSettings } from "@/components/cookie-consent";
 
 import { Mail, Phone, MapPin, Instagram, Facebook, Globe, Clock } from "lucide-react";
 
@@ -159,6 +161,16 @@ export const Footer = ({ config }: FooterProps = {}) => {
 
       <div className="mx-auto mt-16 flex max-w-[1400px] flex-col gap-2 border-t border-kumo-line px-4 pt-6 text-xs text-kumo-subtle sm:flex-row sm:justify-between sm:px-6 lg:px-8">
         <p>{config?.footerCopyrightText || `© ${year} ${name}. All rights reserved.`}</p>
+        <nav aria-label="Legal" className="flex flex-wrap gap-x-4 gap-y-1">
+          {LEGAL_LINKS.map((l) => (
+            <Link key={l.href} href={l.href} className={linkHover}>
+              {l.label}
+            </Link>
+          ))}
+          <button type="button" onClick={openCookieSettings} className={`cursor-pointer ${linkHover}`}>
+            Cookie settings
+          </button>
+        </nav>
         <p>Designed and developed by Jerick Aradilla, Scott Dugang and Nielchi Juarez</p>
       </div>
 

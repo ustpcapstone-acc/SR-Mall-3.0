@@ -14,6 +14,7 @@ import dynamic from "next/dynamic";
 import {
   Search,
   MapPin,
+  Map as MapIcon,
   Mail,
   Navigation,
   ArrowRight,
@@ -45,7 +46,7 @@ import {
   getPublicViewConfigAction,
   getPublicViewCarouselAction,
 } from "@/app/actions/cms";
-import { applyThemeColor, mapEmbedSrc, PUBLIC_CONFIG_CACHE_KEY } from "@/lib/theme";
+import { applyThemeColor, PUBLIC_CONFIG_CACHE_KEY } from "@/lib/theme";
 import { mergeSlotPatch, slotAccess, useLiveSlots } from "@/lib/slot-live";
 import { toast } from "sonner";
 import { ProductCard } from "@/components/product-card";
@@ -64,6 +65,7 @@ const EventInquiryForm = dynamic(() => import("@/components/event-inquiry-form")
 const ChatBox = dynamic(() => import("@/components/chat-box").then((m) => m.ChatBox), { ssr: false });
 const LoginModal = dynamic(() => import("@/components/login-modal").then((m) => m.LoginModal), { ssr: false });
 const SpaceDetailModal = dynamic(() => import("@/components/space-detail-modal"), { ssr: false });
+const MallMapGlance = dynamic(() => import("@/components/mall-map/mall-map-glance").then((m) => m.MallMapGlance), { ssr: false });
 
 // Directory category buttons → keywords matched against the shop's category.
 const CATEGORY_KEYWORDS: Record<string, string[]> = {
@@ -1326,19 +1328,17 @@ export default function PublicDigitalConcierge() {
           </div>
 
           <div className="mt-10 grid gap-4 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] md:gap-5 lg:gap-6">
-            {/* Interactive Google Map */}
-            <div className="relative min-h-88 overflow-hidden rounded-2xl border border-kumo-line bg-kumo-recessed shadow-[0_18px_40px_-32px_rgba(33,25,27,0.4)] sm:min-h-104 md:min-h-0">
-              <iframe
-                title="Map to SR Mall"
-                src={mapEmbedSrc(config)}
-                width="100%"
-                height="100%"
-                style={{ border: 0 }}
-                allowFullScreen={true}
-                loading="lazy"
-                referrerPolicy="no-referrer-when-downgrade"
-                className="absolute inset-0 h-full w-full"
-              />
+            {/* SR Mall map: every floor on the satellite view */}
+            <div className="flex flex-col gap-4">
+              <MallMapGlance className="flex-1" mapClassName="min-h-80 flex-1 sm:min-h-96" />
+              <Link
+                href="/available-spaces?view=map"
+                className="group inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-kumo-line bg-kumo-base px-6 text-sm font-semibold text-kumo-default shadow-xs transition-all hover:border-primary hover:text-primary active:scale-[0.99]"
+              >
+                <MapIcon size={16} aria-hidden />
+                Explore every floor on the full map
+                <ArrowRight size={14} className="transition-transform group-hover:translate-x-1" aria-hidden />
+              </Link>
             </div>
 
             {/* Mall photo, contact card and directions */}

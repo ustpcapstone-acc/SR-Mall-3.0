@@ -28,6 +28,7 @@ import {
   type TenantDocType,
   type TenantDocument,
 } from "@/lib/tenant-onboarding";
+import { systemNow } from "@/lib/clock";
 
 type Fail = { success: false; error: string };
 const fail = (error: string): Fail => ({ success: false, error });
@@ -101,7 +102,7 @@ export async function getMyDocumentsAction() {
       success: true as const,
       data: {
         list,
-        check: documentCheck(docs, toPHDateInput(new Date())),
+        check: documentCheck(docs, toPHDateInput(systemNow())),
         /** ACTIVE: the mall office verified the account. */
         verified: row?.status === "ACTIVE",
       },
@@ -137,13 +138,13 @@ export async function saveMyDocumentAction(input: TenantDocument) {
       ...(input.key ? { key: String(input.key) } : {}),
       mime: String(input.mime ?? ""),
       size: Number(input.size),
-      uploadedAt: new Date().toISOString(),
+      uploadedAt: systemNow().toISOString(),
     };
     if (!isValidDocument(doc)) return fail("This file can't be used. Upload it again.");
     if (kind.type === "BUSINESS_PERMIT") {
       const expiresOn = String(input.expiresOn ?? "");
       if (!YMD_RE.test(expiresOn) || Number.isNaN(Date.parse(expiresOn))) return fail("Enter the date the permit expires.");
-      if (expiresOn < toPHDateInput(new Date())) return fail("This permit has already expired. Upload the renewed one.");
+      if (expiresOn < toPHDateInput(systemNow())) return fail("This permit has already expired. Upload the renewed one.");
       doc.expiresOn = expiresOn;
     }
 
@@ -153,7 +154,7 @@ export async function saveMyDocumentAction(input: TenantDocument) {
     const next = [...docs.filter((d) => d.type !== kind.type), doc];
     await prisma.tenant.update({ where: { id: owner.id }, data: { documents: next } });
     // Waiting for verification, and this upload completed the list.
-    const nowReady = row?.status === "PENDING" && documentCheck(next, toPHDateInput(new Date())).ready;
+    const nowReady = row?.status === "PENDING" && documentCheck(next, toPHDateInput(systemNow())).ready;
 
     after(async () => {
       // The old file is no longer needed once the new one is saved.
@@ -200,7 +201,7 @@ export async function returnTenantDocumentAction(tenantId: string, type: string,
     if (!tenant) return fail("Tenant not found.");
     const docs = docsOf(tenant.documents);
     if (!docs.some((d) => d.type === kind.type)) return fail("There's no file to send back yet.");
-    const next = docs.map((d) => (d.type === kind.type ? { ...d, returned: { reason: why, at: new Date().toISOString() } } : d));
+    const next = docs.map((d) => (d.type === kind.type ? { ...d, returned: { reason: why, at: systemNow().toISOString() } } : d));
     await prisma.tenant.update({ where: { id: tenant.id }, data: { documents: next } });
 
     await recordAudit(staff.id, {

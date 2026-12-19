@@ -16,6 +16,8 @@ import {
   RefreshCw,
   Wallet,
   ScrollText,
+  UserPlus,
+  Map as MapIcon,
 } from "lucide-react";
 import clsx from "clsx";
 import { useState, useEffect } from "react";
@@ -50,7 +52,9 @@ const navGroups = [
     title: "Mall",
     items: [
       { href: "/admindashboard/space-manager", label: "Floor Spaces & Map", icon: Presentation },
+      { href: "/admindashboard/mall-map", label: "Mall Map", icon: MapIcon },
       { href: "/admindashboard/tenant-monitoring", label: "Tenant Monitoring", icon: Users },
+      { href: "/admindashboard/tenant-applications", label: "Tenant Applications", icon: UserPlus },
     ],
   },
   {

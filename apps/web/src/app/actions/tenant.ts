@@ -25,6 +25,7 @@ import { resolveWorkspace } from "@/lib/workspace-server";
 import { AccessDenied, forgetAccount, type Account } from "@/lib/auth-server";
 import { documentCheck, type TenantDocument } from "@/lib/tenant-onboarding";
 import { toPHDateInput } from "@/lib/ph-date";
+import { systemNow } from "@/lib/clock";
 
 /** A shop in the shape the pages use. */
 const toStorefront = (s: Shop) =>
@@ -380,7 +381,7 @@ async function storefrontExtras(shops: Pick<Shop, "id" | "tenantId" | "unitId" |
   const ids = [...new Set(shops.map((t) => t.tenantId))];
   const firstUnit = (t: Pick<Shop, "unitId" | "unitIds">) => t.unitIds[0] ?? t.unitId;
   const units = shops.map(firstUnit).filter((u): u is string => !!u && u !== "PENDING_ASSIGNMENT");
-  const now = new Date();
+  const now = systemNow();
   const [ratings, slots, promos] = await Promise.all([
     ids.length
       ? prisma.review.groupBy({
@@ -742,7 +743,7 @@ export async function approveTenantAction(tenantId: string, unitId?: string) {
       return { success: false, error: "This account is blocked. Unblock it in User Management first." };
     }
     // Verified means the required documents are in and none was sent back.
-    const docs = documentCheck(Array.isArray(tenant.documents) ? (tenant.documents as TenantDocument[]) : [], toPHDateInput(new Date()));
+    const docs = documentCheck(Array.isArray(tenant.documents) ? (tenant.documents as TenantDocument[]) : [], toPHDateInput(systemNow()));
     if (docs.missing.length) return { success: false, error: `Can't verify yet: ${docs.missing.join(", ")} not uploaded.` };
     if (docs.returned.length) return { success: false, error: `Can't verify yet: the ${docs.returned.join(", ")} was sent back and not uploaded again.` };
 
@@ -860,7 +861,7 @@ export async function rejectTenantApplicationAction(tenantId: string, reason: st
       await tx.user.updateMany({ where: { id: tenant.userId, role: "TENANT" }, data: { role: "CUSTOMER" } });
       await tx.rentRequest.updateMany({
         where: { tenantId: tenant.id, status: "PENDING" },
-        data: { status: "REJECTED", adminComment: why, decidedById: staff.id, decidedAt: new Date() },
+        data: { status: "REJECTED", adminComment: why, decidedById: staff.id, decidedAt: systemNow() },
       });
       await tx.auditLog.create({ data: entry });
     });

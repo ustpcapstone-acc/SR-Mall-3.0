@@ -7,6 +7,7 @@ import { ArrowLeft, CaretLeft, CaretRight, MagnifyingGlass, Storefront, Wallet, 
 import { getPaymentLedgerAction, type LedgerTenant, type ScheduleEntry } from "@/app/actions/payment-schedule";
 import { PaymentSchedule } from "./payment-schedule";
 import { contractHref, periodText } from "@/lib/contracts";
+import { systemNow } from "@/lib/clock";
 
 const peso = (n: number) =>
   `₱${n.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -112,7 +113,7 @@ export function PaymentLedger({
   const [tenants, setTenants] = useState<LedgerTenant[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [month, setMonth] = useState(() => monthKeyOf(new Date()));
+  const [month, setMonth] = useState(() => monthKeyOf(systemNow()));
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [filter, setFilter] = useState<RowFilter>("all");
 
@@ -136,7 +137,7 @@ export function PaymentLedger({
       setQuery("");
       setSelectedId(initialTenantId ?? null);
       setFilter("all");
-      setMonth(monthKeyOf(new Date()));
+      setMonth(monthKeyOf(systemNow()));
     }
   }, [active, initialTenantId]);
 
@@ -175,7 +176,7 @@ export function PaymentLedger({
   const billedTotal = sum(monthRows.billed);
   const paidPct = billedTotal > 0 ? Math.round((sum(paidRows) / billedTotal) * 100) : 0;
   const shownRows = filter === "paid" ? paidRows : filter === "unpaid" ? dueRows : monthRows.billed;
-  const thisMonth = monthKeyOf(new Date());
+  const thisMonth = monthKeyOf(systemNow());
 
   const filters: { id: RowFilter; label: string; count: number }[] = [
     { id: "all", label: "All", count: monthRows.billed.length },

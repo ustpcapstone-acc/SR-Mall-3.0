@@ -14,6 +14,7 @@ import { PROOF_FOLDER, QR_METHODS, isOwnUpload } from "@/lib/payment-proof";
 import { OPEN_BILL, advanceBlocker, advanceDescription, advanceQuote, isAdvanceBill, sameDay } from "@/lib/rent-bills";
 import { TERMS_ERROR } from "@/lib/terms";
 import { spaceOfBill, tenantSpaces } from "@/lib/workspace-server";
+import { systemNow } from "@/lib/clock";
 
 type Result = { success: true } | { success: false; error: string };
 
@@ -78,7 +79,7 @@ export async function payAdvanceAction(form: AdvanceForm): Promise<Result> {
 
     const sent = await prisma.$transaction(async (tx) => {
       // Holds the lease, so a second send waits and then sees the first bill.
-      const held = await tx.lease.updateMany({ where: { id: lease.id, status: "ACTIVE" }, data: { updatedAt: new Date() } });
+      const held = await tx.lease.updateMany({ where: { id: lease.id, status: "ACTIVE" }, data: { updatedAt: systemNow() } });
       if (!held.count) throw new AdvanceError("This lease has ended.");
       const found = await tx.lease.findUniqueOrThrow({
         where: { id: lease.id },

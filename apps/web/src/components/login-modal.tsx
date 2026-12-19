@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -13,7 +13,9 @@ import { loginAction, signUpAction } from "@/app/actions/auth";
 import { supabase } from "@/utils/supabase";
 import { motion, AnimatePresence } from "framer-motion";
 import Link from "next/link";
-import { rememberGooglePortal } from "@/lib/google-portal";
+import { rememberGooglePortal, rememberGoogleTerms } from "@/lib/google-portal";
+import { AGREE_ERROR, AgreeToTerms } from "@/components/agree-to-terms";
+import { TERMS_VERSION } from "@/lib/legal";
 import { Recaptcha, captchaOn } from "@/components/recaptcha";
 import { CAPTCHA_MESSAGES } from "@/lib/login-limits";
 
@@ -83,6 +85,17 @@ export const LoginModal = ({ isOpen, onClose, nextPath, initialRole = "CUSTOMER"
   const [captchaRound, setCaptchaRound] = useState(0);
   /** The box shows once the email and password are filled in, or when it is needed. */
   const [askRobot, setAskRobot] = useState(false);
+  const [agreed, setAgreed] = useState(false);
+  const [agreeMissing, setAgreeMissing] = useState(false);
+  const agreeBox = useRef<HTMLInputElement>(null);
+  /** The Terms box must be ticked before signing in, signing up or Google. */
+  const needAgreement = () => {
+    if (agreed) return false;
+    setAgreeMissing(true);
+    setError(AGREE_ERROR);
+    agreeBox.current?.focus();
+    return true;
+  };
 
   const {
     register,
@@ -141,12 +154,14 @@ export const LoginModal = ({ isOpen, onClose, nextPath, initialRole = "CUSTOMER"
   };
 
   const handleGoogleLogin = async () => {
+    if (needAgreement()) return;
     setIsLoading(true);
     setError(null);
     try {
       // Google leaves the site, so note where to come back to.
       const here = pathname === "/login" ? null : window.location.pathname + window.location.search;
       rememberGooglePortal(role, next || (role === "CUSTOMER" ? here : null));
+      rememberGoogleTerms(TERMS_VERSION);
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
@@ -162,6 +177,7 @@ export const LoginModal = ({ isOpen, onClose, nextPath, initialRole = "CUSTOMER"
   };
 
   const onSubmit = async (data: any) => {
+    if (needAgreement()) return;
     if (!isSignUp && captchaOn && !captchaToken) {
       setAskRobot(true);
       setError(CAPTCHA_MESSAGES.missing);
@@ -176,6 +192,7 @@ export const LoginModal = ({ isOpen, onClose, nextPath, initialRole = "CUSTOMER"
           lastName: data.lastName,
           email: data.email,
           password: data.password,
+          acceptedTerms: TERMS_VERSION,
         });
         if (!res.success || !res.data) throw new Error(res.error || "Error creating account.");
         login(res.data.id, res.data.name || data.firstName, res.data.email, res.data.role);
@@ -183,7 +200,7 @@ export const LoginModal = ({ isOpen, onClose, nextPath, initialRole = "CUSTOMER"
         onClose();
         if (next) router.push(next);
       } else {
-        const res = await loginAction({ email: data.email, password: data.password, captchaToken }, role);
+        const res = await loginAction({ email: data.email, password: data.password, captchaToken, acceptedTerms: TERMS_VERSION }, role);
         if (!res.success || !res.data) throw new Error(res.error || "Invalid email or password.");
         login(res.data.id, res.data.name, res.data.email, res.data.role, res.data.avatarUrl);
         onClose();
@@ -386,6 +403,19 @@ export const LoginModal = ({ isOpen, onClose, nextPath, initialRole = "CUSTOMER"
                     </div>
 
                     {!isSignUp && <Recaptcha onToken={setCaptchaToken} resetKey={captchaRound} show={askRobot || (String(typedEmail ?? "").trim() !== "" && String(typedPassword ?? "") !== "")} />}
+
+                    <AgreeToTerms
+                      ref={agreeBox}
+                      checked={agreed}
+                      invalid={agreeMissing}
+                      onChange={(v) => {
+                        setAgreed(v);
+                        if (v) {
+                          setAgreeMissing(false);
+                          setError((e) => (e === AGREE_ERROR ? null : e));
+                        }
+                      }}
+                    />
 
                     <Button type="submit" variant="primary" size="lg" className="w-full justify-center" loading={isLoading} disabled={isLoading}>
                       {isSignUp ? "Create Account" : "Sign In"}

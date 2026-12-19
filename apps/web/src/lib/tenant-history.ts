@@ -7,6 +7,7 @@
  * Server-only. Raw SQL: the table is newer than the generated Prisma client.
  */
 import { prisma } from "@srmall/database";
+import { systemNow } from "@/lib/clock";
 
 export type TenantExitReason = "REMOVED" | "ROLE_CHANGED" | "MARKED_PAST" | "RESERVATION_REJECTED";
 
@@ -56,7 +57,7 @@ export async function recordRejectedReservation(opts: {
       user.tenant?.category ?? opts.category ?? null,
       user.tenant?.logoUrl ?? null,
       opts.reservedAt,
-      new Date(),
+      systemNow(),
       "RESERVATION_REJECTED",
       opts.feedback?.trim() || null,
       opts.endedById ?? null,
@@ -109,7 +110,7 @@ export async function recordTenantExit(
       t.category ?? null,
       t.logoUrl ?? null,
       t.createdAt,
-      new Date(),
+      systemNow(),
       reason,
       opts.note?.trim() || null,
       Number(money[0]?.paid || 0),

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Button, Dialog, InputArea } from "@cloudflare/kumo";
+import { Banner, Button, Dialog, InputArea, Loader } from "@cloudflare/kumo";
 import { toast } from "sonner";
 import {
   acceptTenantApplicationAction,
@@ -11,9 +11,10 @@ import {
 } from "@/app/actions/tenant";
 import { DialogHeader } from "@/components/leasing/shared";
 import { formatPHDate } from "@/lib/ph-date";
+import { announceTodoChanged } from "@/lib/use-admin-todo";
 
 /**
- * Rent Requests: customers who filled in Become a Tenant. Accept makes the
+ * Tenant Applications page: customers who filled in Become a Tenant. Accept makes the
  * account a tenant account (not verified yet: it uploads its documents next);
  * Reject keeps it a customer account, with the reason.
  */
@@ -45,22 +46,32 @@ export function TenantApplications() {
     setBusy(null);
     if (!res.success) return void toast.error(res.error || "Couldn't accept the application.");
     toast.success(`${r.shopName} is now a tenant account. It uploads its documents next, then you verify it in Tenant Monitoring.`);
+    announceTodoChanged();
     reload();
   };
 
-  // Nothing waiting: the section stays out of the way.
-  if (error) return <p className="text-sm text-kumo-danger">{error}</p>;
-  if (!rows || rows.length === 0) return null;
-
   return (
-    <section className="space-y-3">
-      <div>
-        <h2 className="text-lg font-semibold text-kumo-default">Tenant applications ({rows.length})</h2>
-        <p className="text-sm text-kumo-subtle">
+    <section className="space-y-6">
+      <header>
+        <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-kumo-default">
+          Tenant applications{rows?.length ? ` (${rows.length})` : ""}
+        </h1>
+        <p className="mt-1 max-w-2xl text-sm text-kumo-subtle">
           Customers who want to become tenants. Accept to make the account a tenant account. It is not verified until it
           uploads its documents and you verify it in Tenant Monitoring.
         </p>
-      </div>
+      </header>
+      {error ? (
+        <Banner variant="error" description={error} />
+      ) : !rows ? (
+        <div className="flex justify-center py-20">
+          <Loader />
+        </div>
+      ) : rows.length === 0 ? (
+        <p className="rounded-xl border border-kumo-line bg-kumo-base p-8 text-center text-sm text-kumo-subtle">
+          No applications waiting.
+        </p>
+      ) : (
       <ul className="divide-y divide-kumo-line rounded-xl border border-kumo-line bg-kumo-base">
         {rows.map((r) => (
           <li key={r.id} className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
@@ -86,6 +97,7 @@ export function TenantApplications() {
           </li>
         ))}
       </ul>
+      )}
 
       <Dialog.Root open={!!rejecting} onOpenChange={(o) => !o && setRejecting(null)}>
         <Dialog size="lg" className="w-[calc(100vw-1.5rem)] max-w-lg p-5 sm:p-6">
@@ -95,6 +107,7 @@ export function TenantApplications() {
               row={rejecting}
               onDone={() => {
                 setRejecting(null);
+                announceTodoChanged();
                 reload();
               }}
             />

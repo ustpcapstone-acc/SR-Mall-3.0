@@ -16,6 +16,7 @@ import { invoiceStatus, type InvoiceLine } from "@/lib/leasing";
 import { toLogEntry, type PaymentLogEntry } from "@/lib/payments";
 import { phDayStart, toPHDateInput } from "@/lib/ph-date";
 import { PAGE_SIZE, clampPage, likeText } from "@/lib/paging";
+import { sqlNow, systemNow } from "@/lib/clock";
 
 export type ScheduleStatus = "PAID" | "DUE" | "OVERDUE" | "VERIFYING" | "REJECTED";
 
@@ -110,7 +111,7 @@ export async function getPaymentLedgerAction(_adminUserId?: string) {
         orderBy: { startDate: "desc" },
       }),
     ]);
-    const now = new Date();
+    const now = systemNow();
     const byTenant = new Map<string, Row[]>();
     for (const r of rows) {
       const list = byTenant.get(r.tenantId) || [];
@@ -175,13 +176,13 @@ const toRecord = (r: RawPayment): PaymentRecord => ({
   periodEnd: r.periodEnd ? new Date(r.periodEnd).toISOString() : null,
 });
 
-const TODAY_PH = `(now() AT TIME ZONE 'Asia/Manila')::date`;
+const TODAY_PH = () => `(${sqlNow()} AT TIME ZONE 'Asia/Manila')::date`;
 
 /** Bills still owed, by where they stand. A rejected proof leaves its bill owed. */
 const UNPAID = {
   ALL: `"state" IN ('DUE', 'OVERDUE', 'REJECTED', 'VERIFYING')`,
-  OVERDUE: `("state" = 'OVERDUE' OR ("state" = 'REJECTED' AND ${inPH('"dueDate"')}::date < ${TODAY_PH}))`,
-  UPCOMING: `("state" = 'DUE' OR ("state" = 'REJECTED' AND ${inPH('"dueDate"')}::date >= ${TODAY_PH}))`,
+  OVERDUE: `("state" = 'OVERDUE' OR ("state" = 'REJECTED' AND ${inPH('"dueDate"')}::date < ${TODAY_PH()}))`,
+  UPCOMING: `("state" = 'DUE' OR ("state" = 'REJECTED' AND ${inPH('"dueDate"')}::date >= ${TODAY_PH()}))`,
   VERIFYING: `"state" = 'VERIFYING'`,
 };
 
@@ -232,7 +233,7 @@ export type PaymentOverview = {
 export async function getPaymentOverviewAction() {
   try {
     await requireStaffAny(...PAYMENT_STAFF);
-    const now = `(now() AT TIME ZONE 'Asia/Manila')`;
+    const now = `(${sqlNow()} AT TIME ZONE 'Asia/Manila')`;
     const groups = {
       slips: `"state" = 'VERIFYING'`,
       overdue: UNPAID.OVERDUE,
@@ -436,7 +437,7 @@ export async function getMyPaymentScheduleAction(userId?: string) {
     const shopName = lease ? (await shopNames(tenant.id))(lease.shopId) : tenant.shopName;
     return {
       success: true as const,
-      data: { shopName: shopName || "New shop", unitId: lease?.unitId ?? tenant.unitId, entries: toEntries(bills, new Date()) },
+      data: { shopName: shopName || "New shop", unitId: lease?.unitId ?? tenant.unitId, entries: toEntries(bills, systemNow()) },
     };
   } catch (error) {
     console.error("[MY_PAYMENT_SCHEDULE_ERROR]:", error);

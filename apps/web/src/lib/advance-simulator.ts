@@ -7,6 +7,7 @@
 import { MAX_MONTHS, addDays, addMonths, daysUntil, peso, renewalStage, type LeaseSettingsData, type RenewalStage } from "@/lib/leasing";
 import { advanceBlocker, advanceChoices, monthsCovered, paidThroughAfter } from "@/lib/rent-bills";
 import { formatPHDate } from "@/lib/ph-date";
+import { systemNow } from "@/lib/clock";
 
 export type SimAdvance = {
   invoiceNumber: string;
@@ -44,7 +45,7 @@ export type SimLease = {
 };
 
 /** How many whole months from `now` the date is, 0 when it is not ahead. */
-export function monthsAhead(paidThrough: Date | string, now: Date = new Date()) {
+export function monthsAhead(paidThrough: Date | string, now: Date = systemNow()) {
   let months = 0;
   while (months < MAX_MONTHS && daysUntil(addMonths(now, months + 1), new Date(paidThrough)) <= 0) months++;
   return months;
@@ -78,7 +79,7 @@ export type Simulation = {
   online: { choices: number[]; blocker: string | null };
 };
 
-export function simulateAdvance(lease: SimLease, monthsInput: number, settings: LeaseSettingsData, now: Date = new Date()): Simulation {
+export function simulateAdvance(lease: SimLease, monthsInput: number, settings: LeaseSettingsData, now: Date = systemNow()): Simulation {
   const months = Math.floor(Number(monthsInput));
   const paidThrough = new Date(lease.paidThrough);
   const open = lease.openBill;

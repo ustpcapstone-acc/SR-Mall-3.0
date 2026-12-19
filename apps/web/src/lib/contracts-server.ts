@@ -8,10 +8,11 @@ import { CONTRACT_NOTICE_DAYS, contractTerms, type ContractDetails } from "@/lib
 import { addDays, daysUntil } from "@/lib/leasing";
 import { notify } from "@/lib/notify";
 import { formatPHDate } from "@/lib/ph-date";
+import { systemNow } from "@/lib/clock";
 
 type Tx = Prisma.TransactionClient;
 
-function contractNumber(now = new Date()) {
+function contractNumber(now = systemNow()) {
   const ymd = new Date(now.getTime() + 8 * 3600_000).toISOString().slice(0, 10).replace(/-/g, "");
   return `CON-${ymd}-${randomBytes(3).toString("hex").toUpperCase()}`;
 }
@@ -69,7 +70,7 @@ export async function createContract(
  * Remind the tenant and staff that a contract is nearly over and no new one
  * follows it. Each reminder is sent once. Part of the daily renewal sweep.
  */
-export async function sendContractReminders(now: Date = new Date()) {
+export async function sendContractReminders(now: Date = systemNow()) {
   const marks = [...CONTRACT_NOTICE_DAYS].sort((a, b) => a - b);
   const ending = await prisma.contract.findMany({
     where: {

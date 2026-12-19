@@ -31,6 +31,7 @@ import {
 } from "@/lib/account-roles";
 import { cancelInvitations, findAccountByEmail } from "@/lib/account-roles-server";
 import { guardEmailCheck } from "@/lib/login-guard";
+import { recordSiteTerms, siteTermsProblem } from "@/lib/site-terms-server";
 
 type Result =
   | { success: true; redirectTo: string; user: { id: string; name: string; email: string; role: string } | null }
@@ -99,7 +100,7 @@ export async function checkTenantEmailAction(
 
 const emailRefused = (error: string): Result => ({ success: false, error, fieldErrors: { email: error }, step: 0 });
 
-export async function registerTenantAction(input: TenantApplication, acceptedTerms?: boolean): Promise<Result> {
+export async function registerTenantAction(input: TenantApplication, acceptedTerms?: boolean, acceptedSiteTerms?: string): Promise<Result> {
   try {
     // A signed-in customer applies with their own account, from the session.
     const customer = await signedInCustomer();
@@ -134,6 +135,8 @@ export async function registerTenantAction(input: TenantApplication, acceptedTer
     }
 
     if (acceptedTerms !== true) return { success: false, error: TERMS_ERROR, step: 3 };
+    const siteTerms = siteTermsProblem(acceptedSiteTerms);
+    if (siteTerms) return { success: false, error: siteTerms, step: 3 };
 
     if (customer) {
       const problem = problemFor(customer);
@@ -201,6 +204,8 @@ export async function registerTenantAction(input: TenantApplication, acceptedTer
           await tx.termsAcceptance.create({ data: { ...agreement, userId: created.id } });
           return created;
         });
+
+    await recordSiteTerms({ id: user.id, name: user.name, email: user.email }, customer ? "SIGN_IN" : "SIGN_UP");
 
     // Applying replaces any staff invitation still waiting for this person.
     if (customer) await cancelInvitations(customer.id);

@@ -24,6 +24,7 @@ import {
   type LeaseSettingsData,
 } from "@/lib/leasing";
 import { releaseEndedStaff } from "@/lib/account-roles-server";
+import { systemNow } from "@/lib/clock";
 
 type Tx = Prisma.TransactionClient;
 
@@ -34,7 +35,7 @@ export async function getLeaseSettings(): Promise<LeaseSettingsData> {
   return { reminderDays, graceDays, finalWarningDays, billDaysBefore };
 }
 
-export function invoiceNumber(now = new Date()) {
+export function invoiceNumber(now = systemNow()) {
   const ymd = new Date(now.getTime() + 8 * 3600_000).toISOString().slice(0, 10).replace(/-/g, "");
   return `INV-${ymd}-${randomBytes(3).toString("hex").toUpperCase()}`;
 }
@@ -201,7 +202,7 @@ export async function endLease(
   const done = await prisma.$transaction(async (tx) => {
     const ended = await tx.lease.updateMany({
       where: { id: leaseId, status: "ACTIVE" },
-      data: { status: "ENDED", endedAt: new Date(), endReason: reason },
+      data: { status: "ENDED", endedAt: systemNow(), endReason: reason },
     });
     if (!ended.count) return false;
     const lease = await tx.lease.findUniqueOrThrow({ where: { id: leaseId }, select: { tenantId: true, unitId: true } });
@@ -223,7 +224,7 @@ export async function endLease(
  * grace-period notices, and removal once grace runs out. Each notice is sent
  * once per due date (Lease.noticesSent is cleared when the lease is renewed).
  */
-export async function runRenewalSweep(now: Date = new Date()) {
+export async function runRenewalSweep(now: Date = systemNow()) {
   await reconcileLeases();
   const s = await getLeaseSettings();
   // Rent bills for the accountant to review, before any notices go out.

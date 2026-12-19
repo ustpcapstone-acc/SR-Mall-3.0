@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { PAYMENT_METHODS, peso } from "@/lib/leasing";
 import { toPHDateInput } from "@/lib/ph-date";
 import type { PaymentForm } from "@/app/actions/leasing";
+import { systemNow } from "@/lib/clock";
 
 export function DialogHeader({ title, description }: { title: string; description?: string }) {
   return (
@@ -45,7 +46,7 @@ export function StatusText({ status, label }: { status: string; label?: string }
   return <span className={`text-sm font-medium ${TONE[status] ?? "text-kumo-default"}`}>{text}</span>;
 }
 
-export const todayPH = () => toPHDateInput(new Date());
+export const todayPH = () => toPHDateInput(systemNow());
 
 export type PaymentState = {
   months: string;

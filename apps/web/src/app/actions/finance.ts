@@ -19,6 +19,7 @@ import { after } from "next/server";
 import { sendNotifyEmail } from "@/lib/notify-email";
 import { notify } from "@/lib/notify";
 import { sendPaymentReceipt } from "@/lib/payment-receipt";
+import { systemNow, systemTime } from "@/lib/clock";
 
 export async function getTenantInvoices(tenantId: string) {
   try {
@@ -415,7 +416,7 @@ export async function generateInvoice(data: {
 }) {
   try {
     const staff = await requireStaffAny(...PAYMENT_STAFF);
-    const invoiceNumber = `#INV-${Date.now().toString().slice(-6)}`;
+    const invoiceNumber = `#INV-${systemTime().toString().slice(-6)}`;
     const shop = await prisma.tenant.findUnique({ where: { id: data.tenantId }, select: { shopName: true } });
     const added = (prisma as any).invoice.create({
       data: {
@@ -551,7 +552,7 @@ export async function getTenantPaymentScheduleAction(userId: string) {
     let paymentStatus: "Paid" | "Pending" | "Overdue" | "Reviewing";
     let invoiceNumber: string | null = null;
 
-    const now = new Date();
+    const now = systemNow();
 
     if (unpaidInvoices.length > 0) {
       const nextInv = unpaidInvoices[0];

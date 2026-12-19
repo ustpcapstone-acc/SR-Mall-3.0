@@ -9,6 +9,7 @@ import { sumAmounts } from "@/lib/collections";
 import { reportStatus, type ReportStatus } from "@/lib/leasing";
 import { toPHDateInput } from "@/lib/ph-date";
 import { rentOf, type RentLease, type RentSlot } from "@/lib/tenant-rent";
+import { systemNow } from "@/lib/clock";
 
 /** No year means all records. `month` is 0 to 11. */
 export type ReportFilter = { year?: number; month?: number; tenantId?: string };
@@ -119,7 +120,7 @@ export function buildTenantReport(
   slots: (RentSlot & { floor: string | null })[],
   floors: Floor[],
   filter: ReportFilter,
-  now: Date = new Date(),
+  now: Date = systemNow(),
 ): TenantReport {
   const prefix = periodPrefix(filter);
   const report: TenantReport = { filter, tenants: [], payments: [] };
@@ -218,7 +219,7 @@ export function reportMonths(report: TenantReport) {
 }
 
 /** The heading, the period line and the file name of a report. */
-export function reportNames({ filter, tenants }: TenantReport, today: string = toPHDateInput(new Date())) {
+export function reportNames({ filter, tenants }: TenantReport, today: string = toPHDateInput(systemNow())) {
   const { year, month, tenantId } = filter;
   if (tenantId) {
     const shop = tenants[0]?.shopName ?? "Tenant";

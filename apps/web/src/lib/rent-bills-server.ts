@@ -6,6 +6,7 @@ import { prisma, type Prisma } from "@srmall/database";
 import { addDays, addMonths, daysUntil, type LeaseSettingsData } from "@/lib/leasing";
 import { OPEN_BILL, isRentBill, sameDay, type BillPeriod } from "@/lib/rent-bills";
 import { RESEND_DAYS } from "@/lib/payment-proof";
+import { systemNow } from "@/lib/clock";
 
 type Tx = Prisma.TransactionClient;
 
@@ -58,7 +59,7 @@ export async function reverseRentPayment(tx: Tx, bill: BillPeriod) {
  * Prepare a draft for every lease nearing its paid-through date that has no
  * bill for the coming period. Safe to run any number of times.
  */
-export async function ensureRentDrafts(settings: LeaseSettingsData, now: Date = new Date()) {
+export async function ensureRentDrafts(settings: LeaseSettingsData, now: Date = systemNow()) {
   const leases = await prisma.lease.findMany({
     where: { status: "ACTIVE", endDate: { lte: addDays(now, settings.billDaysBefore + 1) } },
     select: {
@@ -106,7 +107,7 @@ export async function ensureRentDrafts(settings: LeaseSettingsData, now: Date = 
  * waiting to be checked or was just rejected and can be sent again, or a
  * payment was just voided and may be re-entered.
  */
-export async function removalHold(leaseId: string, settings: LeaseSettingsData, now: Date = new Date()) {
+export async function removalHold(leaseId: string, settings: LeaseSettingsData, now: Date = systemNow()) {
   const invoices = await prisma.invoice.findMany({ where: { leaseId }, select: { id: true, status: true } });
   if (invoices.some((i) => i.status === "REVIEWING")) return "a payment proof is waiting to be checked";
   if (!invoices.length) return null;

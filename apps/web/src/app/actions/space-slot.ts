@@ -22,6 +22,8 @@ import {
   RESERVATION_WARNING_MS,
 } from "@/lib/reservation-window";
 import { cleanCategory } from "@/lib/shop-categories";
+import { systemTime } from "@/lib/clock";
+import { syncClock } from "@/lib/clock-server";
 
 /** Text from the admin / applicant going into an HTML email. */
 /** Close the open (PENDING) reservation request for a unit with the admin's decision. */
@@ -76,7 +78,7 @@ export async function getPermitLinkAction(_adminUserId: string | undefined, unit
     const secret = process.env.CLOUDINARY_API_SECRET;
     if (!cloud || !apiKey || !secret) return { success: true as const, url: row.permitUrl };
 
-    const now = Math.floor(Date.now() / 1000);
+    const now = Math.floor(systemTime() / 1000);
     const params: Record<string, string> = {
       public_id: rest.join(":"),
       timestamp: String(now),
@@ -403,7 +405,7 @@ export async function reserveSlotAction(
     }
 
     // One active reservation per customer (within the hold window)
-    const holdCutoff = new Date(Date.now() - RESERVATION_HOLD_MS);
+    const holdCutoff = new Date(systemTime() - RESERVATION_HOLD_MS);
     const existing = await prisma.areaSlot.findFirst({
       where: { tenant_id: userId, status: "RESERVED", updatedAt: { gt: holdCutoff } },
       select: { unit_id: true },
@@ -702,11 +704,13 @@ export async function deleteAreaSlot(id: string) {
  */
 export async function processExpiredReservationsAction() {
   try {
+    // Also run from public pages and the scheduler: use the current system clock.
+    await syncClock();
     const reservedSlots = await prisma.areaSlot.findMany({
       where: { status: "RESERVED" },
     });
 
-    const now = Date.now();
+    const now = systemTime();
     const twentyFourHoursMs = RESERVATION_HOLD_MS; // hold window (name kept from the 24h version)
     const eighteenHoursMs = RESERVATION_HOLD_MS - RESERVATION_URGENT_MS;
 
@@ -813,7 +817,7 @@ export async function getReservedSlotsWithDetailsAction() {
     const slots = await prisma.areaSlot.findMany({
       where: {
         status: "RESERVED",
-        updatedAt: { gt: new Date(Date.now() - RESERVATION_HOLD_MS) },
+        updatedAt: { gt: new Date(systemTime() - RESERVATION_HOLD_MS) },
       },
       orderBy: { updatedAt: "asc" },
     });
@@ -849,7 +853,7 @@ export async function getReservedSlotsWithDetailsAction() {
     });
     const userMap = new Map(users.map((u) => [u.id, u]));
 
-    const now = Date.now();
+    const now = systemTime();
     const twentyFourHoursMs = RESERVATION_HOLD_MS; // hold window
 
     const detailedSlots = slots.map((slot) => {

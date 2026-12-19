@@ -1,6 +1,7 @@
 import { after } from "next/server";
 import { processExpiredReservationsAction } from "@/app/actions/space-slot";
 import { processExpiredEventBookingsAction } from "@/app/actions/inquiry";
+import { systemTime } from "@/lib/clock";
 
 /**
  * Auto-rejection sweeps (expired reservations and event
@@ -25,9 +26,9 @@ export async function runAllSweeps() {
 }
 
 export function scheduleSweeps() {
-  if (sweeping || Date.now() - lastSweepAt < SWEEP_INTERVAL_MS) return;
+  if (sweeping || systemTime() - lastSweepAt < SWEEP_INTERVAL_MS) return;
   sweeping = true;
-  lastSweepAt = Date.now();
+  lastSweepAt = systemTime();
 
   after(async () => {
     try {

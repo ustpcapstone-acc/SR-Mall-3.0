@@ -16,6 +16,7 @@ import { useDraft } from "@/lib/drafts/use-draft";
 import { DraftNote } from "@/components/drafts/draft-note";
 import { ReservationDecisionModal } from "@/components/admin/reservation-decision-modal";
 import { UpcomingEvents, type AdminEvent } from "@/components/admin/upcoming-events";
+import { systemNow, systemTime } from "@/lib/clock";
 
 // Calendar Helpers
 const getDaysInMonth = (year: number, month: number) =>
@@ -74,7 +75,7 @@ export default function MasterBookingsPage() {
   const [reservedSlots, setReservedSlots] = useState<any[]>([]);
 
   // Calendar State
-  const [currentDate, setCurrentDate] = useState(new Date());
+  const [currentDate, setCurrentDate] = useState(systemNow());
   const [selectedCalendarDate, setSelectedCalendarDate] = useState<Date | null>(
     null,
   );
@@ -215,7 +216,7 @@ export default function MasterBookingsPage() {
 
   // Approved but not on the public page yet, because they have no picture.
   const needImage = approvedEvents.filter((ev) => !ev.isPast && !ev.imageUrl).length;
-  const upcoming = acceptedEvents.filter((i) => new Date(i.eventDate).getTime() >= Date.now() - 864e5);
+  const upcoming = acceptedEvents.filter((i) => new Date(i.eventDate).getTime() >= systemTime() - 864e5);
   const urgentReservations = reservedSlots.filter((r: any) => r.isUrgent).length;
   const eventsThisMonth = days.reduce((sum, d) => sum + getEventsForDay(d).length, 0);
   const shortDate = (value: string) =>
@@ -347,7 +348,7 @@ export default function MasterBookingsPage() {
               {days.map((d) => {
                 const count = getEventsForDay(d).length;
                 const isToday =
-                  new Date().getDate() === d && new Date().getMonth() === month && new Date().getFullYear() === year;
+                  systemNow().getDate() === d && systemNow().getMonth() === month && systemNow().getFullYear() === year;
                 return (
                   <button
                     key={d}

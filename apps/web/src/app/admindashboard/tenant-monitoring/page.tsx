@@ -72,6 +72,7 @@ import { TenantBills, type BillTaskMode } from "@/components/admin/tenant-bills"
 import { useMyStaffAccess } from "@/lib/use-staff-access";
 import type { PaymentLogEntry } from "@/lib/payments";
 import type { StaffAccess } from "@/lib/permissions";
+import { systemNow, systemTime } from "@/lib/clock";
 
 interface Tenant {
   id: string;
@@ -170,7 +171,7 @@ const LEASE_SOON_DAYS = 30;
 
 /** The lease whose contract runs out first, if that is within LEASE_SOON_DAYS. */
 function leaseEndingOf(leases: { unitId: string; contracts?: { endDate: string | Date }[] }[]) {
-  const today = new Date(toPHDay(new Date()));
+  const today = new Date(toPHDay(systemNow()));
   const ends = leases
     .map((l) => {
       // A contract's endDate is the day after its last day; the newest one counts.
@@ -355,9 +356,9 @@ export default function TenantMonitoring() {
     pendingRevenue: 0,
   });
   const [isExporting, setIsExporting] = useState(false);
-  const [reportMonth, setReportMonth] = useState(new Date().getMonth());
-  const [reportYear, setReportYear] = useState(new Date().getFullYear());
-  const [reportYearFilter, setReportYearFilter] = useState(new Date().getFullYear());
+  const [reportMonth, setReportMonth] = useState(systemNow().getMonth());
+  const [reportYear, setReportYear] = useState(systemNow().getFullYear());
+  const [reportYearFilter, setReportYearFilter] = useState(systemNow().getFullYear());
   const [isReportOpen, setIsReportOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [editingTenant, setEditingTenant] = useState<Tenant | null>(null);
@@ -466,7 +467,7 @@ export default function TenantMonitoring() {
               contractStart: rent.startDate ? formatPHDate(rent.startDate) : undefined,
               contractEnd: rent.paidThrough ? formatPHDate(rent.paidThrough) : undefined,
               leaseEnding: leaseEndingOf(item.leases ?? []),
-              docCheck: documentCheck((item.documents ?? []) as any, toPHDateInput(new Date())),
+              docCheck: documentCheck((item.documents ?? []) as any, toPHDateInput(systemNow())),
               description: item.description || "No store description provided.",
               rentCost: rent.monthlyRent,
               paymentStatus,
@@ -771,8 +772,8 @@ export default function TenantMonitoring() {
     if (!selectedTenant) return;
     const start = {
       amount: 0,
-      month: new Date().toLocaleString("default", { month: "short", year: "numeric" }),
-      dueDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
+      month: systemNow().toLocaleString("default", { month: "short", year: "numeric" }),
+      dueDate: new Date(systemTime() + 7 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
       description: "Other charges (utilities and fees)",
     };
     setBillStart(start);
@@ -1886,8 +1887,8 @@ export default function TenantMonitoring() {
                 // Show it at once; the list reloads behind it.
                 setSelectedTenant((t) => {
                   if (!t) return t;
-                  const documents = (t.documents ?? []).map((d) => (d.type === type ? { ...d, returned: { reason, at: new Date().toISOString() } } : d));
-                  return { ...t, documents, docCheck: documentCheck(documents as any, toPHDateInput(new Date())) };
+                  const documents = (t.documents ?? []).map((d) => (d.type === type ? { ...d, returned: { reason, at: systemNow().toISOString() } } : d));
+                  return { ...t, documents, docCheck: documentCheck(documents as any, toPHDateInput(systemNow())) };
                 });
                 loadTenants();
               }}

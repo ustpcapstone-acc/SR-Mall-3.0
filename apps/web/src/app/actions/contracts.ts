@@ -33,6 +33,7 @@ import { PAYMENT_STAFF, staffActor } from "@/lib/payments-server";
 import { phDayStart, toPHDateInput } from "@/lib/ph-date";
 import { isAdvanceBill } from "@/lib/rent-bills";
 import { privateFileUrl } from "@/lib/upload-server";
+import { systemNow } from "@/lib/clock";
 
 type Fail = { success: false; error: string };
 type Result = { success: true } | Fail;
@@ -247,7 +248,7 @@ export async function getContractPageAction(contractId: string): Promise<{ succe
     }
     history.sort((a, b) => b.at.localeCompare(a.at));
 
-    const now = new Date();
+    const now = systemNow();
     const toPay: BillToPay[] = !tenantView
       ? []
       : bills
@@ -318,7 +319,7 @@ export async function getContractOverviewAction(): Promise<{ success: true; data
       where: { OR: [{ status: "ACTIVE" }, { contracts: { some: {} } }] },
       include: { shop: { select: { shopName: true } }, tenant: { select: { shopName: true } }, contracts: { orderBy: { startDate: "desc" } } },
     });
-    const now = new Date();
+    const now = systemNow();
     const rows: ContractOverviewRow[] = [];
     for (const lease of leases) {
       const active = lease.status === "ACTIVE";
@@ -370,7 +371,7 @@ export async function createContractAction(leaseId: string, form: ContractForm):
 
     const made = await prisma.$transaction(async (tx) => {
       // Holds the lease, so two people can't make overlapping contracts.
-      const held = await tx.lease.updateMany({ where: { id: String(leaseId), status: "ACTIVE" }, data: { updatedAt: new Date() } });
+      const held = await tx.lease.updateMany({ where: { id: String(leaseId), status: "ACTIVE" }, data: { updatedAt: systemNow() } });
       if (!held.count) throw new ContractError("This lease has ended.");
       const lease = await tx.lease.findUniqueOrThrow({
         where: { id: String(leaseId) },
@@ -423,7 +424,7 @@ export async function saveSignedContractAction(
     const typed = String(file.signedOn ?? "");
     const signedOn = /^\d{4}-\d{2}-\d{2}$/.test(typed) ? phDayStart(typed) : null;
     if (!signedOn || Number.isNaN(signedOn.getTime()) || toPHDateInput(signedOn) !== typed) return fail("Enter the day it was signed.");
-    if (typed > toPHDateInput(new Date())) return fail("The signing date can't be in the future.");
+    if (typed > toPHDateInput(systemNow())) return fail("The signing date can't be in the future.");
     const by = await staffActor(staff.id);
     const audit = await auditor(staff.id);
     const contract = await prisma.contract.findUnique({
@@ -491,7 +492,7 @@ export async function cancelContractAction(contractId: string, why: string): Pro
     await prisma.$transaction(async (tx) => {
       const done = await tx.contract.updateMany({
         where: { id: contract.id, cancelledAt: null },
-        data: { cancelledAt: new Date(), cancelReason: reason },
+        data: { cancelledAt: systemNow(), cancelReason: reason },
       });
       if (!done.count) throw new ContractError("This contract was already cancelled.");
       await tx.auditLog.create({

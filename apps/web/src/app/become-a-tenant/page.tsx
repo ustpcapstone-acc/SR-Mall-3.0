@@ -17,6 +17,8 @@ import {
 } from "@/app/actions/tenant-onboarding";
 import { SHOP_CATEGORIES } from "@/lib/shop-categories";
 import { RentalTerms } from "@/components/rental-terms";
+import { AGREE_ERROR, AgreeToTerms } from "@/components/agree-to-terms";
+import { TERMS_VERSION } from "@/lib/legal";
 import { TERMS_ERROR } from "@/lib/terms";
 import {
   PASSWORD_MIN,
@@ -96,6 +98,7 @@ export default function BecomeATenantPage() {
   const [busy, setBusy] = useState(false);
   const [agreed, setAgreed] = useState(false);
   const [termsAgreed, setTermsAgreed] = useState(false);
+  const [siteAgreed, setSiteAgreed] = useState(false);
   const [registered, setRegistered] = useState(false);
   /** Offer the sign-in button: the typed email has a customer account. */
   const [askSignIn, setAskSignIn] = useState(false);
@@ -196,9 +199,13 @@ export default function BecomeATenantPage() {
       setBanner(TERMS_ERROR);
       return;
     }
+    if (!siteAgreed) {
+      setBanner(AGREE_ERROR);
+      return;
+    }
     setBusy(true);
     setBanner(null);
-    const res = await draft.send(() => registerTenantAction(filled, termsAgreed));
+    const res = await draft.send(() => registerTenantAction(filled, termsAgreed, TERMS_VERSION));
     if (!res) {
       setBusy(false);
       return;
@@ -396,6 +403,7 @@ export default function BecomeATenantPage() {
                     onCheckedChange={(v) => setAgreed(v === true)}
                   />
                   <RentalTerms agreed={termsAgreed} onAgreedChange={setTermsAgreed} />
+                  <AgreeToTerms checked={siteAgreed} onChange={setSiteAgreed} />
                 </>
               )}
             </div>

@@ -47,16 +47,6 @@ export async function getFloorsAction() {
   }
 }
 
-/** Public: how the floor map on Available Spaces is drawn. */
-export async function getPublicFloorLayoutsAction() {
-  try {
-    return { success: true as const, data: await listFloorLayouts() };
-  } catch (e) {
-    console.error("[FLOORS]", e);
-    return { success: false as const, error: "Couldn't load the floor map." };
-  }
-}
-
 /** Admin: which floors were arranged by hand, and their floor plan pictures. */
 export async function getFloorLayoutsAction() {
   try {

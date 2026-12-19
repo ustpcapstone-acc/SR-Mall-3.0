@@ -8,6 +8,7 @@ import { isAdvanceBill } from "@/lib/rent-bills";
 import { peso } from "@/lib/leasing";
 import { formatPHDate, toPHDateInput } from "@/lib/ph-date";
 import { useDebounced, usePageFor, useServerData } from "@/lib/use-server-page";
+import { systemNow } from "@/lib/clock";
 
 export type BillMode = "record" | "approve" | "reject" | "cancel";
 
@@ -20,7 +21,7 @@ const FILTERS: { value: UnpaidFilter; label: string }[] = [
 
 /** Whole Philippine days from the due day to today (negative before it). */
 const daysPast = (dueDate: string) =>
-  Math.round((Date.parse(toPHDateInput(new Date())) - Date.parse(toPHDateInput(dueDate))) / 86400000);
+  Math.round((Date.parse(toPHDateInput(systemNow())) - Date.parse(toPHDateInput(dueDate))) / 86400000);
 
 const days = (n: number) => `${n} day${n === 1 ? "" : "s"}`;
 

@@ -9,6 +9,7 @@ import {
   updatePublicViewConfigAction,
 } from "@/app/actions/cms";
 import { AboutEditor } from "@/components/admin/about-editor";
+import { ConsentedMapEmbed } from "@/components/cookie-consent";
 import { unnamedItem, type AboutPageContent } from "@/lib/about";
 import { getLostAndFoundItems, updateLostAndFoundItemStatus, createLostAndFoundItem } from "@/app/actions/lost-and-found";
 import { Thumb } from "@/components/admin/media";
@@ -589,14 +590,7 @@ export default function PublicViewCMSPage() {
                   </Field>
                 </div>
                 <div className="rounded-lg overflow-hidden border border-kumo-line aspect-video max-h-72 w-full bg-kumo-recessed">
-                  <iframe
-                    src={mapEmbedSrc(config)}
-                    className="w-full h-full"
-                    loading="lazy"
-                    referrerPolicy="no-referrer-when-downgrade"
-                    allowFullScreen
-                    title="Map preview"
-                  />
+                  <ConsentedMapEmbed src={mapEmbedSrc(config)} className="w-full h-full" title="Map preview" />
                 </div>
               </SettingsCard>
 

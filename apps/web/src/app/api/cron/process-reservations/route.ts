@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { skipDuplicateCron } from "@/lib/cron-guard";
+import { runJob, skipWhileSimulated } from "@/lib/clock-server";
 import { runAllSweeps } from "@/lib/sweeps";
 
 export const dynamic = "force-dynamic";
@@ -13,7 +14,7 @@ export const dynamic = "force-dynamic";
  *   3. Event Booking, auto-rejected after 72 hours pending
  */
 
-export async function GET(req: Request) {
+async function handle(req: Request) {
   const skip = skipDuplicateCron(req);
   if (skip) return skip;
   try {
@@ -27,4 +28,11 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   return GET(req);
+}
+
+// On the system clock; while it is simulated the job's emails are held (lib/clock-server).
+export async function GET(req: Request) {
+  const waiting = await skipWhileSimulated(req);
+  if (waiting) return waiting;
+  return runJob(() => handle(req));
 }

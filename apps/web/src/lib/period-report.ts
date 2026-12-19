@@ -5,6 +5,7 @@
 import { sumAmounts, toCsv } from "@/lib/collections";
 import { daysUntil } from "@/lib/leasing";
 import { formatPHDate, toPHDateInput } from "@/lib/ph-date";
+import { systemNow } from "@/lib/clock";
 
 /** NO_BILL: rent falls due on a lease but no bill was sent for it. */
 export type PeriodState = "PAID" | "VERIFYING" | "OVERDUE" | "REJECTED" | "DUE" | "NO_BILL";
@@ -66,11 +67,11 @@ export function monthChoices(current: string) {
 
 export const isPaid = (r: PeriodRow) => r.state === "PAID";
 /** Unpaid and the due day has passed. */
-export const isPastDue = (r: PeriodRow, now: Date = new Date()) =>
+export const isPastDue = (r: PeriodRow, now: Date = systemNow()) =>
   !isPaid(r) && r.state !== "VERIFYING" && daysUntil(r.dueDate, now) < 0;
 
 /** How a row reads, e.g. "Paid Nov 20, 2026, 5 days late". */
-export function periodStatus(r: PeriodRow, now: Date = new Date()) {
+export function periodStatus(r: PeriodRow, now: Date = systemNow()) {
   if (r.state === "PAID") {
     if (!r.paidAt) return "Paid";
     const late = daysUntil(r.paidAt, new Date(r.dueDate));
@@ -90,12 +91,12 @@ export function periodStatus(r: PeriodRow, now: Date = new Date()) {
 }
 
 /** Past due first, then other unpaid, then paid; each by due date and shop. */
-export function sortPeriodRows(rows: PeriodRow[], now: Date = new Date()) {
+export function sortPeriodRows(rows: PeriodRow[], now: Date = systemNow()) {
   const rank = (r: PeriodRow) => (isPastDue(r, now) ? 0 : isPaid(r) ? 2 : 1);
   return [...rows].sort((a, b) => rank(a) - rank(b) || a.dueDate.localeCompare(b.dueDate) || a.shopName.localeCompare(b.shopName));
 }
 
-export function periodTotals(rows: PeriodRow[], now: Date = new Date()) {
+export function periodTotals(rows: PeriodRow[], now: Date = systemNow()) {
   const line = (list: PeriodRow[]) => ({ count: list.length, amount: sumAmounts(list) });
   return {
     due: line(rows),

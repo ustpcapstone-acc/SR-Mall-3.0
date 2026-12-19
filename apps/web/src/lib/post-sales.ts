@@ -6,6 +6,7 @@
  * they show from the day they were posted, and without `ends_at` they run until
  * the end of the day DEFAULT_SALE_DAYS days after their posting `date`.
  */
+import { systemNow, systemTime } from "@/lib/clock";
 
 export const DEFAULT_SALE_DAYS = 7;
 export const SALE_TITLE_MAX = 120;
@@ -32,12 +33,12 @@ const dayOf = (moment: Date) => new Date(moment.getTime() + 8 * 3600_000).toISOS
 
 /** Today's date in the Philippines as YYYY-MM-DD (for date inputs). */
 export function phToday(offsetDays = 0): string {
-  return dayOf(new Date(Date.now() + offsetDays * 86_400_000));
+  return dayOf(new Date(systemTime() + offsetDays * 86_400_000));
 }
 
 const postedOn = (sale: PostSaleLike) => {
-  const posted = sale.date ? new Date(sale.date) : new Date();
-  return Number.isNaN(posted.getTime()) ? new Date() : posted;
+  const posted = sale.date ? new Date(sale.date) : systemNow();
+  return Number.isNaN(posted.getTime()) ? systemNow() : posted;
 };
 
 /** The moment a post starts showing on the public page. */
@@ -60,7 +61,7 @@ export const saleStartDateInput = (sale: PostSaleLike) => dayOf(saleStartsAt(sal
 /** The end day as YYYY-MM-DD (Philippine time), for a date input. */
 export const saleEndDateInput = (sale: PostSaleLike) => dayOf(saleEndsAt(sale));
 
-export function saleState(sale: PostSaleLike, now: Date = new Date()): SaleState {
+export function saleState(sale: PostSaleLike, now: Date = systemNow()): SaleState {
   if (saleEndsAt(sale).getTime() < now.getTime()) return "ENDED";
   // Only a chosen start date can hold a post back.
   if (isDay(sale.starts_at) && saleStartsAt(sale).getTime() > now.getTime()) return "SCHEDULED";
@@ -68,11 +69,11 @@ export function saleState(sale: PostSaleLike, now: Date = new Date()): SaleState
 }
 
 /** Whether shoppers see the post right now. */
-export const isSaleActive = (sale: PostSaleLike, now: Date = new Date()) => saleState(sale, now) === "RUNNING";
+export const isSaleActive = (sale: PostSaleLike, now: Date = systemNow()) => saleState(sale, now) === "RUNNING";
 
 /** The dates that put an old post back on the public page, starting today. */
 export const runAgainDates = () => ({
-  date: new Date().toISOString(),
+  date: systemNow().toISOString(),
   starts_at: phToday(),
   ends_at: phToday(DEFAULT_SALE_DAYS),
 });

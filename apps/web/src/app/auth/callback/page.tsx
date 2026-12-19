@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { supabase } from "@/utils/supabase";
 import { signInWithGoogleAction } from "@/app/actions/auth";
 import { useAuth } from "@/app/providers";
-import { takeGooglePortal, takeGoogleReturn } from "@/lib/google-portal";
+import { takeGooglePortal, takeGoogleReturn, takeGoogleTerms } from "@/lib/google-portal";
 import { PORTAL_LOGIN } from "@/lib/session";
 
 function AuthCallbackPageContent() {
@@ -54,7 +54,7 @@ function AuthCallbackPageContent() {
         }
 
         // The server verifies the token with Supabase and enforces Gmail-only.
-        const res = await signInWithGoogleAction(session.access_token, portal);
+        const res = await signInWithGoogleAction(session.access_token, portal, takeGoogleTerms());
         if (!res.success) {
           await supabase.auth.signOut().catch(() => {});
           throw new Error(res.error);

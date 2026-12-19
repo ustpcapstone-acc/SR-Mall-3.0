@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 import { skipDuplicateCron } from "@/lib/cron-guard";
+import { runJob, skipWhileSimulated } from "@/lib/clock-server";
 import { runRenewalSweep } from "@/lib/leasing-server";
 import { runPermitReminders } from "@/lib/permit-reminders";
 import { runWeeklyDigest } from "@/lib/weekly-digest";
 import { processExpiredEventBookingsAction } from "@/app/actions/inquiry";
+import { systemNow } from "@/lib/clock";
 
 /**
  * Daily leasing sweep (Vercel cron, see vercel.json).
@@ -16,7 +18,7 @@ import { processExpiredEventBookingsAction } from "@/app/actions/inquiry";
  * Because this removes tenants, it only runs for Vercel's cron (or anyone
  * holding CRON_SECRET) when that variable is set.
  */
-export async function GET(req: Request) {
+async function handle(req: Request) {
   const skip = skipDuplicateCron(req);
   if (skip) return skip;
   const secret = process.env.CRON_SECRET;
@@ -24,7 +26,7 @@ export async function GET(req: Request) {
     return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
   }
   try {
-    const today = new Date();
+    const today = systemNow();
     const renewals = await runRenewalSweep(today);
 
     // 72-hour auto-rejection sweep, event bookings
@@ -63,4 +65,11 @@ export async function GET(req: Request) {
       { status: 500 },
     );
   }
+}
+
+// On the system clock; while it is simulated the job's emails are held (lib/clock-server).
+export async function GET(req: Request) {
+  const waiting = await skipWhileSimulated(req);
+  if (waiting) return waiting;
+  return runJob(() => handle(req));
 }

@@ -4,6 +4,7 @@
  */
 import { PAYMENT_METHODS } from "@/lib/leasing";
 import { phDayStart, toPHDateInput } from "@/lib/ph-date";
+import { systemNow } from "@/lib/clock";
 
 export type CollectionRow = {
   id: string;
@@ -71,7 +72,7 @@ export function periodStartDay(period: CollectedPeriod, today: string) {
 type Bill = { status: string; amount: number; paidAt?: string | Date | null; updatedAt: string | Date };
 
 /** The paid bills whose payment date falls in the period. Older paid bills have no paidAt, so their last update stands in. */
-export function paidInPeriod<B extends Bill>(bills: B[], period: CollectedPeriod, now: Date = new Date()) {
+export function paidInPeriod<B extends Bill>(bills: B[], period: CollectedPeriod, now: Date = systemNow()) {
   const today = toPHDateInput(now);
   const from = periodStartDay(period, today);
   return bills.filter((b) => {

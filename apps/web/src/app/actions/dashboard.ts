@@ -4,6 +4,7 @@ import { requireStaffAny } from "@/lib/action-guard";
 import { addDays, addMonths, daysUntil, isOverdueBill } from "@/lib/leasing";
 import { phDayStart, toPHDateInput } from "@/lib/ph-date";
 import { prisma } from "@srmall/database";
+import { systemNow } from "@/lib/clock";
 
 /** A bill's status in words for the activity list. */
 const BILL_WORDS: Record<string, string> = {
@@ -115,7 +116,7 @@ export async function getRecentActivity(limit = 10) {
     // Format time relatively (e.g. "2h ago")
     const formatTime = (date: Date) => {
       const seconds = Math.floor(
-        (new Date().getTime() - new Date(date).getTime()) / 1000,
+        (systemNow().getTime() - new Date(date).getTime()) / 1000,
       );
       let interval = seconds / 31536000;
       if (interval > 1) return Math.floor(interval) + "y ago";
@@ -181,7 +182,7 @@ function percentChange(current: number, previous: number) {
 export async function getAdminDashboardAction(adminUserId?: string) {
   try {
     await requireStaffAny("dashboard");
-    const now = new Date();
+    const now = systemNow();
     const reservationCutoff = new Date(now.getTime() - RESERVATION_WINDOW_MS);
     const monthStart = phDayStart(`${monthKey(now)}-01`);
 

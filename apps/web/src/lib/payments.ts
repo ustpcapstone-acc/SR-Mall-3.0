@@ -4,6 +4,7 @@
  */
 import { PAYMENT_METHODS, peso } from "@/lib/leasing";
 import { phDayStart } from "@/lib/ph-date";
+import { systemTime } from "@/lib/clock";
 
 /** What staff enter when they accept a payment. */
 export type ReceiptForm = {
@@ -67,7 +68,7 @@ export const REASON_LIMITS = { min: 3, max: 500 };
 const cents = (value: number) => Math.round(value * 100);
 
 /** The checked details of a full payment, or what is wrong with them. */
-export function checkReceipt(form: ReceiptForm, billAmount: number, now = Date.now()) {
+export function checkReceipt(form: ReceiptForm, billAmount: number, now = systemTime()) {
   const amount = Number(form?.amount);
   if (!Number.isFinite(amount) || amount <= 0) return "Enter the amount received.";
   if (cents(amount) !== cents(billAmount)) {

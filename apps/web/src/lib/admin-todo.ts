@@ -4,11 +4,12 @@
  */
 import type { StaffPermission } from "@/lib/permissions";
 import { toPHDateInput } from "@/lib/ph-date";
+import { systemNow } from "@/lib/clock";
 
 /** How the oldest date reads: waiting since, late since, or ending on. */
 export type TodoKind = "waiting" | "late" | "ending";
 
-export type TodoKey = "slips" | "overdue" | "rentRequests" | "applications" | "reservations" | "events" | "leases" | "complaints" | "promos";
+export type TodoKey = "slips" | "overdue" | "rentRequests" | "applications" | "verify" | "reservations" | "events" | "leases" | "complaints" | "promos";
 
 type Def = {
   label: string;
@@ -25,7 +26,8 @@ export const TODO: Record<TodoKey, Def> = {
   slips: { label: "Payment proofs to check", detail: "Tenants uploaded proof of payment", href: "/admindashboard/tenant-monitoring?payment=verifying", kind: "waiting", permissions: ["payments"], badge: "/admindashboard/payments" },
   overdue: { label: "Overdue bills", detail: "Past the due day and not paid", href: "/admindashboard/payments", kind: "late", permissions: ["payments"] },
   rentRequests: { label: "Rent requests", detail: "Tenants asking for a space", href: "/admindashboard/rent-requests", kind: "waiting", permissions: ["leasing"], badge: "/admindashboard/rent-requests" },
-  applications: { label: "Shop applications", detail: "New shops waiting to be approved", href: "/admindashboard/tenant-monitoring", kind: "waiting", permissions: ["tenant_monitoring"], badge: "/admindashboard/tenant-monitoring" },
+  applications: { label: "Tenant applications", detail: "Customers waiting to be accepted as tenants", href: "/admindashboard/tenant-applications", kind: "waiting", permissions: ["tenant_monitoring", "leasing"], badge: "/admindashboard/tenant-applications" },
+  verify: { label: "Accounts to verify", detail: "Tenant accounts waiting for their documents to be checked", href: "/admindashboard/tenant-monitoring", kind: "waiting", permissions: ["tenant_monitoring"], badge: "/admindashboard/tenant-monitoring" },
   reservations: { label: "Space reservations", detail: "Released automatically after 2 days", href: "/admindashboard/bookings?tab=reservation", kind: "waiting", permissions: ["bookings"], badge: "/admindashboard/bookings" },
   events: { label: "Event inquiries", detail: "Booking requests from customers", href: "/admindashboard/bookings?tab=event", kind: "waiting", permissions: ["bookings"], badge: "/admindashboard/bookings" },
   leases: { label: "Leases ending soon", detail: "Ending within 7 days, or already past", href: "/admindashboard/renewals", kind: "ending", permissions: ["leasing", "payments"], badge: "/admindashboard/renewals" },
@@ -44,7 +46,7 @@ export const phDaysBetween = (from: string | Date, to: string | Date) =>
   Math.round((Date.parse(toPHDateInput(to)) - Date.parse(toPHDateInput(from))) / 86400000);
 
 /** How long the oldest one has waited, in words. */
-export function todoAge(kind: TodoKind, oldest: string | null, now: Date = new Date()): string {
+export function todoAge(kind: TodoKind, oldest: string | null, now: Date = systemNow()): string {
   if (!oldest) return "";
   const days = phDaysBetween(oldest, now);
   if (kind === "ending") {
@@ -56,7 +58,7 @@ export function todoAge(kind: TodoKind, oldest: string | null, now: Date = new D
 }
 
 /** True when the oldest one has waited at least `days` days (or an ending lease is already past). */
-export const todoIsOld = (kind: TodoKind, oldest: string | null, now: Date = new Date()) =>
+export const todoIsOld = (kind: TodoKind, oldest: string | null, now: Date = systemNow()) =>
   !!oldest && phDaysBetween(oldest, now) >= (kind === "ending" ? 1 : kind === "late" ? 1 : 2);
 
 /** Sidebar page to the number of decisions waiting there. */

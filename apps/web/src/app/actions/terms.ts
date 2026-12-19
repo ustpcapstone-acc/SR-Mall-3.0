@@ -25,7 +25,7 @@ export async function getTermsAgreedAction(userId: string): Promise<{ success: t
   try {
     await requireStaffAny(...PAYMENT_STAFF);
     if (typeof userId !== "string" || !userId) return { success: false };
-    const rows = await prisma.termsAcceptance.findMany({ where: { userId }, orderBy: { acceptedAt: "desc" }, take: 20 });
+    const rows = await prisma.termsAcceptance.findMany({ where: { userId, context: { in: ["RESERVATION", "REGISTRATION"] } }, orderBy: { acceptedAt: "desc" }, take: 20 });
     return {
       success: true,
       data: rows.map((r) => ({

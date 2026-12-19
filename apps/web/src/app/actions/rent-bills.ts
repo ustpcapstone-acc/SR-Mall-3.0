@@ -15,6 +15,7 @@ import { addDays, peso, type InvoiceLine } from "@/lib/leasing";
 import { formatPHDate } from "@/lib/ph-date";
 import { notify } from "@/lib/notify";
 import { sendNotifyEmail } from "@/lib/notify-email";
+import { systemNow } from "@/lib/clock";
 
 type Result = { success: true } | { success: false; error: string };
 
@@ -104,7 +105,7 @@ export async function sendRentBillAction(draftId: string, extra?: ExtraCharge[])
       // Claimed first, so two people can't send the same bill.
       const claimed = await tx.rentDraft.updateMany({
         where: { id: draft.id, status: "PENDING" },
-        data: { status: "SENT", decidedById: by.id, decidedByName: by.name, decidedAt: new Date() },
+        data: { status: "SENT", decidedById: by.id, decidedByName: by.name, decidedAt: systemNow() },
       });
       if (!claimed.count) throw new RentBillError("This bill was already sent or skipped.");
       const billed = await tx.invoice.findMany({
@@ -193,7 +194,7 @@ export async function skipRentBillAction(draftId: string, skip: boolean): Promis
         tx.rentDraft.updateMany({
           where: { id: String(draftId), status: skip ? "PENDING" : "SKIPPED" },
           data: skip
-            ? { status: "SKIPPED", decidedById: by.id, decidedByName: by.name, decidedAt: new Date() }
+            ? { status: "SKIPPED", decidedById: by.id, decidedByName: by.name, decidedAt: systemNow() }
             : { status: "PENDING", decidedById: null, decidedByName: null, decidedAt: null },
         }),
     );

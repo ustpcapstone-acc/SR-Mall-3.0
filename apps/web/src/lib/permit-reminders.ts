@@ -2,6 +2,7 @@ import { prisma } from "@srmall/database";
 import { notify } from "@/lib/notify";
 import { formatPHDate, toPHDateInput } from "@/lib/ph-date";
 import { documentCheck, type TenantDocument } from "@/lib/tenant-onboarding";
+import { systemNow } from "@/lib/clock";
 
 /** Days before the end date when the owner and the office are reminded; 0 is the last day, -1 the day after. */
 const REMIND_AT = [30, 7, 0, -1];
@@ -10,7 +11,7 @@ const REMIND_AT = [30, 7, 0, -1];
  * Daily: reminds tenants (and the mall office) when a business permit they
  * uploaded is about to end or has just ended. Run from the leasing cron.
  */
-export async function runPermitReminders(now = new Date()) {
+export async function runPermitReminders(now = systemNow()) {
   const today = toPHDateInput(now);
   const tenants = await prisma.tenant.findMany({
     where: { status: { notIn: ["PAST", "REJECTED"] } },

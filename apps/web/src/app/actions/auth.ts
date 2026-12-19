@@ -34,6 +34,7 @@ import {
   releaseEndedStaff,
 } from "@/lib/account-roles-server";
 import { guardGoogleSignIn, guardPasswordSignIn, guardResetCode, guardResetRequest } from "@/lib/login-guard";
+import { recordSiteTerms, siteTermsProblem } from "@/lib/site-terms-server";
 
 // ─── Portals ─────────────────────────────────────────────────────────────────
 // Each account type signs in under its own choice and nowhere else:
@@ -99,9 +100,12 @@ function isAllowedEmail(email: string) {
  * belongs to, so the email comes from Google, never from the caller. (The
  * old flow trusted a magic password instead; that path is gone.)
  */
-export async function signInWithGoogleAction(accessToken: string, portal: AccountType = "CUSTOMER") {
+export async function signInWithGoogleAction(accessToken: string, portal: AccountType = "CUSTOMER", acceptedTerms?: string) {
   try {
     if (!accessToken) return { success: false as const, error: "Please sign in with Google." };
+    // The Terms of Use and Privacy Policy box was ticked before leaving for Google.
+    const termsProblem = siteTermsProblem(acceptedTerms);
+    if (termsProblem) return { success: false as const, error: termsProblem };
     const guard = await guardGoogleSignIn();
     if (!guard.ok) return { success: false as const, error: guard.error };
 
@@ -198,6 +202,7 @@ export async function signInWithGoogleAction(accessToken: string, portal: Accoun
     }
 
     await startSession(user.id, accountTypeOf(user.role));
+    await recordSiteTerms({ id: user.id, name: user.name, email: user.email }, "GOOGLE");
     if (user.role === "ADMIN") await auditSignIn({ userId: user.id, email }, { ok: true, how: "Google" });
     return {
       success: true as const,
@@ -248,10 +253,12 @@ async function passwordMatches(input: string, stored: string) {
 
 /** Email + password sign-in (Google users go through signInWithGoogleAction). */
 export async function loginAction(
-  data: { email: string; password: string; captchaToken?: string },
+  data: { email: string; password: string; captchaToken?: string; acceptedTerms?: string },
   portal: AccountType = "CUSTOMER",
 ) {
   try {
+    const termsProblem = siteTermsProblem(data.acceptedTerms);
+    if (termsProblem) return { success: false, error: termsProblem };
     const email = (data.email || "").trim().toLowerCase();
     // The try limit and "I'm not a robot" come before the account is looked at.
     const guard = await guardPasswordSignIn(email, data.captchaToken);
@@ -314,6 +321,7 @@ export async function loginAction(
     }
 
     await startSession(user.id, type);
+    await recordSiteTerms({ id: user.id, name: user.name, email: user.email }, "SIGN_IN");
     if (type === "ADMIN") await auditSignIn({ userId: user.id, email }, { ok: true, how: "password" });
     return {
       success: true,
@@ -342,8 +350,11 @@ export async function signUpAction(data: {
   lastName: string;
   email: string;
   password: string;
+  acceptedTerms?: string;
 }) {
   try {
+    const termsProblem = siteTermsProblem(data.acceptedTerms);
+    if (termsProblem) return { success: false, error: termsProblem };
     const email = data.email.trim().toLowerCase();
     // New accounts must use a Gmail address.
     if (!isAllowedEmail(email)) {
@@ -373,6 +384,7 @@ export async function signUpAction(data: {
     });
 
     await startSession(user.id, "CUSTOMER");
+    await recordSiteTerms({ id: user.id, name: user.name, email: user.email }, "SIGN_UP");
     return {
       success: true,
       data: {

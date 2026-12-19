@@ -6,6 +6,7 @@
  * next renewal payment is due. After it come the grace days; when those run
  * out without a payment, the tenant is removed from the space.
  */
+import { systemNow } from "@/lib/clock";
 
 export const PAYMENT_METHODS = ["Cash", "Check", "Bank transfer", "GCash", "Maya", "Card"] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
@@ -46,7 +47,7 @@ function phDay(d: Date | string) {
 }
 
 /** Whole Manila days from `now` until `date` (negative when past). */
-export function daysUntil(date: Date | string, now: Date = new Date()) {
+export function daysUntil(date: Date | string, now: Date = systemNow()) {
   return phDay(date) - phDay(now);
 }
 
@@ -72,7 +73,7 @@ export function addDays(date: Date | string, days: number) {
  * Where a lease is in its renewal cycle. Grace covers the `graceDays` days
  * after the due date; the day after that it is overdue and gets removed.
  */
-export function renewalStage(endDate: Date | string, s: LeaseSettingsData, now: Date = new Date()): RenewalStage {
+export function renewalStage(endDate: Date | string, s: LeaseSettingsData, now: Date = systemNow()): RenewalStage {
   const days = daysUntil(endDate, now);
   if (days > Math.max(UPCOMING_WINDOW_DAYS, ...s.reminderDays)) return "ACTIVE";
   if (days > 0) return "UPCOMING";
@@ -110,7 +111,7 @@ export const peso = (n: number) =>
 
 /** Invoice status as shown to people: Paid, Due, Overdue or Void. */
 export type EInvoiceStatus = "PAID" | "DUE" | "OVERDUE" | "VOID";
-export function invoiceStatus(status: string, dueDate: Date | string, now: Date = new Date()): EInvoiceStatus {
+export function invoiceStatus(status: string, dueDate: Date | string, now: Date = systemNow()): EInvoiceStatus {
   if (status === "PAID") return "PAID";
   if (status === "VOID") return "VOID";
   if (status === "OVERDUE" || daysUntil(dueDate, now) < 0) return "OVERDUE";
@@ -118,12 +119,12 @@ export function invoiceStatus(status: string, dueDate: Date | string, now: Date 
 }
 
 /** An unpaid bill past its due day. One with a proof waiting is not counted. */
-export const isOverdueBill = (status: string, dueDate: Date | string, now: Date = new Date()) =>
+export const isOverdueBill = (status: string, dueDate: Date | string, now: Date = systemNow()) =>
   ["PENDING", "OVERDUE", "REJECTED"].includes(status) && invoiceStatus(status, dueDate, now) === "OVERDUE";
 
 /** For payment reports: also says when a deposit slip is being checked or was rejected. */
 export type ReportStatus = EInvoiceStatus | "CHECKING" | "REJECTED";
-export function reportStatus(status: string, dueDate: Date | string, now: Date = new Date()): ReportStatus {
+export function reportStatus(status: string, dueDate: Date | string, now: Date = systemNow()): ReportStatus {
   if (status === "REVIEWING") return "CHECKING";
   if (status === "REJECTED") return "REJECTED";
   return invoiceStatus(status, dueDate, now);

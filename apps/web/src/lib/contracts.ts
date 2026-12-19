@@ -6,6 +6,7 @@
  */
 import { TERM_CHOICES, addDays, addMonths, daysUntil, peso } from "@/lib/leasing";
 import { formatPHDate, phDayStart, toPHDateInput } from "@/lib/ph-date";
+import { systemNow } from "@/lib/clock";
 
 export const CONTRACT_FOLDER = "contracts";
 /** A contract this close to its end reads as "Ending soon". */
@@ -31,7 +32,7 @@ type Dated = { startDate: Date | string; endDate: Date | string; cancelledAt?: D
 export function contractStatus(
   contract: Dated & { signed: boolean },
   leaseActive: boolean,
-  now: Date = new Date(),
+  now: Date = systemNow(),
 ): ContractStatus {
   if (contract.cancelledAt) return "CANCELLED";
   const left = daysUntil(contract.endDate, now);
@@ -59,7 +60,7 @@ export type ContractForm = {
 const money = (value: unknown) => Math.round(Number(value) * 100) / 100;
 
 /** The checked terms of a new contract, or what is wrong with them. */
-export function checkContract(form: ContractForm, existing: Dated[], now: Date = new Date()) {
+export function checkContract(form: ContractForm, existing: Dated[], now: Date = systemNow()) {
   const typed = String(form?.startOn ?? "");
   const startDate = /^\d{4}-\d{2}-\d{2}$/.test(typed) ? phDayStart(typed) : null;
   if (!startDate || Number.isNaN(startDate.getTime()) || toPHDateInput(startDate) !== typed) return "Enter the contract start date.";

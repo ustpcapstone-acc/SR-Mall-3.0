@@ -5,6 +5,7 @@
  */
 import { cookies } from "next/headers";
 import { prisma } from "@srmall/database";
+import { syncClock } from "@/lib/clock-server";
 import {
   SESSION_COOKIE,
   SESSION_TTL_SECONDS,
@@ -137,6 +138,8 @@ export async function endSession() {
 
 /** The signed-in, active account, or null. */
 export async function currentAccount(): Promise<Account | null> {
+  // Every signed-in request works on the current system clock (lib/clock).
+  await syncClock();
   const session = await verifySession((await cookies()).get(SESSION_COOKIE)?.value);
   if (!session) return null;
   const account = await loadAccount(session.uid, session.typ);

@@ -1,13 +1,15 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Banner, Button, Input } from "@cloudflare/kumo";
 import { loginAction, requestPasswordResetAction } from "@/app/actions/auth";
 import { useAuth } from "@/app/providers";
 import { supabase } from "@/utils/supabase";
-import { rememberGooglePortal } from "@/lib/google-portal";
+import { rememberGooglePortal, rememberGoogleTerms } from "@/lib/google-portal";
+import { AGREE_ERROR, AgreeToTerms } from "@/components/agree-to-terms";
+import { TERMS_VERSION } from "@/lib/legal";
 import { Recaptcha, captchaOn } from "@/components/recaptcha";
 import { CAPTCHA_MESSAGES } from "@/lib/login-limits";
 
@@ -41,6 +43,17 @@ function PortalLoginForm() {
   const [captchaRound, setCaptchaRound] = useState(0);
   /** The box shows once the email and password are filled in, or when it is needed. */
   const [askRobot, setAskRobot] = useState(false);
+  const [agreed, setAgreed] = useState(false);
+  const [agreeMissing, setAgreeMissing] = useState(false);
+  const agreeBox = useRef<HTMLInputElement>(null);
+  /** The Terms box must be ticked before either way of signing in. */
+  const needAgreement = () => {
+    if (agreed) return false;
+    setAgreeMissing(true);
+    setError(AGREE_ERROR);
+    agreeBox.current?.focus();
+    return true;
+  };
   /** An answer works once, so a refused sign-in needs a new one. */
   const newCaptcha = () => {
     setCaptchaToken("");
@@ -57,6 +70,7 @@ function PortalLoginForm() {
       setError("Enter your email and password.");
       return;
     }
+    if (needAgreement()) return;
     if (captchaOn && !captchaToken) {
       setAskRobot(true);
       setError(CAPTCHA_MESSAGES.missing);
@@ -65,7 +79,7 @@ function PortalLoginForm() {
     setBusy("password");
     setError(null);
     try {
-      const res = await loginAction({ email, password, captchaToken }, "ADMIN");
+      const res = await loginAction({ email, password, captchaToken, acceptedTerms: TERMS_VERSION }, "ADMIN");
       if (!res.success || !res.data) {
         setError(res.error || "Invalid email or password.");
         setBusy(null);
@@ -82,9 +96,11 @@ function PortalLoginForm() {
   };
 
   const onGoogle = async () => {
+    if (needAgreement()) return;
     setBusy("google");
     setError(null);
     rememberGooglePortal("ADMIN");
+    rememberGoogleTerms(TERMS_VERSION);
     const { error } = await supabase.auth.signInWithOAuth({
       provider: "google",
       options: { redirectTo: `${window.location.origin}/auth/callback`, queryParams: { prompt: "select_account" } },
@@ -154,6 +170,18 @@ function PortalLoginForm() {
               </button>
             </div>
             <Recaptcha onToken={setCaptchaToken} resetKey={captchaRound} show={askRobot || (email.trim() !== "" && password !== "")} />
+            <AgreeToTerms
+              ref={agreeBox}
+              checked={agreed}
+              invalid={agreeMissing}
+              onChange={(v) => {
+                setAgreed(v);
+                if (v) {
+                  setAgreeMissing(false);
+                  setError((e) => (e === AGREE_ERROR ? null : e));
+                }
+              }}
+            />
             <Button type="submit" variant="primary" className="w-full justify-center" loading={busy === "password"} disabled={busy !== null}>
               Sign in
             </Button>

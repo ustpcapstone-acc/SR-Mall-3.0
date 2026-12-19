@@ -33,6 +33,7 @@ import { TenantSpacesPanel } from "@/components/admin/tenant-spaces";
 import { toast } from "sonner";
 import { useAdminTodo } from "@/lib/use-admin-todo";
 import { TODO, todoAge, todoIsOld, type TodoItem, type TodoKey } from "@/lib/admin-todo";
+import { systemNow } from "@/lib/clock";
 
 // ─── Formatting ──────────────────────────────────────────────────────────────
 
@@ -135,13 +136,13 @@ export default function AdminDashboard() {
     occupancy.total > 0 ? Math.round((occupancy.occupied / occupancy.total) * 100) : 0;
   const updatedAt = new Date(data.generatedAt);
   const firstName = (user?.name || "Administrator").split(" ")[0];
-  const today = new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
+  const today = systemNow().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
   const change = kpis.collectedLastMonthToDate > 0 || kpis.collectedThisMonth > 0 ? kpis.collectedChange : null;
 
   return (
     <AdminPage
       title="Admin Dashboard"
-      description={`${greeting(new Date())}, ${firstName}. ${today}.`}
+      description={`${greeting(systemNow())}, ${firstName}. ${today}.`}
       actions={
         <>
           <p className="mr-1 text-sm text-kumo-subtle" aria-live="polite">
@@ -393,7 +394,7 @@ function AttentionList({ attention, todo }: { attention: AdminDashboardData["att
     return item && item.count > 0 ? { text: todoAge(TODO[key].kind, item.oldest), old: todoIsOld(TODO[key].kind, item.oldest) } : null;
   };
   // Queues this panel did not show before; only the ones this account may open come back.
-  const added = (["rentRequests", "applications", "leases", "overdue", "complaints"] as TodoKey[])
+  const added = (["rentRequests", "applications", "verify", "leases", "overdue", "complaints"] as TodoKey[])
     .map((key) => ({ key, item: found(key) }))
     .filter((r) => r.item && r.item.count > 0)
     .map(({ key, item }) => ({

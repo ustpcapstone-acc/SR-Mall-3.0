@@ -9,6 +9,7 @@ import { NON_PAYMENT_END } from "@/lib/leasing";
 import type { PeriodReport, PeriodRow } from "@/lib/period-report";
 import { phDayEnd } from "@/lib/ph-date";
 import { sameDay } from "@/lib/rent-bills";
+import { sqlNow } from "@/lib/clock";
 
 // Dates are stored in UTC; days and months are read in the Philippines.
 export const inPH = (column: string) => `((${column} AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Manila')`;
@@ -30,7 +31,7 @@ export const PAYMENTS_SQL = `
       CASE
         WHEN i."status" IN ('PAID', 'VOID', 'REJECTED') THEN i."status"
         WHEN i."status" = 'REVIEWING' THEN 'VERIFYING'
-        WHEN i."status" = 'OVERDUE' OR ${inPH('i."dueDate"')}::date < (now() AT TIME ZONE 'Asia/Manila')::date THEN 'OVERDUE'
+        WHEN i."status" = 'OVERDUE' OR ${inPH('i."dueDate"')}::date < (${sqlNow()} AT TIME ZONE 'Asia/Manila')::date THEN 'OVERDUE'
         ELSE 'DUE'
       END AS "state",
       CASE WHEN i."status" = 'PAID' THEN COALESCE(i."paidAt", i."updatedAt") END AS "paidAt",

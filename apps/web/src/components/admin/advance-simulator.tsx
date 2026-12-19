@@ -15,6 +15,7 @@ import { simulateAdvance, type SimAdvance } from "@/lib/advance-simulator";
 import { MAX_MONTHS, STAGE_LABEL, peso } from "@/lib/leasing";
 import { canOpen } from "@/lib/permissions";
 import { formatPHDate } from "@/lib/ph-date";
+import { systemNow } from "@/lib/clock";
 
 const QUICK = [1, 3, 6, 12];
 const SHOWN_ROWS = 12;
@@ -38,7 +39,7 @@ function Simulator() {
   const [leaseId, setLeaseId] = useState("");
   const [typed, setTyped] = useState("3");
   // The time the window was opened, so every figure agrees.
-  const [now] = useState(() => new Date());
+  const [now] = useState(() => systemNow());
 
   const load = () => {
     setError(null);

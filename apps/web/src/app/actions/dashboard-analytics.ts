@@ -8,6 +8,7 @@ import { bucketOf, isPeriod, periodRange, type Period } from "@/lib/dashboard-an
 import { isPaid, isPastDue, type PeriodRow } from "@/lib/period-report";
 import { buildPeriodReport } from "@/lib/period-report-server";
 import { phDayStart } from "@/lib/ph-date";
+import { systemNow } from "@/lib/clock";
 
 export type AnalyticsPayment = {
   id: string;
@@ -50,7 +51,7 @@ export async function getDashboardAnalyticsAction(period: Period) {
   try {
     const account = await requireStaffAny("dashboard");
     const chosen: Period = isPeriod(period) ? period : "month";
-    const now = new Date();
+    const now = systemNow();
     const range = periodRange(chosen, now);
     const within = { gte: range.start, lt: range.end };
 

@@ -50,6 +50,7 @@ import { requireTenantOwner } from "@/lib/workspace-server";
 import { privateFileUrl } from "@/lib/upload-server";
 import { checkContract, contractStatus, contractedUntil, periodText, type ContractStatus } from "@/lib/contracts";
 import { createContract } from "@/lib/contracts-server";
+import { systemNow, systemTime } from "@/lib/clock";
 
 type Fail = { success: false; error: string };
 const fail = (error: string): Fail => ({ success: false, error });
@@ -293,7 +294,7 @@ export async function cancelRentRequestAction(id: string) {
     const tenant = await myTenant();
     const done = await prisma.rentRequest.updateMany({
       where: { id: String(id), tenantId: tenant.id, status: "PENDING" },
-      data: { status: "CANCELLED", decidedAt: new Date() },
+      data: { status: "CANCELLED", decidedAt: systemNow() },
     });
     if (!done.count) return fail("This request was already decided.");
     revalidatePath("/admindashboard/rent-requests");
@@ -516,7 +517,7 @@ function checkPayment(p: PaymentForm) {
   if (!(PAYMENT_METHODS as readonly string[]).includes(method)) throw new UserError("Choose how they paid.");
   if (!YMD.test(paidOn)) throw new UserError("Enter the payment date.");
   const paidAt = phDayStart(paidOn);
-  if (Number.isNaN(paidAt.getTime()) || paidAt.getTime() > Date.now() + 24 * 3600_000) {
+  if (Number.isNaN(paidAt.getTime()) || paidAt.getTime() > systemTime() + 24 * 3600_000) {
     throw new UserError("The payment date can't be in the future.");
   }
   return { months, amount, method, paidAt, referenceNo: String(p?.referenceNo ?? "").trim().slice(0, 100) || null };
@@ -592,7 +593,7 @@ export async function approveRentRequestAction(
       }, by);
       await tx.rentRequest.update({
         where: { id: req.id },
-        data: { status: "APPROVED", adminComment: comment, decidedById: staff.id, decidedAt: new Date(), leaseId: lease.id },
+        data: { status: "APPROVED", adminComment: comment, decidedById: staff.id, decidedAt: systemNow(), leaseId: lease.id },
       });
       // Anyone else waiting on this space hears it's gone.
       const others = await tx.rentRequest.findMany({
@@ -601,7 +602,7 @@ export async function approveRentRequestAction(
       });
       await tx.rentRequest.updateMany({
         where: { id: { in: others.map((o) => o.id) } },
-        data: { status: "REJECTED", adminComment: "This space was rented to another tenant.", decidedById: staff.id, decidedAt: new Date() },
+        data: { status: "REJECTED", adminComment: "This space was rented to another tenant.", decidedById: staff.id, decidedAt: systemNow() },
       });
       await syncTenantUnit(tx, req.tenant.id);
       await tx.auditLog.create({
@@ -673,7 +674,7 @@ export async function rejectRentRequestAction(requestId: string, reason: string)
       (tx) =>
         tx.rentRequest.updateMany({
           where: { id: String(requestId), status: "PENDING" },
-          data: { status: "REJECTED", adminComment: why, decidedById: staff.id, decidedAt: new Date() },
+          data: { status: "REJECTED", adminComment: why, decidedById: staff.id, decidedAt: systemNow() },
         }),
     );
     if (!done.count || !req) return fail("This request was already decided.");
@@ -756,7 +757,7 @@ export async function listRenewalsAction(): Promise<
     await requireStaffAny("leasing", "payments");
     await reconcileLeases();
     const settings = await getLeaseSettings();
-    const since = new Date(Date.now() - 90 * 24 * 3600_000);
+    const since = new Date(systemTime() - 90 * 24 * 3600_000);
     const leases = await prisma.lease.findMany({
       where: { OR: [{ status: "ACTIVE" }, { status: "ENDED", endedAt: { gte: since } }] },
       orderBy: { endDate: "asc" },
