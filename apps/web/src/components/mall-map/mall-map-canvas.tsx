@@ -74,6 +74,8 @@ type Mm = {
   groups: Record<MapFloorId, Leaflet.LayerGroup>;
   drawn: Map<string, Drawn>;
   mallBounds: Leaflet.LatLngBounds;
+  /** Draws each pane's shapes well past the edge, so a drag never shows them cut off. */
+  renderers: Record<"paper" | "areas" | "units", Leaflet.Renderer>;
 };
 
 export function MallMapCanvas({
@@ -146,6 +148,12 @@ export function MallMapCanvas({
       map.getPane("plan")!.style.pointerEvents = "none";
       map.getPane("paper")!.style.pointerEvents = "none";
 
+      const renderers = {
+        paper: L.svg({ pane: "paper", padding: 1 }),
+        areas: L.svg({ pane: "areas", padding: 1 }),
+        units: L.svg({ pane: "units", padding: 1 }),
+      };
+
       // The floor drawing, turned to match the building, placed by three corners.
       const R = PLAN_IMAGE_RECT;
       const corners = [ll([R.x0, R.y0]), ll([R.x1, R.y0]), ll([R.x0, R.y1])];
@@ -200,6 +208,7 @@ export function MallMapCanvas({
 
       L.polygon(FOOTPRINT.map(ll), {
         pane: "paper",
+        renderer: renderers.paper,
         color: "#5b6478",
         weight: 1.5,
         fillColor: "#f6f3ec",
@@ -208,7 +217,7 @@ export function MallMapCanvas({
       }).addTo(map);
       const roofs = L.layerGroup(
         ROOFS.map((r) =>
-          L.polygon(r.map(ll), { pane: "areas", color: "#5b6478", weight: 1, dashArray: "6 4", fillColor: "#cbd2dd", fillOpacity: 0.35, interactive: false }),
+          L.polygon(r.map(ll), { pane: "areas", renderer: renderers.areas, color: "#5b6478", weight: 1, dashArray: "6 4", fillColor: "#cbd2dd", fillOpacity: 0.35, interactive: false }),
         ),
       );
       const pin = L.marker(L.latLng(MALL.pin[0], MALL.pin[1]), {
@@ -242,6 +251,7 @@ export function MallMapCanvas({
         groups: Object.fromEntries(FLOORS.map((f) => [f.id, L.layerGroup()])) as Record<MapFloorId, Leaflet.LayerGroup>,
         drawn: new Map(),
         mallBounds,
+        renderers,
       };
       setReady(true);
     })();
@@ -264,7 +274,8 @@ export function MallMapCanvas({
     [...places]
       .sort((a, b) => (a.kind === "area" ? 0 : 1) - (b.kind === "area" ? 0 : 1))
       .forEach((p) => {
-        const layer = L.polygon(p.poly.map(ll), { ...baseStyle(p), pane: p.kind === "area" ? "areas" : "units" });
+        const pane = p.kind === "area" ? "areas" : "units";
+        const layer = L.polygon(p.poly.map(ll), { ...baseStyle(p), pane, renderer: m.renderers[pane] });
         const state = unitState(p.unit);
         const sub = [CATEGORY[p.cat].name, state?.word ?? p.tag].filter(Boolean).join(" · ");
         layer.bindTooltip(`${esc(p.name)}<small>${esc(sub)}</small>`, { className: "tip", sticky: true, direction: "top", offset: [0, -8] });

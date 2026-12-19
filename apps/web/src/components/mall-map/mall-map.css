@@ -4,6 +4,10 @@
   --mm-navy-2: #24324d;
   --mm-amber: #f2b51c;
 }
+/* globals.css animates every transform for 200ms. Leaflet moves the map with
+   transforms, so the map trailed the mouse and the floor shapes slid into
+   place late. :where() keeps Leaflet's own zoom animation in charge. */
+:where(.mall-map .leaflet-container, .mall-map .leaflet-container *) { transition: none; }
 .mall-map .leaflet-container { font-family: inherit; background: #e9ecef; }
 .mall-map .leaflet-control-attribution { font-size: 10px; background: rgba(255, 255, 255, .8) !important; }
 .mall-map .plan-image { pointer-events: none; transform-origin: 0 0; position: absolute; left: 0; top: 0; max-width: none !important; }
