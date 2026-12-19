@@ -22,7 +22,7 @@ import { PAGE_SIZE, clampPage, likeText } from "@/lib/paging";
 import { buildTenantReport, type ReportFilter } from "@/lib/tenant-report";
 import { findShop, listPublicShops, ownShop, shopKey, shopOfLease, type Shop } from "@/lib/shops";
 import { resolveWorkspace } from "@/lib/workspace-server";
-import { forgetAccount, type Account } from "@/lib/auth-server";
+import { AccessDenied, forgetAccount, type Account } from "@/lib/auth-server";
 import { documentCheck, type TenantDocument } from "@/lib/tenant-onboarding";
 import { toPHDateInput } from "@/lib/ph-date";
 
@@ -826,7 +826,7 @@ export async function approveTenantAction(tenantId: string, unitId?: string) {
  */
 export async function rejectTenantApplicationAction(tenantId: string, reason: string) {
   try {
-    const staff = await requireStaffAny("bookings", "tenant_monitoring");
+    const staff = await requireStaffAny("leasing", "bookings", "tenant_monitoring");
     const why = String(reason || "").trim().slice(0, 1000);
     if (!why) return { success: false, error: "Please write why, so the applicant knows." };
     const tenant = await prisma.tenant.findUnique({
@@ -1460,5 +1460,131 @@ export async function getProductPageAction(shopId: string, productId: string) {
   } catch (error: any) {
     console.error("[GET_PRODUCT_PAGE_ERROR]:", error);
     return { success: false as const, error: "Couldn't load this product." };
+  }
+}
+
+export type TenantApplicationRow = {
+  id: string;
+  shopName: string;
+  companyName: string | null;
+  category: string | null;
+  phone: string | null;
+  businessAddress: string | null;
+  ownerName: string | null;
+  ownerEmail: string | null;
+  sentAt: string;
+};
+
+/**
+ * Rent Requests: customers who filled in Become a Tenant (Account, Business,
+ * Review) and wait to be accepted. Accepting makes the account a tenant
+ * account that isn't verified yet; it uploads its documents next.
+ */
+export async function listTenantApplicationsAction(): Promise<{ success: true; data: TenantApplicationRow[] } | { success: false; error: string }> {
+  try {
+    await requireStaffAny("leasing", "tenant_monitoring", "bookings");
+    const rows = await prisma.tenant.findMany({
+      where: { status: "PENDING", user: { role: { in: CUSTOMER_ROLES } } },
+      orderBy: { createdAt: "asc" },
+      select: {
+        id: true,
+        shopName: true,
+        companyName: true,
+        category: true,
+        phone: true,
+        businessAddress: true,
+        createdAt: true,
+        user: { select: { name: true, email: true } },
+      },
+    });
+    return {
+      success: true,
+      data: rows.map((t) => ({
+        id: t.id,
+        shopName: t.shopName || "New shop",
+        companyName: t.companyName,
+        category: t.category,
+        phone: t.phone,
+        businessAddress: t.businessAddress,
+        ownerName: t.user?.name ?? null,
+        ownerEmail: t.user?.email ?? null,
+        sentAt: t.createdAt.toISOString(),
+      })),
+    };
+  } catch (error) {
+    if (error instanceof AccessDenied) return { success: false, error: error.message };
+    console.error("[TENANT_APPLICATIONS_ERROR]:", error);
+    return { success: false, error: "Couldn't load the tenant applications." };
+  }
+}
+
+/** Accept a customer's application: the account becomes a tenant account, not verified yet. */
+export async function acceptTenantApplicationAction(tenantId: string) {
+  try {
+    const staff = await requireStaffAny("leasing", "tenant_monitoring", "bookings");
+    const tenant = await prisma.tenant.findUnique({
+      where: { id: String(tenantId) },
+      include: { user: { select: safeUserSelect } },
+    });
+    if (!tenant) return { success: false, error: "Application not found" };
+    if (tenant.status !== "PENDING") return { success: false, error: "This application was already decided." };
+    const role = tenant.user?.role ?? "";
+    if (!CUSTOMER_ROLES.includes(role)) return { success: false, error: "This application was already accepted." };
+    if (tenant.user?.isBlacklisted) {
+      return { success: false, error: "This account is blocked. Unblock it in User Management first." };
+    }
+
+    const entry = await auditEntry(staff.id, {
+      area: "TENANTS",
+      action: "APPROVED",
+      targetId: tenant.id,
+      summary: `Accepted the tenant application of ${tenant.shopName || "New shop"} (not verified yet)`,
+      changes: auditChanges([["Account type", role, "TENANT"]]),
+    });
+    await prisma.$transaction(async (tx) => {
+      // The tenant stays PENDING (not verified) until its documents are checked.
+      const account = await tx.user.updateMany({
+        where: { id: tenant.userId, role, isBlacklisted: false },
+        data: { role: "TENANT" },
+      });
+      const still = await tx.tenant.count({ where: { id: tenant.id, status: "PENDING" } });
+      if (!account.count || !still) throw new Error("This application changed just now. Reload and try again.");
+      await tx.auditLog.create({ data: entry });
+    });
+    await cancelInvitations(tenant.userId);
+    // Their customer session ends: the next sign-in is as a tenant.
+    forgetAccount(tenant.userId);
+
+    revalidatePath("/admindashboard/rent-requests");
+    revalidatePath("/admindashboard/tenant-monitoring");
+
+    const { notify } = await import("@/lib/notify");
+    await notify("MERCHANT_APPLICATION_UPDATE", {
+      recipients: [tenant.userId],
+      title: `Application accepted · ${tenant.shopName}`,
+      message: "Your account is now a tenant account. Sign in as a tenant with the same email and password, then upload your business documents on Home to get verified.",
+      link: "/login?role=tenant",
+      email: false,
+    });
+    if (tenant.user?.email) {
+      try {
+        const { sendMallEmail } = await import("@/lib/mall-email");
+        await sendMallEmail(tenant.user.email, "Your SR Mall tenant application was accepted", {
+          eyebrow: "Tenant application",
+          title: "Your application was accepted",
+          message: `Hello ${tenant.user.name || "there"}, your account is now a tenant account. Sign in as a tenant with the same email and password, then upload your business documents on your tenant Home. Once the mall office checks them, your account is verified and the whole dashboard opens.`,
+          details: [["Shop", tenant.shopName]],
+          link: "/login?role=tenant",
+          ctaLabel: "Sign in as a tenant",
+        });
+      } catch (err) {
+        console.error("Failed to send the acceptance email:", err);
+      }
+    }
+    return { success: true };
+  } catch (error) {
+    if (error instanceof AccessDenied) return { success: false, error: error.message };
+    console.error("[ACCEPT_TENANT_ERROR]:", error);
+    return { success: false, error: error instanceof Error && error.message.startsWith("This application") ? error.message : "Couldn't accept the application. Reload and try again." };
   }
 }

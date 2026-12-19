@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   LayoutDashboard,
   Store,
@@ -56,8 +56,10 @@ const spaceItems: NavItem[] = [
 ];
 
 /** Open before the mall office verifies the account; the rest is locked. */
-const OPEN_UNVERIFIED = ["/tenantdashboard/home", "/tenantdashboard/documents", "/tenantdashboard/customer-messenger"];
+const OPEN_UNVERIFIED = ["/tenantdashboard/home"];
 const LOCKED_NOTE = "Available once your account is verified";
+/** Also reachable before verification, from the top bar (account settings, notices). */
+const ALSO_OPEN = ["/tenantdashboard/profile-settings", "/tenantdashboard/notifications"];
 
 interface TenantSidebarProps {
   isMobileOpen?: boolean;
@@ -70,6 +72,7 @@ export const TenantSidebar = ({
 }: TenantSidebarProps = {}) => {
   const { user } = useAuth();
   const pathname = usePathname();
+  const router = useRouter();
   const [isMobile, setIsMobile] = useState(false);
 
   // Workspaces: Home, plus one per rented space.
@@ -124,6 +127,12 @@ export const TenantSidebar = ({
   // Unknown while loading: shown open, so a verified tenant never sees a flash of locks.
   const unverified = ws ? !ws.verified : false;
   const isLocked = (item: NavItem) => unverified && !OPEN_UNVERIFIED.includes(item.href.split("?")[0]);
+  // A locked page opened by its address goes back to Home.
+  useEffect(() => {
+    if (unverified && ![...OPEN_UNVERIFIED, ...ALSO_OPEN].some((p) => pathname === p || pathname.startsWith(`${p}/`))) {
+      router.replace("/tenantdashboard/home");
+    }
+  }, [unverified, pathname, router]);
   const wsItems: Record<string, string> = {
     home: "Home",
     ...Object.fromEntries((ws?.spaces ?? []).map((sp) => [sp.id, spaceLabel(sp)])),

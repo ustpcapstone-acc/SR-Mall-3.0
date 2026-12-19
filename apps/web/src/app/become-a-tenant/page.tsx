@@ -25,7 +25,6 @@ import {
   type StepErrors,
   type TenantApplication,
 } from "@/lib/tenant-onboarding";
-import { DocumentChecklist } from "@/components/tenant/document-checklist";
 import { useDraft } from "@/lib/drafts/use-draft";
 import { DraftNote } from "@/components/drafts/draft-note";
 import { EditableSelect } from "@/components/editable-select";
@@ -220,7 +219,7 @@ export default function BecomeATenantPage() {
       return;
     }
     // A customer stays on this page to upload their documents.
-    toast.success("Application sent. Now upload your business documents.");
+    toast.success("Application sent. We'll email you once the mall office accepts it.");
     setApplicant(await getApplicantAction());
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -249,10 +248,9 @@ export default function BecomeATenantPage() {
               </h2>
               <p className="text-kumo-subtle">
                 {applicant.waiting
-                  ? `We have your application for ${applicant.waiting.shopName}. Upload your business documents below. Your account stays a customer account until the mall office verifies them.`
+                  ? `We have your application for ${applicant.waiting.shopName}. The mall office will accept it and email you. Then sign in as a tenant with the same email and password, and upload your business documents on your tenant Home to get your account verified.`
                   : applicant.problem}
               </p>
-              {applicant.waiting && <DocumentChecklist />}
               <Link href="/account" className="inline-block font-medium text-kumo-link hover:underline">
                 Go to My Account
               </Link>
@@ -389,7 +387,7 @@ export default function BecomeATenantPage() {
                     </dl>
                   </div>
                   <p className="rounded-lg border border-kumo-line bg-kumo-recessed p-3 text-sm text-kumo-subtle">
-                    Next, upload your business documents ({applicant ? "on this page, after you send the application" : "from your tenant dashboard"}).
+                    Next, upload your business documents on your tenant Home{applicant ? ", once the mall office accepts your application" : ""}.
                     The mall office checks them and verifies your account.
                   </p>
                   <Checkbox

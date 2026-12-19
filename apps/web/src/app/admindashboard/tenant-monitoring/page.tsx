@@ -1657,7 +1657,7 @@ export default function TenantMonitoring() {
                   <h3 className="text-sm font-semibold text-kumo-default">Verify account</h3>
                   <p className="text-sm text-kumo-subtle">
                     {selectedTenant.customerAccount
-                      ? "Applied with a customer account. Verifying makes it a tenant account; rejecting keeps it a customer account."
+                      ? "Applied with a customer account. Accept it on Rent Requests first: it becomes a tenant account and uploads its documents. Rejecting keeps it a customer account."
                       : "Check the documents, then verify the account. Rejecting turns the new account into a customer account."}
                   </p>
                   <p className={cn("mt-1 text-sm font-medium", selectedTenant.docCheck?.ready ? "text-kumo-default" : "text-kumo-warning")}>

@@ -24,6 +24,7 @@ import {
 } from "@/components/leasing/shared";
 import { ContractButton, ContractTermFields } from "@/components/leasing/contract-dialog";
 import { SearchField, Stat, StatRow } from "@/components/admin/page-kit";
+import { TenantApplications } from "@/components/admin/tenant-applications";
 import { useFloors } from "@/lib/use-floors";
 import { useDraft } from "@/lib/drafts/use-draft";
 import { DraftNote } from "@/components/drafts/draft-note";
@@ -85,6 +86,8 @@ export default function RentRequestsPage() {
           the lease starts and a paid e-invoice is sent to the tenant.
         </p>
       </header>
+
+      <TenantApplications />
 
       {rows && (
         <StatRow>
