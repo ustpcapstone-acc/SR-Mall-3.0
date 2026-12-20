@@ -10,9 +10,10 @@ import type * as Leaflet from "leaflet";
 import "leaflet/dist/leaflet.css";
 import "./mall-map.css";
 import { cn } from "@cloudflare/kumo";
-import { House, Minus, Plus, StackSimple } from "@phosphor-icons/react";
+import { CornersIn, CornersOut, House, Minus, Plus, StackSimple } from "@phosphor-icons/react";
 import { FLOORS, FOOTPRINT, MALL, PLAN_IMAGE_RECT, ROOFS, type MapFloorId } from "@/lib/mall-map-data";
-import { CATEGORY, FLOOR, toLatLng, unitState, type MapPlace } from "@/lib/mall-map";
+import { MapGuide } from "./map-guide";
+import { CATEGORY, FLOOR, MAP_STATUS, toLatLng, type MapPlace } from "@/lib/mall-map";
 
 const ICONS: Record<string, string> = {
   bag: '<path d="M6 7h12l1 14H5L6 7z"/><path d="M9 10V6a3 3 0 0 1 6 0v4"/>',
@@ -35,18 +36,14 @@ const STYLE: Record<string, Style> = {
   parking: { color: "#24324d", weight: 1, dashArray: "2 5", fillColor: "#e8eaee", fillOpacity: 0.45, opacity: 0.7 },
   restroom: { fillColor: "#a9c1dd" },
   transit: { fillColor: "#b9c2d0" },
-  free: { fillColor: "#6ee7b7", color: "#047857", weight: 1.8 },
-  pending: { fillColor: "#fdba74", color: "#c2410c", weight: 1.8 },
-  hover: { fillColor: "#b8c4d8", weight: 2 },
   sel: { color: "#7a4c00", weight: 2.5, fillColor: "#f2b51c", fillOpacity: 0.92, dashArray: undefined, opacity: 1 },
   dim: { fillOpacity: 0.15, opacity: 0.35 },
 };
 
 function baseStyle(p: MapPlace): Style {
-  if (p.cat === "parking") return { ...STYLE.parking };
-  if (p.kind === "area") return { ...STYLE.area };
-  const state = unitState(p.unit);
-  return { ...STYLE.unit, ...(STYLE[p.cat] ?? {}), ...(state?.tone === "free" ? STYLE.free : state?.tone === "pending" ? STYLE.pending : {}) };
+  const own = p.cat === "parking" ? STYLE.parking : p.kind === "area" ? STYLE.area : { ...STYLE.unit, ...(STYLE[p.cat] ?? {}) };
+  const status = p.state && MAP_STATUS[p.state.id];
+  return { ...own, ...(status ? { fillColor: status.fill, color: status.line, weight: 1.8 } : {}) };
 }
 
 /** The floor drawing layer's own fields (Leaflet's class style). */
@@ -84,9 +81,14 @@ export function MallMapCanvas({
   onFloorChange,
   selectedId,
   onSelect,
+  onHover,
+  shownId = null,
   dimmed,
   className,
   bare = false,
+  guide = false,
+  full = false,
+  onFullChange,
 }: {
   /** The places to draw (hidden ones already left out by the caller, or shown on purpose). */
   places: MapPlace[];
@@ -94,11 +96,21 @@ export function MallMapCanvas({
   onFloorChange: (floor: MapFloorId) => void;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
+  /** The place under the mouse, null once it leaves. Never on touch screens, where a tap selects. */
+  onHover?: (id: string | null) => void;
+  /** The place whose details are on screen after pointing at it: stays lit when the mouse leaves. */
+  shownId?: string | null;
   /** Places that don't match a search or filter: drawn faded. */
   dimmed?: Set<string>;
   className?: string;
   /** Inside a card that draws its own border and corners. */
   bare?: boolean;
+  /** Shows what the colors mean, on the map. */
+  guide?: boolean;
+  /** The map fills the screen. */
+  full?: boolean;
+  /** Adds the full screen button. */
+  onFullChange?: (full: boolean) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const mm = useRef<Mm | null>(null);
@@ -107,9 +119,19 @@ export function MallMapCanvas({
   const [showPlan, setShowPlan] = useState(true);
   const [layersOpen, setLayersOpen] = useState(false);
   const pick = useRef(onSelect);
+  const point = useRef(onHover);
   useEffect(() => {
     pick.current = onSelect;
+    point.current = onHover;
   });
+  // The place under the mouse: it lights up like the picked one.
+  const hoverRef = useRef<string | null>(null);
+  const hover = (id: string | null) => {
+    if (hoverRef.current === id || (id && !window.matchMedia("(hover: hover)").matches)) return;
+    hoverRef.current = id;
+    restyleAll();
+    point.current?.(id);
+  };
 
   // The map itself, once.
   useEffect(() => {
@@ -262,6 +284,31 @@ export function MallMapCanvas({
     };
   }, []);
 
+  // Leaflet only notices the window changing size, not its own box. Going in or
+  // out of full screen also shows the whole mall again, at the size that fits.
+  const refit = useRef(false);
+  const wasFull = useRef(full);
+  useEffect(() => {
+    if (wasFull.current !== full) refit.current = true;
+    wasFull.current = full;
+  }, [full]);
+  useEffect(() => {
+    if (!ready || !box.current) return;
+    const watch = new ResizeObserver(() => {
+      const m = mm.current;
+      if (!m) return;
+      m.map.invalidateSize({ animate: false });
+      if (refit.current) m.map.fitBounds(m.mallBounds, { padding: [30, 30], animate: false });
+    });
+    watch.observe(box.current);
+    return () => watch.disconnect();
+  }, [ready]);
+  // The box can change size more than once on the way (the browser hides its bars): stop refitting after that.
+  useEffect(() => {
+    const t = setTimeout(() => (refit.current = false), 1200);
+    return () => clearTimeout(t);
+  }, [full]);
+
   // The places: drawn again whenever they change (names, links, hidden).
   useEffect(() => {
     const m = mm.current;
@@ -276,18 +323,15 @@ export function MallMapCanvas({
       .forEach((p) => {
         const pane = p.kind === "area" ? "areas" : "units";
         const layer = L.polygon(p.poly.map(ll), { ...baseStyle(p), pane, renderer: m.renderers[pane] });
-        const state = unitState(p.unit);
-        const sub = [CATEGORY[p.cat].name, state?.word ?? p.tag].filter(Boolean).join(" · ");
+        const sub = [CATEGORY[p.cat].name, p.state?.word ?? p.tag].filter(Boolean).join(" · ");
         layer.bindTooltip(`${esc(p.name)}<small>${esc(sub)}</small>`, { className: "tip", sticky: true, direction: "top", offset: [0, -8] });
-        layer.on("mouseover", () => {
-          if (m.drawn.get(p.id) && selectedRef.current !== p.id) layer.setStyle(STYLE.hover);
-        });
-        layer.on("mouseout", () => restyle(p.id));
+        layer.on("mouseover", () => hover(p.id));
+        layer.on("mouseout", () => hover(null));
         layer.on("click", (e) => {
           L.DomEvent.stopPropagation(e);
           pick.current(p.id);
         });
-        const tone = state?.tone === "free" ? " free" : state?.tone === "pending" ? " pending" : "";
+        const tone = p.state ? ` ${p.state.id}` : "";
         const badgeCls = p.num ? tone : p.kind === "area" ? " area" : " icon";
         const inner = p.num ? String(p.num) : iconSvg(CATEGORY[p.cat].icon);
         const minor = p.kind === "area" || (!p.num && p.cat !== "restroom") || p.areaM2 < 30;
@@ -298,6 +342,8 @@ export function MallMapCanvas({
           title: p.name,
           riseOnHover: true,
         });
+        marker.on("mouseover", () => hover(p.id));
+        marker.on("mouseout", () => hover(null));
         marker.on("click", () => pick.current(p.id));
         m.groups[p.floor].addLayer(layer);
         m.groups[p.floor].addLayer(marker);
@@ -337,6 +383,12 @@ export function MallMapCanvas({
   // The selected place stands out, and comes into view when it isn't.
   const selectedRef = useRef(selectedId);
   const dimRef = useRef(dimmed);
+  const shownRef = useRef(shownId);
+  useEffect(() => {
+    shownRef.current = shownId;
+    restyleAll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shownId]);
   useEffect(() => {
     selectedRef.current = selectedId;
     dimRef.current = dimmed;
@@ -356,16 +408,20 @@ export function MallMapCanvas({
     const p = d.place;
     const s = baseStyle(p);
     const sel = selectedRef.current === id;
+    const lit = (hoverRef.current ?? shownRef.current) === id;
     const faded = !!dimRef.current?.has(id);
     if (sel) {
       d.layer.setStyle({ ...s, ...STYLE.sel });
       d.layer.bringToFront();
+    } else if (lit) {
+      // Not brought to the front: it would cover a smaller place inside it.
+      d.layer.setStyle({ ...s, ...STYLE.sel, fillOpacity: 0.75 });
     } else d.layer.setStyle(faded ? { ...s, ...STYLE.dim } : s);
     const el = d.marker.getElement()?.querySelector(".m-wrap");
     if (el) {
       el.classList.toggle("dim", faded && !sel);
       el.classList.toggle("sel-wrap", sel);
-      el.querySelector(".m-badge")?.classList.toggle("sel", sel);
+      el.querySelector(".m-badge")?.classList.toggle("sel", sel || lit);
     }
   }
   function restyleAll() {
@@ -407,6 +463,10 @@ export function MallMapCanvas({
         <span className="rounded-md bg-white/90 px-2 py-1 text-xs font-semibold text-slate-800 shadow">{FLOOR[floor].name}</span>
       </div>
 
+      {guide && (
+        <MapGuide className="absolute bottom-6 left-3 z-[1000] hidden rounded-lg bg-white/95 px-3 py-2.5 text-slate-800 shadow-md sm:flex sm:flex-col" />
+      )}
+
       {/* Zoom, whole mall, layers */}
       <div className="absolute right-3 top-3 z-[1000] flex flex-col gap-2">
         <div className="flex flex-col divide-y divide-slate-200 overflow-hidden rounded-lg shadow-md">
@@ -417,6 +477,17 @@ export function MallMapCanvas({
             <Minus size={16} />
           </button>
         </div>
+        {onFullChange && (
+          <button
+            type="button"
+            className={cn(ctrl, "rounded-lg shadow-md")}
+            onClick={() => onFullChange(!full)}
+            aria-label={full ? "Close full screen" : "Full screen"}
+            title={full ? "Close full screen (Esc)" : "Full screen"}
+          >
+            {full ? <CornersIn size={16} /> : <CornersOut size={16} />}
+          </button>
+        )}
         <div className="flex flex-col divide-y divide-slate-200 overflow-hidden rounded-lg shadow-md">
           <button type="button" className={ctrl} onClick={home} aria-label="Show the whole mall" title="Show the whole mall">
             <House size={16} />

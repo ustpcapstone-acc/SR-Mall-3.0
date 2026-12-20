@@ -6,7 +6,7 @@
  * descriptions, photos, hours, hidden places and the unit each place is.
  */
 import { revalidatePath } from "next/cache";
-import { prisma } from "@srmall/database";
+import { prisma, type Prisma } from "@srmall/database";
 import { AccessDenied } from "@/lib/auth-server";
 import { requireStaffAny } from "@/lib/action-guard";
 import { recordAudit } from "@/lib/audit-server";
@@ -18,26 +18,38 @@ import { OPEN_BILL } from "@/lib/rent-bills";
 import { realPicture } from "@/lib/media";
 import { systemNow } from "@/lib/clock";
 import { CATEGORIES, PLACES } from "@/lib/mall-map-data";
-import type { MapEdit, MapShop, MapUnit } from "@/lib/mall-map";
+import { MAP_STATUS, MAX_PHOTOS, unitDecides, type MapEdit, type MapShop, type MapUnit } from "@/lib/mall-map";
 
 type Fail = { success: false; error: string };
 const fail = (error: string): Fail => ({ success: false, error });
 
 /** The table isn't there until its migration is applied: the plan alone is shown. */
 const missingTable = (e: unknown) => (e as { code?: string })?.code === "P2021";
-/** The photo, hours, phone and keywords columns came in a later migration. */
+/** The photos, status and typed unit columns came in a later migration. */
 const missingColumn = (e: unknown) => (e as { code?: string })?.code === "P2022";
 
 const LIMITS = { name: 80, description: 500, hours: 120, phone: 40, keywords: 200 };
-const BASIC = { id: true, name: true, category: true, description: true, unitId: true, hidden: true } as const;
+const BEFORE = {
+  id: true,
+  name: true,
+  category: true,
+  description: true,
+  unitId: true,
+  hidden: true,
+  photoUrl: true,
+  hours: true,
+  phone: true,
+  keywords: true,
+} as const;
+type Row = Prisma.MallMapPlaceGetPayload<{ select: typeof BEFORE }> & { photoUrls?: string[]; status?: string | null; unitLabel?: string | null };
 
 async function readEdits(): Promise<{ edits: Record<string, MapEdit>; ready: boolean; details: boolean }> {
   try {
     let details = true;
-    const rows: (MapEdit & { id: string })[] = await prisma.mallMapPlace.findMany().catch(async (e) => {
+    const rows: Row[] = await prisma.mallMapPlace.findMany().catch(async (e) => {
       if (!missingColumn(e)) throw e;
       details = false;
-      return prisma.mallMapPlace.findMany({ select: BASIC });
+      return prisma.mallMapPlace.findMany({ select: BEFORE });
     });
     return {
       ready: true,
@@ -51,10 +63,13 @@ async function readEdits(): Promise<{ edits: Record<string, MapEdit>; ready: boo
             description: r.description,
             unitId: r.unitId,
             hidden: r.hidden,
-            photoUrl: r.photoUrl ?? null,
-            hours: r.hours ?? null,
-            phone: r.phone ?? null,
-            keywords: r.keywords ?? null,
+            // A photo saved before a place could have several.
+            photoUrls: r.photoUrls?.length ? r.photoUrls : r.photoUrl ? [r.photoUrl] : [],
+            status: r.status ?? null,
+            unitLabel: r.unitLabel ?? null,
+            hours: r.hours,
+            phone: r.phone,
+            keywords: r.keywords,
           },
         ]),
       ),
@@ -164,13 +179,16 @@ export async function saveMallMapPlaceAction(id: string, input: MapEdit): Promis
     const description = text(input?.description, LIMITS.description);
     const category = input?.category && CATEGORIES.some((c) => c.id === input.category) ? input.category : null;
     const unitId = text(input?.unitId, 40);
-    const extras = {
-      photoUrl: realPicture(text(input?.photoUrl, 500)),
-      hours: text(input?.hours, LIMITS.hours),
-      phone: text(input?.phone, LIMITS.phone),
-      keywords: text(input?.keywords, LIMITS.keywords),
-    };
-    if (extras.photoUrl && !/^https:\/\//.test(extras.photoUrl) && !extras.photoUrl.startsWith("/")) return fail("Upload the photo again.");
+    const unitLabel = unitId ? null : text(input?.unitLabel, 40);
+    // Once linked, the unit itself says whether it is available, pending or rented.
+    const status = input?.status && input.status in MAP_STATUS && !(unitId && unitDecides(input.status)) ? input.status : null;
+    const photoUrls: string[] = [];
+    for (const raw of Array.isArray(input?.photoUrls) ? input.photoUrls : []) {
+      const url = realPicture(text(raw, 500));
+      if (!url || (!/^https:\/\//.test(url) && !url.startsWith("/"))) return fail("One of the photos didn't upload. Remove it and add it again.");
+      if (!photoUrls.includes(url)) photoUrls.push(url);
+    }
+    if (photoUrls.length > MAX_PHOTOS) return fail(`A place can have up to ${MAX_PHOTOS} photos.`);
     if (unitId) {
       const unit = await prisma.areaSlot.findUnique({ where: { unit_id: unitId }, select: { id: true } });
       if (!unit) return fail(`Unit ${unitId} doesn't exist.`);
@@ -187,21 +205,26 @@ export async function saveMallMapPlaceAction(id: string, input: MapEdit): Promis
       description: description === (place.desc ?? null) ? null : description,
       unitId,
       hidden: !!input?.hidden,
+      photoUrl: photoUrls[0] ?? null,
+      hours: text(input?.hours, LIMITS.hours),
+      phone: text(input?.phone, LIMITS.phone),
+      keywords: text(input?.keywords, LIMITS.keywords),
       updatedById: staff.id,
     };
+    const added = { photoUrls, status, unitLabel };
     try {
-      await prisma.mallMapPlace.upsert({ where: { id }, create: { id, ...data, ...extras }, update: { ...data, ...extras } });
+      await prisma.mallMapPlace.upsert({ where: { id }, create: { id, ...data, ...added }, update: { ...data, ...added } });
     } catch (e) {
-      // Before the details migration, a save without them still works.
+      // Before their migration, a save that doesn't use them still works.
       if (!missingColumn(e)) throw e;
-      if (Object.values(extras).some(Boolean)) return fail("The photo, hours, phone and search words aren't set up in the database yet.");
+      if (photoUrls.length > 1 || status || unitLabel) return fail("More photos, the status and typed units aren't set up in the database yet.");
       await prisma.mallMapPlace.upsert({ where: { id }, create: { id, ...data }, update: data, select: { id: true } });
     }
     await recordAudit(staff.id, {
       area: "SPACES",
       action: "CHANGED",
       targetId: id,
-      summary: `Updated ${name || place.name} on the mall map${unitId ? ` (Unit ${unitId})` : ""}`,
+      summary: `Updated ${name || place.name} on the mall map${unitId || unitLabel ? ` (Unit ${unitId || unitLabel})` : ""}`,
     });
     revalidatePath("/available-spaces");
     return { success: true };

@@ -968,6 +968,12 @@ model MallMapPlace {
   phone       String?
   /// Extra words search should find, e.g. "CR, comfort room".
   keywords    String?
+  /// Up to 5 photos, the first one shown first. photoUrl keeps a copy of it.
+  photoUrls   String[] @default([])
+  /// What the office says the place is (lib/mall-map MAP_STATUSES); empty: the linked unit decides.
+  status      String?
+  /// A unit number typed by the office, for a unit that isn't an AreaSlot.
+  unitLabel   String?
   updatedAt   DateTime @updatedAt
   updatedById String?
 }

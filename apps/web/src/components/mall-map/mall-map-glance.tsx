@@ -9,19 +9,14 @@ import { cn } from "@cloudflare/kumo";
 import { MapPin } from "@phosphor-icons/react";
 import dynamic from "next/dynamic";
 import { getMallMapAction } from "@/app/actions/mall-map";
-import { buildPlaces, CATEGORY, FLOOR, unitState, type MapPlace } from "@/lib/mall-map";
+import { buildPlaces, CATEGORY, FLOOR, type MapPlace } from "@/lib/mall-map";
+import { MapGuide } from "./map-guide";
 import { DEFAULT_FLOOR, type MapFloorId } from "@/lib/mall-map-data";
 
 const MallMapCanvas = dynamic(() => import("./mall-map-canvas").then((m) => m.MallMapCanvas), {
   ssr: false,
   loading: () => <div className="h-full w-full animate-pulse rounded-xl bg-kumo-recessed" />,
 });
-
-const LEGEND = [
-  { label: "Available to rent", color: "#6ee7b7" },
-  { label: "Pending", color: "#fdba74" },
-  { label: "Other places", color: "#8e9bb3" },
-];
 
 export function MallMapGlance({ className, mapClassName }: { className?: string; mapClassName?: string }) {
   const [places, setPlaces] = useState<MapPlace[] | null>(null);
@@ -43,7 +38,10 @@ export function MallMapGlance({ className, mapClassName }: { className?: string;
     };
   }, []);
 
-  const selected = useMemo(() => places?.find((p) => p.id === selectedId) ?? null, [places, selectedId]);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  // The place under the mouse is named first, then the one clicked.
+  const namedId = hoveredId ?? selectedId;
+  const selected = useMemo(() => places?.find((p) => p.id === namedId) ?? null, [places, namedId]);
 
   const card = cn(
     "flex flex-col overflow-hidden rounded-2xl border border-kumo-line bg-kumo-base shadow-[0_18px_40px_-32px_rgba(33,25,27,0.4)]",
@@ -67,9 +65,11 @@ export function MallMapGlance({ className, mapClassName }: { className?: string;
         onFloorChange={(f) => {
           setFloor(f);
           setSelectedId(null);
+          setHoveredId(null);
         }}
         selectedId={selectedId}
         onSelect={setSelectedId}
+        onHover={setHoveredId}
         className={mapClassName}
       />
       <div className="space-y-2.5 border-t border-kumo-line px-4 py-3">
@@ -84,25 +84,19 @@ export function MallMapGlance({ className, mapClassName }: { className?: string;
               {[
                 CATEGORY[selected.cat].name,
                 FLOOR[selected.floor].name,
-                selected.unitId ? `Unit ${selected.unitId}` : null,
-                unitState(selected.unit)?.word,
+                selected.unitName ? `Unit ${selected.unitName}` : null,
+                selected.state?.word,
               ]
                 .filter(Boolean)
                 .join(", ")}
             </span>
           </>
         ) : (
-          <span className="text-kumo-subtle">Tap a shop or space on the map to see what it is.</span>
+          <span className="text-kumo-subtle">Point at or tap a place on the map to see what it is.</span>
         )}
         </span>
       </p>
-      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-kumo-subtle">
-        {LEGEND.map((l) => (
-          <span key={l.label} className="flex items-center gap-1.5">
-            <span className="size-2.5 rounded-full" style={{ backgroundColor: l.color }} /> {l.label}
-          </span>
-        ))}
-      </div>
+      <MapGuide className="flex-wrap text-kumo-subtle" />
       </div>
     </div>
   );

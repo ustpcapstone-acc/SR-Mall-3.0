@@ -56,21 +56,32 @@ export function PublicMallMap({
 
   return (
     <MallMapExplorer
+      fullScreen
       places={places}
       detailExtra={(p) => {
         const slot = p.unitId ? bySlot.get(p.unitId) : undefined;
+        // The office can take a linked unit off the map as Not for rent or View only.
+        const rentable = p.state?.id === "free" || p.state?.id === "pending";
         const open = slot ? slotAccess(slot as never, viewerId).open : false;
         return (
           <div className="space-y-2">
-            {slot && open && (
+            {slot && open && rentable && (
               <Button variant="primary" className="w-full justify-center" onClick={() => onOpen(slot)}>
                 View Unit {slot.unit_id} and reserve
               </Button>
             )}
-            {slot && !open && slot.status === "RESERVED" && (
+            {slot && !open && rentable && slot.status === "RESERVED" && (
               <Button variant="secondary" className="w-full justify-center" onClick={() => onOpen(slot)}>
                 Why Unit {slot.unit_id} is pending
               </Button>
+            )}
+            {!p.unitId && p.state?.id === "free" && (
+              <Link
+                href="/become-a-tenant"
+                className="flex h-10 w-full items-center justify-center rounded-lg bg-primary px-4 text-sm font-semibold text-white hover:bg-primary-hover"
+              >
+                Apply to rent a space
+              </Link>
             )}
             {p.unit?.shop && p.unit.status === "OCCUPIED" && (
               <Link

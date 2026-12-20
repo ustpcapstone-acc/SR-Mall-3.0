@@ -133,7 +133,8 @@ export default function AvailableSpacesPage() {
 
       {/* Results Section */}
       <section className="py-8 sm:py-10">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6">
+        {/* The map uses nearly the whole width of the screen; the list keeps the page's own. */}
+        <div className={`mx-auto px-4 sm:px-6 ${onMap ? "max-w-[1800px]" : "max-w-7xl"}`}>
           {!loading && listed.length > 0 && (
             <div className="mb-6 space-y-3">
               <FilterRow label="View" options={VIEWS} value={view} onChange={setView} />
@@ -157,8 +158,8 @@ export default function AvailableSpacesPage() {
             </div>
           ) : onMap ? (
             <>
-              <p className="mb-4 text-sm text-kumo-subtle">
-                Units you can rent are green, pending ones orange. Pick a place to see its details.
+              <p className="mb-4 text-base text-kumo-subtle">
+                Green places can be rented. The other colors are explained on the map. Point at a place to see its details, or click to keep it open.
               </p>
               <PublicMallMap slots={slots} viewerId={user?.id} onOpen={openSlot} />
             </>

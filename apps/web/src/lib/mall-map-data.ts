@@ -16,6 +16,8 @@ export type BasePlace = {
   area?: number;
   tag?: string;
   desc?: string;
+  /** Its status until the office picks one (lib/mall-map MAP_STATUSES). */
+  status?: 'view';
   /** 'area' for big zones (parking, lobby) drawn under the units. */
   kind?: 'area';
   poly?: Pt[];
@@ -187,7 +189,7 @@ export const PLACES: BasePlace[] = [
   ...[0, 1, 2, 3, 4].map((i): BasePlace => ({ id: `lg-kiosk-a${i + 1}`, floor: 'lg', cat: 'shops', name: `Retail Unit A${i + 1}`, poly: cell(WING_L, 5, i) })),
   ...[0, 1, 2, 3, 4, 5].map((i): BasePlace => ({ id: `lg-kiosk-b${i + 1}`, floor: 'lg', cat: 'shops', name: `Retail Unit B${i + 1}`, poly: cell(WING_R, 6, i) })),
 
-  { id: 'lg-canal', floor: 'lg', cat: 'events', name: 'Water Canal & Gazebo',
+  { id: 'lg-canal', floor: 'lg', cat: 'events', name: 'Water Canal & Gazebo', status: 'view',
     desc: 'Water canal (336 m²) with a round gazebo under the rotunda, crossed by two bridgeways.',
     poly: [[700, 20], [975, 15], [962, 112], [860, 135], [755, 135], [700, 100]] },
   { id: 'lg-gazebo', floor: 'lg', cat: 'events', name: 'Gazebo', circle: [835, 66, 30] },

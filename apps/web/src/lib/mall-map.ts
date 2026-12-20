@@ -21,7 +21,9 @@ export type MapEdit = {
   description?: string | null;
   unitId?: string | null;
   hidden?: boolean;
-  photoUrl?: string | null;
+  photoUrls?: string[];
+  status?: string | null;
+  unitLabel?: string | null;
   hours?: string | null;
   phone?: string | null;
   keywords?: string | null;
@@ -71,8 +73,13 @@ export type MapPlace = {
   areaIsPlan: boolean;
   hidden: boolean;
   unit: MapUnit | null;
+  /** The unit it is linked to. */
   unitId: string | null;
-  photoUrl: string | null;
+  /** The unit number visitors read: the linked unit, or the one the office typed. */
+  unitName: string | null;
+  /** What visitors are told about the place; null for an ordinary place. */
+  state: MapState | null;
+  photos: string[];
   hours: string | null;
   phone: string | null;
   keywords: string | null;
@@ -139,6 +146,7 @@ export function buildPlaces(edits: Record<string, MapEdit> = {}, units: Record<s
     const unit = e.unitId ? (units[e.unitId] ?? null) : null;
     // A rented unit shows its shop's name, unless the office typed one.
     const name = e.name || (unit?.shop && unit.status === "OCCUPIED" ? unit.shop.name : null) || p.name;
+    const unitId = e.unitId ?? null;
     return {
       id: p.id,
       floor: p.floor,
@@ -154,8 +162,10 @@ export function buildPlaces(edits: Record<string, MapEdit> = {}, units: Record<s
       areaIsPlan: !p.area,
       hidden: !!e.hidden,
       unit,
-      unitId: e.unitId ?? null,
-      photoUrl: e.photoUrl ?? null,
+      unitId,
+      unitName: unitId ?? e.unitLabel ?? null,
+      state: stateOf(unit, unitId, e.status ?? p.status ?? null),
+      photos: e.photoUrls ?? [],
       hours: e.hours ?? null,
       phone: e.phone ?? null,
       keywords: e.keywords ?? null,
@@ -165,10 +175,41 @@ export function buildPlaces(edits: Record<string, MapEdit> = {}, units: Record<s
   });
 }
 
-/** How a linked unit's availability reads to visitors. */
-export function unitState(unit: MapUnit | null): { word: string; tone: "free" | "pending" | "taken" } | null {
+/** The most photos one place can have. */
+export const MAX_PHOTOS = 5;
+
+/**
+ * What a place can be, in the order the admin list and the color guide show.
+ * The colors are the shapes on the map.
+ */
+export const MAP_STATUSES = [
+  { id: "free", label: "Available to rent", hint: "An empty space someone can rent.", fill: "#6ee7b7", line: "#047857" },
+  { id: "pending", label: "Pending", hint: "Someone is already applying for it.", fill: "#fdba74", line: "#c2410c" },
+  { id: "rented", label: "Rented", hint: "A shop is here already.", fill: "#7cb0f5", line: "#1d4ed8" },
+  { id: "notrent", label: "Not for rent", hint: "A big or permanent shop, or a space the mall keeps.", fill: "#e8a0b4", line: "#9f1239" },
+  { id: "view", label: "View only", hint: "A place to look at or visit, like the water canal.", fill: "#c4b5fd", line: "#6d28d9" },
+  { id: "other", label: "Other places", hint: "Restrooms, stairs, parking and anything else.", fill: "#8e9bb3", line: "#1b2740" },
+] as const;
+
+export type MapStatusId = (typeof MAP_STATUSES)[number]["id"];
+export type MapState = { id: Exclude<MapStatusId, "other">; word: string };
+export const MAP_STATUS = Object.fromEntries(MAP_STATUSES.map((s) => [s.id, s])) as Record<MapStatusId, (typeof MAP_STATUSES)[number]>;
+
+/** These come from the unit itself once a place is linked to one, so the map never disagrees with the unit. */
+const UNIT_DECIDES = new Set<string>(["free", "pending", "rented"]);
+export const unitDecides = (status: string) => UNIT_DECIDES.has(status);
+
+/** What a unit's own status means on the map. */
+export function unitStatusId(status: string): Exclude<MapStatusId, "other" | "view"> {
+  if (status === "AVAILABLE") return "free";
+  if (status === "RESERVED") return "pending";
+  return status === "OCCUPIED" ? "rented" : "notrent";
+}
+
+function stateOf(unit: MapUnit | null, unitId: string | null, picked: string | null): MapState | null {
+  const manual = picked && picked in MAP_STATUS ? (picked as MapStatusId) : null;
+  if (manual && !(unitId && unitDecides(manual))) return manual === "other" ? null : { id: manual, word: MAP_STATUS[manual].label };
   if (!unit) return null;
-  if (unit.status === "AVAILABLE") return { word: "Available to rent", tone: "free" };
-  if (unit.status === "RESERVED") return { word: "Pending", tone: "pending" };
-  return { word: unit.status === "OCCUPIED" ? "Rented" : "Not available", tone: "taken" };
+  const id = unitStatusId(unit.status);
+  return { id, word: id === "notrent" ? "Not available" : MAP_STATUS[id].label };
 }

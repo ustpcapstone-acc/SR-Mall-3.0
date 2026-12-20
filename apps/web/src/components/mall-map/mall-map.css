@@ -21,6 +21,9 @@
 .mall-map .m-badge.area { background: rgba(255, 255, 255, .92); color: var(--mm-navy); border-color: var(--mm-navy-2); border-radius: 50%; }
 .mall-map .m-badge.free { background: #047857; }
 .mall-map .m-badge.pending { background: #c2410c; }
+.mall-map .m-badge.rented { background: #1d4ed8; }
+.mall-map .m-badge.notrent { background: #9f1239; }
+.mall-map .m-badge.view { background: #6d28d9; }
 .mall-map .m-badge.sel { background: var(--mm-amber); color: var(--mm-navy); border-color: var(--mm-navy); transform: scale(1.25); }
 .mall-map .m-wrap { display: flex; flex-direction: column; align-items: center; pointer-events: none; }
 .mall-map .m-wrap > * { pointer-events: auto; cursor: pointer; }

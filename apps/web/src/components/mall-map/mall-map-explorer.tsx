@@ -5,13 +5,14 @@
  * the details of the one picked. Used on Available Spaces and on the admin
  * Mall Map page (which puts its edit form in the details).
  */
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { cn } from "@cloudflare/kumo";
 import { MagnifyingGlass } from "@phosphor-icons/react";
 import { CATEGORIES, DEFAULT_FLOOR, FLOORS, type MapCategoryId, type MapFloorId } from "@/lib/mall-map-data";
-import { CATEGORY, FLOOR, unitState, type MapPlace } from "@/lib/mall-map";
+import { CATEGORY, FLOOR, MAP_STATUS, type MapPlace } from "@/lib/mall-map";
 import { iconSvg } from "./mall-map-canvas";
+import { MapGuide } from "./map-guide";
 import { PlaceDetails } from "./place-details";
 
 // Leaflet only runs in the browser.
@@ -23,15 +24,14 @@ const MallMapCanvas = dynamic(() => import("./mall-map-canvas").then((m) => m.Ma
 const byName = (a: MapPlace, b: MapPlace) => a.name.localeCompare(b.name, undefined, { numeric: true });
 
 function Badge({ p, className }: { p: MapPlace; className?: string }) {
-  const tone = unitState(p.unit)?.tone;
   if (p.num) {
     return (
       <span
         className={cn(
-          "flex size-7 shrink-0 items-center justify-center rounded-md text-xs font-bold text-white",
-          tone === "free" ? "bg-emerald-700" : tone === "pending" ? "bg-orange-700" : "bg-slate-900",
+          "flex size-7 shrink-0 items-center justify-center rounded-md bg-slate-900 text-xs font-bold text-white",
           className,
         )}
+        style={p.state ? { backgroundColor: MAP_STATUS[p.state.id].line } : undefined}
       >
         {p.num}
       </span>
@@ -48,14 +48,47 @@ function Badge({ p, className }: { p: MapPlace; className?: string }) {
   );
 }
 
+/**
+ * Full screen: the map covers the page, and the browser hides its own bars
+ * where it can (iPhones can't, so there it only covers the page).
+ */
+function useFullScreen(): [boolean, (on: boolean) => void] {
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    if (!full) return;
+    const onChange = () => !document.fullscreenElement && setFull(false);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setFull(false);
+    document.addEventListener("fullscreenchange", onChange);
+    document.addEventListener("keydown", onKey);
+    const before = document.documentElement.style.overflow;
+    document.documentElement.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("fullscreenchange", onChange);
+      document.removeEventListener("keydown", onKey);
+      document.documentElement.style.overflow = before;
+      // Also when a link in the panel opens another page.
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    };
+  }, [full]);
+  const change = (on: boolean) => {
+    setFull(on);
+    // The whole page, not just the map, so unit details and sign-in still open over it.
+    if (on) document.documentElement.requestFullscreen?.().catch(() => {});
+  };
+  return [full, change];
+}
+
 export function MallMapExplorer({
   places,
   showHidden = false,
+  fullScreen = false,
   detailExtra,
 }: {
   places: MapPlace[];
   /** Admin: hidden places stay on the map and in the list, marked. */
   showHidden?: boolean;
+  /** Visitors' map: a larger layout, and a button that fills the screen with it. */
+  fullScreen?: boolean;
   /** Shown under the details of the picked place (a unit button, an edit form). */
   detailExtra?: (place: MapPlace) => ReactNode;
 }) {
@@ -76,7 +109,7 @@ export function MallMapExplorer({
   const matches = (p: MapPlace) => {
     if (cat && p.cat !== cat) return false;
     if (!words.length) return true;
-    const hay = [p.name, p.planName, CATEGORY[p.cat].name, p.tag, p.desc, p.keywords, FLOOR[p.floor].name, p.unitId ? `unit ${p.unitId}` : ""]
+    const hay = [p.name, p.planName, CATEGORY[p.cat].name, p.tag, p.desc, p.keywords, FLOOR[p.floor].name, p.state?.word, p.unitName ? `unit ${p.unitName}` : ""]
       .join(" ")
       .toLowerCase();
     return words.every((w) => hay.includes(w));
@@ -90,7 +123,29 @@ export function MallMapExplorer({
   );
   const selected = shown.find((p) => p.id === selectedId) ?? null;
 
+  // Pointing at a place shows it in the panel; a click keeps it there. The
+  // short wait skips places the mouse only crosses on its way to the panel.
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const wait = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(wait.current), []);
+  // Staff edit the picked place in the panel: pointing elsewhere must not replace their form.
+  const holdPanel = showHidden && !!selected;
+  const onHover = (id: string | null) => {
+    clearTimeout(wait.current);
+    if (holdPanel) return;
+    // With nothing picked, the last place stays, so its buttons can be reached.
+    if (!id && !selectedId) return;
+    wait.current = setTimeout(() => setHoveredId(id), 120);
+  };
+  const hovered = holdPanel ? null : (shown.find((p) => p.id === hoveredId) ?? null);
+  const inPanel = hovered ?? selected;
+  const clearHover = () => {
+    clearTimeout(wait.current);
+    setHoveredId(null);
+  };
+
   const select = (id: string | null) => {
+    clearHover();
     setSelectedId(id);
     const p = id ? shown.find((x) => x.id === id) : null;
     if (p && p.floor !== floor) setFloor(p.floor);
@@ -102,6 +157,7 @@ export function MallMapExplorer({
   };
 
   const changeFloor = (f: MapFloorId) => {
+    clearHover();
     if (selected && selected.floor !== f) setSelectedId(null);
     setFloor(f);
   };
@@ -113,12 +169,14 @@ export function MallMapExplorer({
     if (!ws.length && !c) return;
     const hit = (p: MapPlace) =>
       (!c || p.cat === c) &&
-      ws.every((w) => [p.name, p.planName, CATEGORY[p.cat].name, p.tag, p.desc, p.keywords, p.unitId ? `unit ${p.unitId}` : ""].join(" ").toLowerCase().includes(w));
+      ws.every((w) => [p.name, p.planName, CATEGORY[p.cat].name, p.tag, p.desc, p.keywords, p.state?.word, p.unitName ? `unit ${p.unitName}` : ""].join(" ").toLowerCase().includes(w));
     if (!shown.some((p) => p.floor === floor && hit(p))) {
       const other = shown.find(hit);
       if (other) setFloor(other.floor);
     }
   };
+
+  const [full, setFull] = useFullScreen();
 
   const groups =
     sort === "floor"
@@ -126,7 +184,6 @@ export function MallMapExplorer({
       : CATEGORIES.map((c) => ({ title: c.name, items: rows.filter((p) => p.cat === c.id).sort(byName) }));
 
   const item = (p: MapPlace, right?: ReactNode) => {
-    const state = unitState(p.unit);
     return (
       <button
         key={p.id}
@@ -144,7 +201,7 @@ export function MallMapExplorer({
             {p.hidden && <span className="font-normal text-kumo-subtle"> (hidden)</span>}
           </span>
           <span className="block truncate text-xs text-kumo-subtle">
-            {[state?.word ?? p.tag ?? CATEGORY[p.cat].name, p.unitId ? `Unit ${p.unitId}` : null].filter(Boolean).join(", ")}
+            {[p.state?.word ?? p.tag ?? CATEGORY[p.cat].name, p.unitName ? `Unit ${p.unitName}` : null].filter(Boolean).join(", ")}
           </span>
         </span>
         {right ?? <span className="shrink-0 text-xs font-semibold text-kumo-subtle" title={FLOOR[p.floor].name}>{FLOOR[p.floor].short}</span>}
@@ -153,18 +210,36 @@ export function MallMapExplorer({
   };
 
   return (
-    <div className="grid gap-4 lg:h-[72vh] lg:min-h-[520px] lg:grid-cols-[340px_1fr]">
+    <div
+      className={cn(
+        "grid",
+        full
+          ? // Over the page, under the unit details and sign-in windows (they come later in the page).
+            "fixed inset-0 z-50 h-dvh grid-rows-[minmax(0,55fr)_minmax(0,45fr)] gap-3 bg-kumo-recessed p-3 lg:grid-cols-[400px_1fr] lg:grid-rows-1 xl:grid-cols-[520px_1fr]"
+          : fullScreen
+            ? // Visitors: as much room as the page gives.
+              "gap-4 lg:h-[82vh] lg:min-h-[600px] lg:grid-cols-[380px_1fr] xl:grid-cols-[480px_1fr]"
+            : "gap-4 lg:h-[72vh] lg:min-h-[520px] lg:grid-cols-[340px_1fr]",
+      )}
+    >
       {/* Side panel */}
-      <aside className="order-2 flex max-h-[70vh] min-h-0 flex-col rounded-xl border border-kumo-line bg-kumo-base lg:order-1 lg:max-h-none">
-        {selected ? (
+      <aside className={cn("order-2 flex min-h-0 flex-col rounded-xl border border-kumo-line bg-kumo-base lg:order-1 lg:max-h-none", !full && "max-h-[70vh]")}>
+        {inPanel ? (
           <PlaceDetails
-            place={selected}
+            key={inPanel.id}
+            place={inPanel}
             places={shown}
             badge={(p, className) => <Badge p={p} className={className} />}
             item={item}
             onBack={() => select(null)}
             onSelect={select}
-            extra={detailExtra?.(selected)}
+            extra={
+              showHidden && inPanel !== selected ? (
+                <p className="rounded-lg bg-kumo-recessed px-3 py-2 text-sm text-kumo-subtle">Click the place to edit it.</p>
+              ) : (
+                detailExtra?.(inPanel)
+              )
+            }
           />
         ) : (
           <>
@@ -240,16 +315,24 @@ export function MallMapExplorer({
         )}
       </aside>
 
-      {/* Map */}
+      {/* Map. On phones the color guide sits under it, where it doesn't cover places. */}
+      <div className="order-1 flex min-h-0 flex-col gap-2 lg:order-2">
       <MallMapCanvas
+        guide
+        full={full}
+        onFullChange={fullScreen ? setFull : undefined}
         places={shown}
         floor={floor}
         onFloorChange={changeFloor}
         selectedId={selectedId}
         onSelect={select}
+        onHover={onHover}
+        shownId={hovered?.id ?? null}
         dimmed={dimmed}
-        className="order-1 h-[60vh] min-h-[420px] lg:order-2 lg:h-auto"
+        className={full ? "min-h-0 flex-1" : "h-[60vh] min-h-[420px] lg:h-auto lg:min-h-0 lg:flex-1"}
       />
+      <MapGuide className="flex-wrap text-kumo-subtle sm:hidden" />
+      </div>
     </div>
   );
 }
