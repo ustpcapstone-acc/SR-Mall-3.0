@@ -15,14 +15,14 @@ import { formatPHDate } from "@/lib/ph-date";
 import { useServerData } from "@/lib/use-server-page";
 
 /** The mall red, as on the Revenue chart. */
-const BRAND = "#BE1E2D";
+export const BRAND = "#BE1E2D";
 
 const pesoFull = new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP", maximumFractionDigits: 0 });
 const peso = (n: number) => pesoFull.format(n);
 const many = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** Status colours are only used for payment status. */
-const STATUS_COLOR: Record<DashboardAnalyticsData["status"][number]["key"], string> = {
+export const STATUS_COLOR: Record<DashboardAnalyticsData["status"][number]["key"], string> = {
   PAID: "bg-kumo-success",
   // Not good or bad yet: the same grey as "Billed" on the Revenue chart.
   VERIFYING: "bg-[#94a3b8]",
@@ -31,7 +31,7 @@ const STATUS_COLOR: Record<DashboardAnalyticsData["status"][number]["key"], stri
 };
 
 /** Named rows, each with its figure and a bar of its share of the largest. */
-function Bars({ rows }: { rows: { key: string; label: string; value: number; text: string; color?: string; max?: number }[] }) {
+export function Bars({ rows }: { rows: { key: string; label: string; value: number; text: string; color?: string; max?: number }[] }) {
   const largest = Math.max(...rows.map((r) => r.value), 1);
   return (
     <ul className="space-y-3">

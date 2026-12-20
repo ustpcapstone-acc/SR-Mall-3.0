@@ -48,7 +48,7 @@ const spaceItems: NavItem[] = [
   { href: "/tenantdashboard", label: "Overview", icon: LayoutDashboard, mobileLabel: "Overview" },
   { href: "/tenantdashboard/digital-storefront", label: "Storefront", icon: Store, mobileLabel: "Storefront" },
   { href: "/tenantdashboard/ad-promo-manager", label: "Ads & Promo", icon: Presentation, mobileLabel: "Ads & Promo" },
-  { href: "/tenantdashboard/customer-messenger?inbox=customers", label: "Messages", icon: MessageSquare, mobileLabel: "Messages" },
+  { href: "/tenantdashboard/customer-messenger", label: "Messages", icon: MessageSquare, mobileLabel: "Messages" },
   { href: "/tenantdashboard/orders", label: "Orders", icon: ShoppingBag, mobileLabel: "Orders" },
   { href: "/tenantdashboard/payments", label: "Payments", icon: Receipt, mobileLabel: "Payments" },
   { href: "/tenantdashboard/feedback-reviews", label: "Reviews", icon: Star, mobileLabel: "Reviews" },

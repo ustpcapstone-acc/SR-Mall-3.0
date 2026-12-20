@@ -264,6 +264,54 @@ export async function getPaymentOverviewAction() {
   }
 }
 
+export type PaymentCharts = {
+  /** Money received in each of the last six months, oldest first (YYYY-MM). */
+  months: { month: string; amount: number; count: number }[];
+  /** Bills that fall due this month, by where they stand. */
+  status: { key: "PAID" | "VERIFYING" | "DUE" | "OVERDUE"; amount: number; count: number }[];
+  /** The shops with the most unpaid, over every month. */
+  owing: { shopName: string; units: string; amount: number; count: number; overdue: number }[];
+};
+
+/** How many shops the "owe the most" list shows. */
+const MOST_OWING = 5;
+
+/** The charts on the Payments page. */
+export async function getPaymentChartsAction() {
+  try {
+    await requireStaffAny(...PAYMENT_STAFF);
+    const thisMonth = `date_trunc('month', ${TODAY_PH()}::timestamp)`;
+    const [months, bills, owing] = await Promise.all([
+      prisma.$queryRawUnsafe<PaymentCharts["months"]>(
+        `${PAYMENTS_SQL} SELECT to_char(m, 'YYYY-MM') AS "month", COALESCE(SUM(d."amount"), 0)::float AS "amount", COUNT(d."id")::int AS "count"
+           FROM generate_series(${thisMonth} - interval '5 months', ${thisMonth}, interval '1 month') m
+           LEFT JOIN d ON d."state" = 'PAID' AND to_char(${inPH('d."paidAt"')}, 'YYYY-MM') = to_char(m, 'YYYY-MM')
+          GROUP BY m ORDER BY m`,
+      ),
+      // A rejected proof leaves its bill owed: due, or overdue once its day has passed.
+      prisma.$queryRawUnsafe<PaymentCharts["status"]>(
+        `${PAYMENTS_SQL} SELECT CASE WHEN ${UNPAID.OVERDUE} THEN 'OVERDUE' WHEN "state" = 'REJECTED' THEN 'DUE' ELSE "state" END AS "key",
+                SUM("amount")::float AS "amount", COUNT(*)::int AS "count"
+           FROM d WHERE "state" <> 'VOID' AND to_char(${inPH('"dueDate"')}, 'YYYY-MM') = to_char(${thisMonth}, 'YYYY-MM') GROUP BY 1`,
+      ),
+      prisma.$queryRawUnsafe<PaymentCharts["owing"]>(
+        `${PAYMENTS_SQL} SELECT COALESCE(NULLIF("shopName", ''), 'New shop') AS "shopName", COALESCE(string_agg(DISTINCT "unitId", ', ') FILTER (WHERE "unitId" NOT ILIKE 'PENDING%'), '') AS "units",
+                SUM("amount")::float AS "amount", COUNT(*)::int AS "count", (COUNT(*) FILTER (WHERE ${UNPAID.OVERDUE}))::int AS "overdue"
+           FROM d WHERE ${UNPAID.ALL} GROUP BY 1 ORDER BY SUM("amount") DESC, 1 LIMIT ${MOST_OWING}`,
+      ),
+    ]);
+    const data: PaymentCharts = {
+      months,
+      status: (["PAID", "VERIFYING", "DUE", "OVERDUE"] as const).map((key) => bills.find((b) => b.key === key) ?? { key, amount: 0, count: 0 }),
+      owing,
+    };
+    return { success: true as const, data };
+  } catch (error) {
+    console.error("[PAYMENT_CHARTS_ERROR]:", error);
+    return { success: false as const, error: "Couldn't load the payment charts." };
+  }
+}
+
 /** The start of a real "YYYY-MM-DD" day, or null (Nov 31 would silently become the next one). */
 function realDay(value: unknown) {
   const date = String(value ?? "");

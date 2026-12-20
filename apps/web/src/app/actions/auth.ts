@@ -1,6 +1,6 @@
 "use server";
 
-import { logStaffSignIn } from "@/lib/space-log-server";
+import { logStoreSignIn } from "@/lib/space-log-server";
 import { auditChanges, auditFacts } from "@/lib/audit";
 import { auditEntry, auditSignIn } from "@/lib/audit-server";
 import { prisma } from "@srmall/database";
@@ -205,7 +205,7 @@ export async function signInWithGoogleAction(accessToken: string, portal: Accoun
     await startSession(user.id, accountTypeOf(user.role));
     await recordSiteTerms({ id: user.id, name: user.name, email: user.email }, "GOOGLE");
     if (user.role === "ADMIN") await auditSignIn({ userId: user.id, email }, { ok: true, how: "Google" });
-    if (user.role === "TENANT_STAFF") await logStaffSignIn(user.id, "Google");
+    if (accountTypeOf(user.role) === "TENANT") await logStoreSignIn(user.id, "Google");
     return {
       success: true as const,
       redirectTo: await homeFor(user.id, accountTypeOf(user.role)),
@@ -325,7 +325,7 @@ export async function loginAction(
     await startSession(user.id, type);
     await recordSiteTerms({ id: user.id, name: user.name, email: user.email }, "SIGN_IN");
     if (type === "ADMIN") await auditSignIn({ userId: user.id, email }, { ok: true, how: "password" });
-    if (user.role === "TENANT_STAFF") await logStaffSignIn(user.id, "a password");
+    if (accountTypeOf(user.role) === "TENANT") await logStoreSignIn(user.id, "a password");
     return {
       success: true,
       redirectTo: await homeFor(user.id, type),

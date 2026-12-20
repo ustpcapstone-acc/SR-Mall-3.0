@@ -5,7 +5,7 @@
  * signed in as a customer, can answer; its role changes on accept and at no
  * other point of the invitation.
  */
-import { logStaffSignIn } from "@/lib/space-log-server";
+import { logStoreSignIn } from "@/lib/space-log-server";
 import { after } from "next/server";
 import { prisma } from "@srmall/database";
 import { currentAccount, forgetAccount, startSession } from "@/lib/auth-server";
@@ -98,7 +98,7 @@ export async function acceptStaffInvitationAction(id: string) {
     // The customer session ends here and a staff session replaces it.
     forgetAccount(userId);
     await startSession(userId, "TENANT");
-    await logStaffSignIn(userId, "a staff invitation");
+    await logStoreSignIn(userId, "a staff invitation");
     tellOwner(invite, "accepted");
     return {
       success: true as const,

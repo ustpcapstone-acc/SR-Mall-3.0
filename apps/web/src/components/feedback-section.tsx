@@ -14,6 +14,7 @@ import {
   editMyReviewAction,
   deleteMyReviewAction,
   getMyReviewAction,
+  type ReviewCursor,
 } from "@/app/actions/review";
 import { LoginModal } from "@/components/login-modal";
 import { useAuth } from "@/app/providers";
@@ -67,7 +68,7 @@ function ReviewText({ text }: { text: string }) {
   );
 }
 
-/** How many reviews load at first, and each time the visitor scrolls to the end of the list. */
+/** How many reviews load at first, and with each "Load more". */
 const PAGE = 4;
 
 const RATING_WORDS = ["Poor", "Fair", "Good", "Very good", "Excellent"];
@@ -95,6 +96,29 @@ function Stars({ value }: { value: number }) {
   );
 }
 
+/** Grey cards in the shape of a review, shown while reviews load. */
+function ReviewSkeletons({ count }: { count: number }) {
+  return (
+    <ul role="status" aria-label="Loading reviews" className="space-y-3">
+      {Array.from({ length: count }, (_, i) => (
+        <li key={i} aria-hidden className="rounded-2xl border border-kumo-line bg-kumo-base p-4 sm:p-6">
+          <div className="flex items-center gap-3">
+            <div className="size-11 shrink-0 animate-pulse rounded-full bg-kumo-recessed" />
+            <div className="min-w-0 flex-1 space-y-2">
+              <div className="h-3 w-1/3 animate-pulse rounded bg-kumo-recessed" />
+              <div className="h-3 w-1/2 animate-pulse rounded bg-kumo-recessed" />
+            </div>
+          </div>
+          <div className="mt-4 space-y-2">
+            <div className="h-3 w-full animate-pulse rounded bg-kumo-recessed" />
+            <div className="h-3 w-2/3 animate-pulse rounded bg-kumo-recessed" />
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export const FeedbackSection = ({
   isAuthenticated,
   tenantId,
@@ -113,7 +137,8 @@ export const FeedbackSection = ({
   // Nothing loads until the visitor scrolls near this section.
   const [near, setNear] = useState(false);
   const sectionRef = useRef<HTMLDivElement>(null);
-  const endRef = useRef<HTMLDivElement>(null);
+  /** Where the next page starts; null when every review is listed. */
+  const [next, setNext] = useState<ReviewCursor | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreFailed, setMoreFailed] = useState(false);
   // A reload replaces the list: an older "more" answer is then dropped.
@@ -163,11 +188,12 @@ export const FeedbackSection = ({
     setIsLoading(true);
     setMoreFailed(false);
     try {
-      const result = await getApprovedReviewsAction(effectiveTenantId, { skip: 0, take: PAGE });
+      const result = await getApprovedReviewsAction(effectiveTenantId, { take: PAGE });
       if (run !== listRun.current) return;
       if (result.success && result.data) {
         setReviews(result.data as Review[]);
         setSummary(result.summary ?? null);
+        setNext(result.next ?? null);
       }
       setLoadFailed(!result.success);
       if (user?.id) {
@@ -185,14 +211,16 @@ export const FeedbackSection = ({
   };
 
   const loadMore = async () => {
+    if (!next || loadingMore) return;
     const run = listRun.current;
     setLoadingMore(true);
     setMoreFailed(false);
     try {
-      const result = await getApprovedReviewsAction(effectiveTenantId, { skip: reviews.length, take: PAGE });
+      const result = await getApprovedReviewsAction(effectiveTenantId, { after: next, take: PAGE });
       if (run !== listRun.current) return;
-      const rows = (result.success && result.data ? result.data : []) as Review[];
-      if (!rows.length) return setMoreFailed(true);
+      if (!result.success || !result.data) return setMoreFailed(true);
+      const rows = result.data as Review[];
+      setNext(result.next ?? null);
       setReviews((list) => [...list, ...rows.filter((r) => !list.some((x) => x.id === r.id))]);
     } catch {
       setMoreFailed(true);
@@ -200,7 +228,6 @@ export const FeedbackSection = ({
       setLoadingMore(false);
     }
   };
-  const hasMore = reviews.length > 0 && reviews.length < (summary?.total ?? 0);
 
   // ── Derived ────────────────────────────────────────────
   const myReview = user
@@ -219,15 +246,6 @@ export const FeedbackSection = ({
   useEffect(() => {
     if (near) loadReviews();
   }, [near, user?.id, effectiveTenantId]);
-
-  // Reaching the end of the list loads the next few.
-  useEffect(() => {
-    const end = endRef.current;
-    if (!end || !hasMore || loadingMore || moreFailed || isLoading) return;
-    const reached = new IntersectionObserver(([e]) => e.isIntersecting && void loadMore());
-    reached.observe(end);
-    return () => reached.disconnect();
-  }, [hasMore, loadingMore, moreFailed, isLoading, reviews.length]);
 
   useEffect(() => {
     if (myReview && rating === 0) {
@@ -446,9 +464,7 @@ export const FeedbackSection = ({
               )}
 
               {isLoading && reviews.length === 0 ? (
-                <div className="py-12 text-center" role="status" aria-label="Loading reviews">
-                  <div className="inline-block size-8 animate-spin rounded-full border-b-2 border-primary" />
-                </div>
+                <ReviewSkeletons count={PAGE} />
               ) : loadFailed && reviews.length === 0 ? (
                 <div className="space-y-3 rounded-2xl border border-dashed border-kumo-line bg-kumo-base px-4 py-8 text-center">
                   <p className="text-sm text-kumo-subtle">We couldn't load the reviews.</p>
@@ -513,15 +529,17 @@ export const FeedbackSection = ({
                       );
                     })}
                   </ul>
-                  {hasMore && (
-                    <div ref={endRef} className="flex min-h-12 items-center justify-center" role="status">
-                      {moreFailed ? (
-                        <Button variant="secondary" size="lg" className="w-full justify-center" onClick={loadMore}>
-                          Load more reviews
-                        </Button>
-                      ) : (
-                        <span className="text-sm text-kumo-subtle">{loadingMore ? "Loading more reviews..." : "Scroll for more reviews"}</span>
+                  {loadingMore && <ReviewSkeletons count={2} />}
+                  {next && (
+                    <div className="space-y-2">
+                      {moreFailed && (
+                        <p role="alert" className="text-center text-sm text-kumo-danger">
+                          We couldn&apos;t load more reviews. Try again.
+                        </p>
                       )}
+                      <Button variant="secondary" size="lg" className="w-full justify-center" disabled={loadingMore} onClick={loadMore}>
+                        {loadingMore ? "Loading..." : "Load more reviews"}
+                      </Button>
                     </div>
                   )}
                 </>

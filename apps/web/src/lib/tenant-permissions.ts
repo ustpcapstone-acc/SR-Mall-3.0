@@ -50,5 +50,5 @@ export function staffCanOpen(permissions: string[], path: string) {
 export function staffHome(permissions: string[]) {
   const first = SPACE_SECTIONS.find((s) => permissions.includes(s.key));
   if (!first) return "/tenantdashboard/notifications";
-  return first.key === "messages" ? "/tenantdashboard/customer-messenger?inbox=customers" : first.paths[0];
+  return first.paths[0];
 }

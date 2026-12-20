@@ -72,17 +72,18 @@ export async function logSpace(entry: Entry) {
   }
 }
 
-/** Sent messages are logged for staff only: the owner knows what they wrote. */
-export async function logStaffMessage(summary: string) {
-  const account = await currentAccount().catch(() => null);
-  if (account?.tenantStaff) await logSpace({ section: "STORE_MESSAGES", action: "SENT", summary });
-}
-
-/** Store staff signing in: their session can't be read yet in that same request. */
-export async function logStaffSignIn(userId: string, how: "a password" | "Google" | "a staff invitation") {
+/**
+ * The store owner or staff signing in: their session can't be read yet in that
+ * same request. The owner's sign-in opens every space, so each one lists it.
+ */
+export async function logStoreSignIn(userId: string, how: "a password" | "Google" | "a staff invitation") {
   try {
     const account = await loadAccount(userId);
-    if (account?.tenantStaff) await write(account, { section: "STORE_SIGN_IN", action: "SIGNED_IN", summary: `Signed in with ${how}` });
+    if (account?.type !== "TENANT") return;
+    const entry = { section: "STORE_SIGN_IN", action: "SIGNED_IN", summary: `Signed in with ${how}` } as const;
+    if (account.tenantStaff) return await write(account, entry);
+    const leases = await prisma.lease.findMany({ where: { tenant: { userId }, status: "ACTIVE" }, select: { id: true } });
+    for (const lease of leases) await write(account, { ...entry, leaseId: lease.id });
   } catch (error) {
     console.error("[SPACE_LOG_SIGN_IN]", error);
   }

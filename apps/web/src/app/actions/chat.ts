@@ -9,6 +9,7 @@ import { notifyChatMessage } from "@/lib/notify-chat";
 import { markConversationReadAction } from "@/app/actions/chat-queries";
 import { isChatBlocked } from "@/lib/chat-block";
 import { canSpeakAs, isStandIn } from "@/lib/chat-access";
+import { logSpace } from "@/lib/space-log-server";
 
 // Chat data is fetched on the client and pushed by Supabase Realtime, so these
 // actions deliberately do NOT call revalidatePath(): doing so makes Next.js
@@ -208,6 +209,11 @@ export async function sendMessage(data: {
       });
     });
 
+    await logSpace({
+      section: "STORE_MESSAGES",
+      action: "SENT",
+      summary: `Sent a message to ${recipientType === "admin" ? "the mall office" : shopName || "a shop"}${imageUrl ? " with a picture" : ""}`,
+    });
     await markConversationReadAction(sender.id, [conversation.id]);
 
     return {

@@ -10,7 +10,7 @@ import NotificationDropdown from "../notification-dropdown";
 import { FindOrderButton } from "./find-order";
 import { VerifiedBadge } from "@/components/verified-badge";
 import { loadWorkspaces } from "@/lib/use-workspaces";
-import { Bell, ChevronDown, LogOut, Search, User, Menu } from "lucide-react";
+import { Bell, ChevronDown, House, LogOut, User, Menu } from "lucide-react";
 
 interface TenantNavbarProps {
   onMenuClick?: () => void;
@@ -129,7 +129,7 @@ export const TenantNavbar = ({ onMenuClick }: TenantNavbarProps) => {
                 </Link>
                 <Link href="/">
                   <div className="w-full flex items-center gap-3 px-4 py-2.5 text-sm font-medium hover:bg-slate-50 dark:hover:bg-white/5 transition-colors text-charcoal dark:text-slate-300 cursor-pointer">
-                    <Search size={16} /> Directory
+                    <House size={16} /> Homepages
                   </div>
                 </Link>
                 <button

@@ -9,6 +9,7 @@ import { BillSummary, UnpaidBills, type BillMode } from "@/components/admin/unpa
 import { BillReasonDialog } from "@/components/admin/bill-controls";
 import { BillsToReview } from "@/components/admin/bills-to-review";
 import { CollectionReportPanel } from "@/components/admin/collection-report";
+import { PaymentCharts } from "@/components/admin/payment-charts";
 import { RecordCashPaymentModal } from "@/components/admin/record-cash-payment-modal";
 import { RecordPaymentGuide } from "@/components/admin/record-payment-guide";
 import { getPaymentOverviewAction, type PaymentRecord } from "@/app/actions/payment-schedule";
@@ -96,6 +97,8 @@ export default function PaymentsPage() {
             <Stat label="Collected today" value={peso(data.today.amount)} hint={count(data.today.count, "payment")} />
             <Stat label="Collected this month" value={peso(data.month.amount)} hint={count(data.month.count, "payment")} />
           </StatRow>
+
+          <PaymentCharts version={version} />
 
           <BillsToReview version={version} onSent={refresh} />
 

@@ -1,6 +1,6 @@
 "use server";
 
-import { logSpace, logStaffMessage } from "@/lib/space-log-server";
+import { logSpace } from "@/lib/space-log-server";
 import { kindOfRole } from "@/lib/account-roles";
 import { auditEntry } from "@/lib/audit-server";
 import { findShopRef, shopRef } from "@/lib/shops";
@@ -768,7 +768,11 @@ export async function replyToConversation(
     });
 
     const to = recipientId === conversation.userId ? conversation.user : conversation.target;
-    await logStaffMessage(`Replied to ${to?.role === "ADMIN" ? "the mall office" : to?.name || "a customer"}${imageUrl ? " with a picture" : ""}`);
+    await logSpace({
+      section: "STORE_MESSAGES",
+      action: "SENT",
+      summary: `Replied to ${to?.role === "ADMIN" ? "the mall office" : to?.name || "a customer"}${imageUrl ? " with a picture" : ""}`,
+    });
     await markConversationReadAction(senderId, [targetConversationId]);
 
     return {

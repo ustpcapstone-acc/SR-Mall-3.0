@@ -39,9 +39,10 @@ import { DraftNote } from "@/components/drafts/draft-note";
 import { isOffline } from "@/lib/drafts/online";
 
 /**
- * ?inbox=mall    -> chats with the mall office (Home workspace)
- * ?inbox=customers -> chats with shoppers (space workspace)
- * no parameter   -> everything (links from notifications)
+ * mall      -> ?inbox=mall, chats with the mall office (Home workspace)
+ * customers -> chats with shoppers: all that store staff may see
+ * all       -> the store owner in a space: shoppers and the mall office, as
+ *              the unread counts and notifications include both
  */
 type Inbox = "mall" | "customers" | "all";
 
@@ -55,7 +56,8 @@ export default function CustomerMessengerPage() {
 
 function InboxRoute() {
   const param = useSearchParams().get("inbox");
-  const inbox: Inbox = param === "mall" || param === "customers" ? param : "all";
+  const { user } = useAuth();
+  const inbox: Inbox = user?.role === "TENANT_STAFF" ? "customers" : param === "mall" ? "mall" : "all";
   return <CustomerMessenger key={inbox} inbox={inbox} />;
 }
 

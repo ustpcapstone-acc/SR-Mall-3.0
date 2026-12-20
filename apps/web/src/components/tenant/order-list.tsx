@@ -83,8 +83,9 @@ export function OrderList({ orders, manyShops, reload }: { orders: TenantOrder[]
       toast.error(`Only ${order.stockNow} left. Reject this receipt, or correct your stock first.`);
       return;
     }
-    const stockLine =
-      order.stockTaken || order.stockNow === null
+    const stockLine = order.stockTaken
+      ? "The pieces are already off your stock."
+      : order.stockNow === null
         ? "Your stock is not counted for this product, so it won't change."
         : `Your stock goes from ${order.stockNow} to ${order.stockNow - order.quantity}.`;
     const ok = await confirmAction({
@@ -173,8 +174,10 @@ export function OrderList({ orders, manyShops, reload }: { orders: TenantOrder[]
             {order.status === "REJECTED" && order.rejectReason && <p className="text-sm text-kumo-danger">Rejected: {order.rejectReason}</p>}
             {order.status === "CANCELLED" && order.rejectReason && <p className="text-sm text-kumo-subtle">Cancelled: {order.rejectReason}</p>}
             {order.status === "CHECKING" && (
-              <p className={cn("text-sm", order.stockNow !== null && order.stockNow < order.quantity ? "font-medium text-kumo-danger" : "text-kumo-subtle")}>
-                {order.stockNow === null
+              <p className={cn("text-sm", !order.stockTaken && order.stockNow !== null && order.stockNow < order.quantity ? "font-medium text-kumo-danger" : "text-kumo-subtle")}>
+                {order.stockTaken
+                  ? "The pieces are already off your stock."
+                  : order.stockNow === null
                   ? "Stock is not counted for this product."
                   : order.stockNow < order.quantity
                     ? `Only ${order.stockNow} left, so you can't approve this. Reject it, or correct your stock first.`
