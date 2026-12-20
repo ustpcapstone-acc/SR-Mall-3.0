@@ -178,10 +178,12 @@ export function MallMapExplorer({
 
   const [full, setFull] = useFullScreen();
 
+  // A place on two floors is listed once; its details link to the other floor.
+  const listed = rows.filter((p) => !p.sameAs);
   const groups =
     sort === "floor"
       ? FLOORS.map((f) => ({ title: f.name, items: rows.filter((p) => p.floor === f.id).sort(byName) }))
-      : CATEGORIES.map((c) => ({ title: c.name, items: rows.filter((p) => p.cat === c.id).sort(byName) }));
+      : CATEGORIES.map((c) => ({ title: c.name, items: listed.filter((p) => p.cat === c.id).sort(byName) }));
 
   const item = (p: MapPlace, right?: ReactNode) => {
     return (
@@ -273,7 +275,7 @@ export function MallMapExplorer({
               </div>
               <div className="flex items-center justify-between text-xs text-kumo-subtle">
                 <span>
-                  <b className="text-kumo-default">{rows.length}</b> places
+                  <b className="text-kumo-default">{listed.length}</b> places
                 </span>
                 <div className="flex gap-1" role="group" aria-label="Sort">
                   {(

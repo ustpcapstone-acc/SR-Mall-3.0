@@ -18,6 +18,8 @@ export type BasePlace = {
   desc?: string;
   /** Its status until the office picks one (lib/mall-map MAP_STATUSES). */
   status?: 'view';
+  /** The same place seen from another floor: it takes that place's number and everything the office set on it. */
+  sameAs?: string;
   /** 'area' for big zones (parking, lobby) drawn under the units. */
   kind?: 'area';
   poly?: Pt[];
@@ -155,7 +157,8 @@ export const PLACES: BasePlace[] = [
     poly: [[760, 150], [862, 150], [940, 125], [975, 25], [1100, 62], [1052, 211], [892, 248], [840, 222], [760, 222]] },
   { id: 'food-prep', floor: 'ug', cat: 'services', name: 'Food Preparation Area', poly: R(700, 146, 732, 178) },
   { id: 'reception', floor: 'ug', cat: 'services', name: 'Reception Area', desc: 'Function hall reception and lobby.', poly: R(760, 222, 840, 262) },
-  { id: 'atrium', floor: 'ug', cat: 'events', name: 'Rotunda Atrium', circle: [835, 65, 36],
+  // The Grand Canal is one place on two floors: this opening, and the water below it (lg-canal).
+  { id: 'atrium', floor: 'ug', cat: 'events', name: 'Grand Canal', status: 'view', circle: [835, 65, 36],
     desc: 'Circular atrium looking down onto the water canal and gazebo on the Lower Ground.' },
   { id: 'lobby', floor: 'ug', cat: 'services', name: 'Main Entrance Lobby', kind: 'area',
     desc: 'Main entrance from the drop-off, leading to the events space and escalators.', poly: R(522, 360, 650, 540) },
@@ -189,10 +192,9 @@ export const PLACES: BasePlace[] = [
   ...[0, 1, 2, 3, 4].map((i): BasePlace => ({ id: `lg-kiosk-a${i + 1}`, floor: 'lg', cat: 'shops', name: `Retail Unit A${i + 1}`, poly: cell(WING_L, 5, i) })),
   ...[0, 1, 2, 3, 4, 5].map((i): BasePlace => ({ id: `lg-kiosk-b${i + 1}`, floor: 'lg', cat: 'shops', name: `Retail Unit B${i + 1}`, poly: cell(WING_R, 6, i) })),
 
-  { id: 'lg-canal', floor: 'lg', cat: 'events', name: 'Water Canal & Gazebo', status: 'view',
+  { id: 'lg-canal', floor: 'lg', cat: 'events', name: 'Grand Canal', status: 'view', sameAs: 'atrium',
     desc: 'Water canal (336 m²) with a round gazebo under the rotunda, crossed by two bridgeways.',
     poly: [[700, 20], [975, 15], [962, 112], [860, 135], [755, 135], [700, 100]] },
-  { id: 'lg-gazebo', floor: 'lg', cat: 'events', name: 'Gazebo', circle: [835, 66, 30] },
 
   { id: 'wc-lg', floor: 'lg', cat: 'restroom', name: 'Restrooms', desc: 'Male and female toilets, beside the proposed elevator.', poly: R(510, 198, 603, 226) },
   { id: 'esc-lg', floor: 'lg', cat: 'transit', name: 'Escalators', desc: 'Up to the Upper Ground.', poly: R(617, 206, 700, 251) },

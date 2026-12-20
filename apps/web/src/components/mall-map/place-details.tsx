@@ -218,6 +218,11 @@ export function PlaceDetails({
           )}
           <Row icon={<Stack />} label="Floor">
             {FLOOR[place.floor].name}
+            {place.other && (
+              <button type="button" onClick={() => onSelect(place.other!.id)} className="block cursor-pointer font-medium text-kumo-link hover:underline">
+                See it on the {FLOOR[place.other.floor].name}
+              </button>
+            )}
           </Row>
           {place.kind !== "area" && (
             <Row icon={<Ruler />} label="Floor area">

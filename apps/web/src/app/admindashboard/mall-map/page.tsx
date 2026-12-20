@@ -21,6 +21,7 @@ import { shrinkImage } from "@/lib/shrink-image";
 import { optimizedImage } from "@/lib/media";
 import { ALL_DAY, TIMES, clockWords, rangeWords, readHours, usualClosing } from "@/lib/map-hours";
 import {
+  FLOOR,
   MAP_STATUS,
   MAP_STATUSES,
   MAX_PHOTOS,
@@ -68,7 +69,7 @@ export default function MallMapAdminPage() {
   );
   // Which place each unit is linked to, so the list can say so.
   const linkedTo = useMemo(
-    () => new Map((places ?? []).filter((p) => p.unitId).map((p) => [p.unitId!, p])),
+    () => new Map((places ?? []).filter((p) => p.unitId && !p.sameAs).map((p) => [p.unitId!, p])),
     [places],
   );
 
@@ -94,7 +95,10 @@ export default function MallMapAdminPage() {
           <MallMapExplorer
             places={places}
             showHidden
-            detailExtra={(p) => (
+            detailExtra={(picked) => {
+              // A place on two floors is edited once, from either floor.
+              const p = places.find((q) => q.id === picked.sameAs) ?? picked;
+              return (
               <>
                 {p.unitId && <TenantCard key={`t:${p.unitId}:${data.loaded}`} unitId={p.unitId} />}
                 <PlaceForm
@@ -109,7 +113,8 @@ export default function MallMapAdminPage() {
                   onSaved={reload}
                 />
               </>
-            )}
+              );
+            }}
           />
         </>
       )}
@@ -304,6 +309,11 @@ function PlaceForm({
   return (
     <section className="space-y-3 rounded-lg border border-kumo-line p-3">
       <h4 className="text-sm font-semibold text-kumo-default">Edit this place</h4>
+      {place.other && (
+        <p className="text-xs text-kumo-subtle">
+          This place is on two floors, {FLOOR[place.floor].name} and {FLOOR[place.other.floor].name}. Changes show on both.
+        </p>
+      )}
       <label className="block space-y-1">
         <span className="text-sm font-medium text-kumo-default">Status</span>
         <span className="relative block">

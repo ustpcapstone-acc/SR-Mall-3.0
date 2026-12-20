@@ -83,6 +83,10 @@ export type MapPlace = {
   hours: string | null;
   phone: string | null;
   keywords: string | null;
+  /** The place this one is, seen from another floor (the Grand Canal). */
+  sameAs: string | null;
+  /** The same place on its other floor, either way round. */
+  other: { id: string; floor: MapFloorId } | null;
   /** The office changed something here. */
   edited: boolean;
   /** The name on the floor plan, before any change. */
@@ -137,16 +141,21 @@ const circlePoly = (cx: number, cy: number, r: number, n = 40): Pt[] =>
 /** Every place of the plan, with the office's changes and linked units applied (hidden ones included). */
 export function buildPlaces(edits: Record<string, MapEdit> = {}, units: Record<string, MapUnit> = {}): MapPlace[] {
   let n = 0;
+  const numbers = new Map<string, number | null>();
   return PLACES.map((p) => {
     const poly = p.circle ? circlePoly(...p.circle) : (p.poly ?? []);
     const kind = p.kind === "area" ? "area" : "unit";
-    const e = edits[p.id] ?? {};
+    const main = p.sameAs ?? p.id;
+    const e = edits[main] ?? {};
     const cat = (e.category && e.category in CATEGORY ? e.category : p.cat) as MapCategoryId;
     const iconBadge = kind === "area" || ICON_CATS.has(cat);
     const unit = e.unitId ? (units[e.unitId] ?? null) : null;
     // A rented unit shows its shop's name, unless the office typed one.
     const name = e.name || (unit?.shop && unit.status === "OCCUPIED" ? unit.shop.name : null) || p.name;
     const unitId = e.unitId ?? null;
+    const other = PLACES.find((q) => (p.sameAs ? q.id === p.sameAs : q.sameAs === p.id));
+    const num = iconBadge ? null : p.sameAs ? (numbers.get(main) ?? null) : ++n;
+    numbers.set(p.id, num);
     return {
       id: p.id,
       floor: p.floor,
@@ -157,7 +166,7 @@ export function buildPlaces(edits: Record<string, MapEdit> = {}, units: Record<s
       kind,
       poly,
       center: LABEL_AT[p.id] ?? (p.circle ? [p.circle[0], p.circle[1]] : centroid(poly)),
-      num: iconBadge ? null : ++n,
+      num,
       areaM2: p.area ?? Math.round(areaOf(poly)),
       areaIsPlan: !p.area,
       hidden: !!e.hidden,
@@ -169,7 +178,9 @@ export function buildPlaces(edits: Record<string, MapEdit> = {}, units: Record<s
       hours: e.hours ?? null,
       phone: e.phone ?? null,
       keywords: e.keywords ?? null,
-      edited: !!edits[p.id],
+      sameAs: p.sameAs ?? null,
+      other: other ? { id: other.id, floor: other.floor } : null,
+      edited: !!edits[main],
       planName: p.name,
     };
   });
