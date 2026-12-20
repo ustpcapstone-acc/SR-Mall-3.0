@@ -19,6 +19,18 @@ export type BillPeriod = {
 export const isRentBill = <B extends BillPeriod>(b: B): b is B & { leaseId: string; periodStart: Date | string; periodEnd: Date | string } =>
   Boolean(b.leaseId && b.periodStart && b.periodEnd);
 
+/**
+ * Rent is past due and no bill was sent for it yet, so the bills alone would
+ * call this lease paid.
+ */
+export function rentLateWithoutBill(
+  lease: { id: string; endDate: Date | string },
+  bills: (BillPeriod & { status: string })[],
+  now: Date = systemNow(),
+) {
+  return daysUntil(lease.endDate, now) < 0 && !bills.some((b) => b.leaseId === lease.id && isRentBill(b) && OPEN_BILL.includes(b.status));
+}
+
 /** The same Philippine calendar day. */
 export const sameDay = (a: Date | string, b: Date | string) => daysUntil(a, new Date(b)) === 0;
 
@@ -103,7 +115,7 @@ export const billTotal = (rent: number, charges: { amount: number }[]) =>
 export const ADVANCE_MONTHS = [1, 3, 6, 12] as const;
 
 /** A lease already paid further ahead than this can't be added to online. */
-export const ADVANCE_AHEAD_MONTHS = 12;
+export const ADVANCE_AHEAD_MONTHS = 24;
 
 const ADVANCE_LABEL = "Advance payment";
 
@@ -122,40 +134,36 @@ type PayableLease = {
 };
 
 /**
- * The month choices that stay inside the contract. Rent already due can always
- * be paid one month at a time, with or without a newer contract.
+ * The month choices that stay inside the contract. One month at a time can
+ * always be paid, with or without a newer contract, as in the mall office.
  */
-export function advanceChoices(lease: PayableLease, now: Date = systemNow()) {
+export function advanceChoices(lease: PayableLease) {
   const { endDate, contractEnd } = lease;
   return ADVANCE_MONTHS.filter(
-    (months) =>
-      !contractEnd ||
-      daysUntil(addMonths(endDate, months), new Date(contractEnd)) <= 0 ||
-      (months === 1 && daysUntil(endDate, now) <= 0),
+    (months) => months === 1 || !contractEnd || daysUntil(addMonths(endDate, months), new Date(contractEnd)) <= 0,
   );
 }
 
 /** Why a lease can't be paid ahead right now; null when it can. */
 export function advanceBlocker(
   lease: PayableLease & { status: string },
-  hasOpenBill: boolean,
+  hasOpenRentBill: boolean,
   settings: LeaseSettingsData,
   now: Date = systemNow(),
 ): string | null {
   if (lease.status !== "ACTIVE") return "This lease has ended.";
-  if (hasOpenBill) return "Pay your open bill first.";
+  if (hasOpenRentBill) return "A rent bill for this space is still open. Pay it, or wait for your proof to be checked.";
   if (!(lease.monthlyRent > 0)) return "This space has no monthly rent set. Ask the mall office.";
   if (renewalStage(lease.endDate, settings, now) === "OVERDUE") return "The grace period has ended. Contact the mall office.";
   if (daysUntil(lease.endDate, addMonths(now, ADVANCE_AHEAD_MONTHS)) > 0) {
     return `Your rent is already paid more than ${ADVANCE_AHEAD_MONTHS} months ahead.`;
   }
-  if (!advanceChoices(lease, now).length) return "Your rent is paid up to the end of your contract. Ask the mall office about a new one.";
   return null;
 }
 
 /** What paying `months` ahead costs and covers; null for a number not offered. */
-export function advanceQuote(lease: PayableLease, months: number, now: Date = systemNow()) {
-  if (!(advanceChoices(lease, now) as readonly number[]).includes(months)) return null;
+export function advanceQuote(lease: PayableLease, months: number) {
+  if (!(advanceChoices(lease) as readonly number[]).includes(months)) return null;
   return {
     periodStart: new Date(lease.endDate),
     /** The new paid-through date. */

@@ -231,7 +231,7 @@ export const NOTIFICATION_CATALOG: NotificationTypeMeta[] = [
     audience: ["CUSTOMER", "TENANT"],
     defaultEnabled: true,
     defaultChannels: ["IN_APP"],
-    link: { TENANT: "/tenantdashboard/orders", DEFAULT: "/account" },
+    link: { TENANT: "/tenantdashboard/orders", DEFAULT: "/account/orders" },
   },
   {
     type: "STAFF_INVITATION",
@@ -261,7 +261,7 @@ export const NOTIFICATION_CATALOG: NotificationTypeMeta[] = [
     audience: ["ADMIN"],
     defaultEnabled: true,
     defaultChannels: ["IN_APP"],
-    link: { ADMIN: "/admindashboard/public-view-cms" },
+    link: { ADMIN: "/admindashboard/public-view-cms?section=lostfound" },
   },
 
   {

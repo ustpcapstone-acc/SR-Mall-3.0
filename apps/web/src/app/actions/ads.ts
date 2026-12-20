@@ -1,5 +1,8 @@
 "use server";
 
+import { logSpace } from "@/lib/space-log-server";
+import { systemNow } from "@/lib/clock";
+import { syncClock } from "@/lib/clock-server";
 import { formatPHDate } from "@/lib/ph-date";
 import { auditChanges, auditFacts } from "@/lib/audit";
 import { auditEntry, audited } from "@/lib/audit-server";
@@ -162,7 +165,8 @@ export async function getAllMallAds() {
 
 export async function getActiveMallAds() {
   try {
-    const now = new Date();
+    await syncClock();
+    const now = systemNow();
     return sortAds(await (prisma as any).mallAd.findMany({
       where: {
         OR: [
@@ -184,7 +188,8 @@ export async function getActiveMallAds() {
 // New function to get all ads for public view (including admin ads)
 export async function getAllActiveMallAds() {
   try {
-    const now = new Date();
+    await syncClock();
+    const now = systemNow();
     return sortAds(await (prisma as any).mallAd.findMany({
       where: {
         OR: [
@@ -247,6 +252,13 @@ export async function createTenantPromo(data: {
       include: {
         tenant: true,
       },
+    });
+
+    await logSpace({
+      section: "STORE_ADS",
+      action: "CREATED",
+      summary: `Submitted the promo "${promo.title}"`,
+      shop: { tenantId: promo.tenantId, shopId: promo.shopId },
     });
 
     // ── Notify Admins (preferences + channels honoured) ──
@@ -375,14 +387,14 @@ export async function updatePromoStatus(
 
 async function findLivePromos() {
   return (prisma as any).tenantPromo.findMany({
-    where: { status: "APPROVED", endDate: { gte: new Date() } },
+    where: { status: "APPROVED", endDate: { gte: systemNow() } },
     include: { tenant: { select: { shopName: true, unitId: true } }, shop: { select: SHOP_ON_PROMO } },
     orderBy: { startDate: "asc" },
   }).then(withShopDetails);
 }
 
 async function findPromoHistory() {
-  const now = new Date();
+  const now = systemNow();
   return (prisma as any).tenantPromo.findMany({
     where: {
       OR: [
@@ -457,7 +469,8 @@ export async function getPendingPromos() {
 
 export async function getActivePromos(category?: string) {
   try {
-    const now = new Date();
+    await syncClock();
+    const now = systemNow();
     return await (prisma as any).tenantPromo.findMany({
       where: {
         status: "APPROVED",
@@ -489,7 +502,7 @@ export async function deletePromo(id: string, _userId?: string) {
       await destroyFile(promo.storageKey, ["tenant-promos"]);
     }
 
-    // Recorded when mall staff delete it; a shop removing its own promo is not.
+    // Mall staff go in the mall's audit log, the shop's own people in the space's activity log.
     const entry =
       account.type === "ADMIN"
         ? await auditEntry(account.id, {
@@ -503,6 +516,12 @@ export async function deletePromo(id: string, _userId?: string) {
       prisma.tenantPromo.delete({ where: { id } }),
       ...(entry ? [prisma.auditLog.create({ data: entry })] : []),
     ]);
+    await logSpace({
+      section: "STORE_ADS",
+      action: "DELETED",
+      summary: `Deleted the promo "${promo.title}"`,
+      shop: { tenantId: promo.tenantId, shopId: promo.shopId },
+    });
     revalidatePath("/tenantdashboard/ad-promo-manager");
     revalidatePath("/");
     return { success: true };
@@ -533,7 +552,7 @@ export async function updateMallAd(
     // Default ads always maintain far-future end date so they never expire
     if (existing?.isDefault) {
       updateData.isDefault = true;
-      if (!updateData.endDate || new Date(updateData.endDate) < new Date()) {
+      if (!updateData.endDate || new Date(updateData.endDate) < systemNow()) {
         updateData.endDate = new Date("2099-12-31T23:59:59.000Z");
       }
     }
@@ -708,7 +727,8 @@ export async function deleteTenantPromo(id: string) {
 
 export async function getApprovedTenantPromos() {
   try {
-    const now = new Date();
+    await syncClock();
+    const now = systemNow();
     return await (prisma as any).tenantPromo.findMany({
       where: {
         status: "APPROVED",
@@ -739,7 +759,8 @@ export async function getApprovedTenantPromos() {
 export async function getShopActivePromosAction(tenantId: string) {
   try {
     if (!tenantId) return [];
-    const now = new Date();
+    await syncClock();
+    const now = systemNow();
     return await (prisma as any).tenantPromo.findMany({
       where: {
         ...(await shopRef(tenantId)),

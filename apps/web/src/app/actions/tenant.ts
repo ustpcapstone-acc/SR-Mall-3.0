@@ -1,5 +1,7 @@
 "use server";
 
+import { storefrontChanges, type StorefrontAfter, type StorefrontBefore } from "@/lib/space-log";
+import { logSpace } from "@/lib/space-log-server";
 import { auditChanges, auditFacts } from "@/lib/audit";
 import { auditEntry, audited, recordAudit } from "@/lib/audit-server";
 import { peso } from "@/lib/leasing";
@@ -103,9 +105,17 @@ export async function updateStorefrontAction(
     const main = await prisma.tenant.findUnique({ where: { userId } });
     /** Products whose stock an order changed while this page was open. */
     let stockKept: string[] = [];
+    let before: StorefrontBefore | null = null;
+    let shop: { tenantId: string; shopId: string | null } | undefined;
+    const logSave = async () => {
+      const changes = before ? storefrontChanges(before, profile as StorefrontAfter) : [];
+      if (changes.length) await logSpace({ section: "STORE_STOREFRONT", action: "CHANGED", summary: `Edited the storefront (${changes.length} change${changes.length === 1 ? "" : "s"})`, changes, shop });
+    };
     if (main) {
       const target = await ownShop(main.id, profile.id || main.id);
       if (!target) return { success: false, error: "That shop isn't linked to this account. Reload the page." };
+      before = target;
+      shop = { tenantId: main.id, shopId: shopKey(target) };
       // An order may have taken pieces off the stock while the page was open: the newer count wins.
       if (Array.isArray(profile.products)) {
         const kept = keepNewerStock(profile.products as any[], Array.isArray(target.products) ? (target.products as any[]) : []);
@@ -137,6 +147,7 @@ export async function updateStorefrontAction(
             category: profile.category,
           },
         });
+        await logSave();
         revalidatePath("/tenantdashboard/digital-storefront");
         revalidatePath("/");
         return { success: true, data: toStorefront((await ownShop(main.id, target.id))!), stockKept };
@@ -171,6 +182,7 @@ export async function updateStorefrontAction(
         category: profile.category || "Fashion",
       },
     } as any);
+    await logSave();
 
     revalidatePath("/tenantdashboard/digital-storefront");
     revalidatePath("/tenantdashboard/profile-settings");
@@ -219,6 +231,12 @@ export async function setShopOpenAction(userId: string, shopId: string, open: bo
       );
     } else {
       await save;
+      await logSpace({
+        section: "STORE_STOREFRONT",
+        action: "CHANGED",
+        summary: `Marked the shop ${open ? "open" : "closed"}`,
+        shop: { tenantId: tenant.id, shopId: shopKey(shop) },
+      });
     }
     revalidatePath("/");
     revalidatePath(`/shop/${shop.id}`);

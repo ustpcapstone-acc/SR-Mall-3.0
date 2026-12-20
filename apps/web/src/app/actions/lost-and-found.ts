@@ -51,7 +51,7 @@ export async function createLostAndFoundItem(data: {
           roles: ["ADMIN"],
           title: `New ${data.type === "LOST" ? "lost" : "found"} item report`,
           message: `${reporter.name || "A shopper"} reported "${data.title}" at ${data.location}.`,
-          link: "/admindashboard/public-view-cms",
+          link: "/admindashboard/public-view-cms?section=lostfound",
         });
       }
     }

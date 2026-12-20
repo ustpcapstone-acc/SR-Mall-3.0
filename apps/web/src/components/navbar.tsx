@@ -423,7 +423,7 @@ export const Navbar = ({ config: propConfig }: NavbarProps = {}) => {
                     Become a Tenant
                   </Link>
                 )}
-                {isAuthenticated && user && dashboardHref(user.role) !== "/account" && (
+                {user && (
                   <Link
                     href={dashboardHref(user.role)}
                     className={clsx(
@@ -598,7 +598,7 @@ export const Navbar = ({ config: propConfig }: NavbarProps = {}) => {
                               onClick={() => setIsProfileOpen(false)}
                               className="w-full flex items-center gap-3 px-6 py-3 text-xs font-bold text-kumo-default hover:bg-kumo-tint transition-colors"
                             >
-                              <LayoutDashboard size={16} className="text-primary" /> My Account
+                              <LayoutDashboard size={16} className="text-primary" /> My Dashboard
                             </Link>
                           )}
                           {dashboardHref(user?.role) === "/account" && (
@@ -755,7 +755,7 @@ export const Navbar = ({ config: propConfig }: NavbarProps = {}) => {
                   onClick={() => setIsMobileMenuOpen(false)}
                   className="flex items-center justify-between py-4 border-b border-kumo-line text-base font-bold text-primary"
                 >
-                  {dashboardHref(user.role) === "/account" ? "My Account" : "Go to Dashboard"}
+                  {dashboardHref(user.role) === "/account" ? "My Dashboard" : "Go to Dashboard"}
                   <ChevronDown
                     size={16}
                     className="-rotate-90 text-primary/40"

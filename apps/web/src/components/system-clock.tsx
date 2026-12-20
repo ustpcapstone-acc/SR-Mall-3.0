@@ -5,12 +5,12 @@
  * same time as the server, shows a bar on every page while time is simulated,
  * and gives the superuser the System time controls (admin navbar).
  */
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { Fragment, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Banner, Button, Input } from "@cloudflare/kumo";
 import { Clock } from "@phosphor-icons/react";
 import { toast } from "sonner";
 import { backToRealTimeAction, getClockAction, runDailyJobsAction, setSimulatedTimeAction, type ClockView } from "@/app/actions/clock";
-import { applyClock, systemNow } from "@/lib/clock";
+import { applyClock, clockState, systemNow } from "@/lib/clock";
 import { formatPHDateTime, toPHDateInput } from "@/lib/ph-date";
 import { useAuth } from "@/app/providers";
 import { useMyStaffAccess } from "@/lib/use-staff-access";
@@ -19,6 +19,23 @@ import { AdminDialog } from "@/components/admin/page-kit";
 /* ---------- this tab's copy of the clock ---------- */
 
 let simulated = false;
+/** Goes up when the clock jumps, so what is on screen is worked out again. */
+let jumps = 0;
+const SAVED = "srmall_clock";
+/** A smaller difference is only network delay, not a new date. */
+const JUMP_MS = 60_000;
+
+// The last known clock, so a page opened on a demo date starts on that date
+// instead of showing today's figures until the server answers.
+if (typeof window !== "undefined") {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SAVED) ?? "null");
+    if (saved?.enabled && Number.isFinite(saved.offsetMs)) applyClock({ enabled: true, offsetMs: saved.offsetMs });
+  } catch {
+    // Storage is off: the server's answer sets the clock a moment later.
+  }
+}
+
 const listeners = new Set<() => void>();
 const subscribe = (fn: () => void) => {
   listeners.add(fn);
@@ -28,11 +45,26 @@ const subscribe = (fn: () => void) => {
 /** Applies what the server said. The offset is measured against this device's clock, so a wrong device clock doesn't matter. */
 function take(view: ClockView) {
   const offsetMs = view.enabled ? new Date(view.now).getTime() - Date.now() : 0;
+  const before = clockState();
+  const jumped = before.enabled !== view.enabled || Math.abs(before.offsetMs - offsetMs) > JUMP_MS;
   applyClock({ enabled: view.enabled, offsetMs });
-  if (simulated !== view.enabled) {
+  try {
+    if (view.enabled) localStorage.setItem(SAVED, JSON.stringify({ enabled: true, offsetMs }));
+    else localStorage.removeItem(SAVED);
+  } catch {
+    // Only the head start on the next page is lost.
+  }
+  if (jumped) jumps++;
+  if (jumped || simulated !== view.enabled) {
     simulated = view.enabled;
     listeners.forEach((fn) => fn());
   }
+}
+
+/** The pages. They start again when the date jumps, so every figure and status follows it. */
+export function ClockPages({ children }: { children: ReactNode }) {
+  const key = useSyncExternalStore(subscribe, () => jumps, () => 0);
+  return <Fragment key={key}>{children}</Fragment>;
 }
 
 const useSimulated = () => useSyncExternalStore(subscribe, () => simulated, () => false);
@@ -234,7 +266,7 @@ function SystemTimePanel() {
           <p className="text-sm font-semibold text-kumo-default">Today&apos;s jobs</p>
           <p className="text-sm text-kumo-subtle">
             Runs the daily jobs now for {toPHDateInput(systemNow())}: bill reminders and overdue notices, lease expiries, and
-            reservations past their window. In-app notices go out; <b>emails are held</b> while time is simulated.
+            reservations past their window. These are real changes and going back to real time does not undo them. In-app notices go out; <b>emails are held</b> while time is simulated.
           </p>
           <Button
             variant="secondary"

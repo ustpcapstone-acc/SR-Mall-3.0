@@ -1,5 +1,6 @@
 "use client";
 
+import { systemTime } from "@/lib/clock";
 import { confirmAction } from "@/components/confirm-dialog";
 import React, { useState, useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
@@ -66,7 +67,7 @@ function ReviewText({ text }: { text: string }) {
   );
 }
 
-/** How many reviews show before "Show more". */
+/** How many reviews load at first, and each time the visitor scrolls to the end of the list. */
 const PAGE = 4;
 
 const RATING_WORDS = ["Poor", "Fair", "Good", "Very good", "Excellent"];
@@ -109,7 +110,15 @@ export const FeedbackSection = ({
   const pathname = usePathname();
   const [summary, setSummary] = useState<Summary | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
-  const [shown, setShown] = useState(PAGE);
+  // Nothing loads until the visitor scrolls near this section.
+  const [near, setNear] = useState(false);
+  const sectionRef = useRef<HTMLDivElement>(null);
+  const endRef = useRef<HTMLDivElement>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreFailed, setMoreFailed] = useState(false);
+  // A reload replaces the list: an older "more" answer is then dropped.
+  const listRun = useRef(0);
+  const [myApproved, setMyApproved] = useState<Review | null>(null);
 
   const [rating, setRating] = useState(0);
   const [comment, setComment] = useState("");
@@ -132,27 +141,30 @@ export const FeedbackSection = ({
   const submittingRef = useRef(false);
   const commentRef = useRef<HTMLTextAreaElement>(null);
   const isCommentingPaused = Boolean(
-    mutedUntil && new Date(mutedUntil).getTime() > Date.now(),
+    mutedUntil && new Date(mutedUntil).getTime() > systemTime(),
   );
 
   // ── Data Loaders ───────────────────────────────────────
   const loadMyPendingReview = async (userId: string) => {
     try {
       const result = await getMyReviewAction(userId, effectiveTenantId);
-      if (result.success && result.data && !(result.data as any).isApproved) {
-        setMyPendingReview(result.data);
-      } else {
-        setMyPendingReview(null);
-      }
+      const mine = result.success ? (result.data as any) : null;
+      setMyPendingReview(mine && !mine.isApproved ? mine : null);
+      // It may be further down than what has loaded so far.
+      setMyApproved(mine?.isApproved && !mine.isSpam ? { ...mine, user: { name: user?.name ?? "You" } } : null);
     } catch {
       setMyPendingReview(null);
+      setMyApproved(null);
     }
   };
 
   const loadReviews = async () => {
+    const run = ++listRun.current;
     setIsLoading(true);
+    setMoreFailed(false);
     try {
-      const result = await getApprovedReviewsAction(effectiveTenantId);
+      const result = await getApprovedReviewsAction(effectiveTenantId, { skip: 0, take: PAGE });
+      if (run !== listRun.current) return;
       if (result.success && result.data) {
         setReviews(result.data as Review[]);
         setSummary(result.summary ?? null);
@@ -162,6 +174,7 @@ export const FeedbackSection = ({
         await loadMyPendingReview(user.id);
       } else {
         setMyPendingReview(null);
+        setMyApproved(null);
       }
     } catch (error) {
       console.error("Failed to load reviews:", error);
@@ -171,15 +184,50 @@ export const FeedbackSection = ({
     }
   };
 
+  const loadMore = async () => {
+    const run = listRun.current;
+    setLoadingMore(true);
+    setMoreFailed(false);
+    try {
+      const result = await getApprovedReviewsAction(effectiveTenantId, { skip: reviews.length, take: PAGE });
+      if (run !== listRun.current) return;
+      const rows = (result.success && result.data ? result.data : []) as Review[];
+      if (!rows.length) return setMoreFailed(true);
+      setReviews((list) => [...list, ...rows.filter((r) => !list.some((x) => x.id === r.id))]);
+    } catch {
+      setMoreFailed(true);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+  const hasMore = reviews.length > 0 && reviews.length < (summary?.total ?? 0);
+
   // ── Derived ────────────────────────────────────────────
   const myReview = user
-    ? reviews.find((r) => r.userId === user.id)
+    ? (reviews.find((r) => r.userId === user.id) ?? myApproved ?? undefined)
     : undefined;
 
   // ── Effects ────────────────────────────────────────────
   useEffect(() => {
-    loadReviews();
-  }, [user?.id, effectiveTenantId]);
+    const section = sectionRef.current;
+    if (!section || near) return;
+    const seen = new IntersectionObserver(([e]) => e.isIntersecting && setNear(true), { rootMargin: "300px" });
+    seen.observe(section);
+    return () => seen.disconnect();
+  }, [near]);
+
+  useEffect(() => {
+    if (near) loadReviews();
+  }, [near, user?.id, effectiveTenantId]);
+
+  // Reaching the end of the list loads the next few.
+  useEffect(() => {
+    const end = endRef.current;
+    if (!end || !hasMore || loadingMore || moreFailed || isLoading) return;
+    const reached = new IntersectionObserver(([e]) => e.isIntersecting && void loadMore());
+    reached.observe(end);
+    return () => reached.disconnect();
+  }, [hasMore, loadingMore, moreFailed, isLoading, reviews.length]);
 
   useEffect(() => {
     if (myReview && rating === 0) {
@@ -340,6 +388,7 @@ export const FeedbackSection = ({
     <>
       <div
         id="feedback"
+        ref={sectionRef}
         className="screen-section bg-linear-to-b from-kumo-recessed to-kumo-base py-16 sm:py-20 lg:py-24"
       >
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
@@ -410,7 +459,7 @@ export const FeedbackSection = ({
               ) : ordered.length > 0 ? (
                 <>
                   <ul className="space-y-3">
-                    {ordered.slice(0, shown).map((review) => {
+                    {ordered.map((review) => {
                       const mine = Boolean(user && user.id === review.userId);
                       const text = review.comment?.trim();
                       return (
@@ -464,10 +513,16 @@ export const FeedbackSection = ({
                       );
                     })}
                   </ul>
-                  {ordered.length > shown && (
-                    <Button variant="secondary" size="lg" className="w-full justify-center" onClick={() => setShown((n) => n + PAGE * 2)}>
-                      Show more reviews
-                    </Button>
+                  {hasMore && (
+                    <div ref={endRef} className="flex min-h-12 items-center justify-center" role="status">
+                      {moreFailed ? (
+                        <Button variant="secondary" size="lg" className="w-full justify-center" onClick={loadMore}>
+                          Load more reviews
+                        </Button>
+                      ) : (
+                        <span className="text-sm text-kumo-subtle">{loadingMore ? "Loading more reviews..." : "Scroll for more reviews"}</span>
+                      )}
+                    </div>
                   )}
                 </>
               ) : (

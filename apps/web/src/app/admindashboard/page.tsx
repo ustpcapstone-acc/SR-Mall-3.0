@@ -240,7 +240,7 @@ export default function AdminDashboard() {
           title="Overdue payments"
           description={
             data.overdueInvoiceCount > 0
-              ? `${data.overdueInvoiceCount} invoice${data.overdueInvoiceCount === 1 ? "" : "s"} past due`
+              ? `${data.overdueInvoiceCount} payment${data.overdueInvoiceCount === 1 ? "" : "s"} past due`
               : undefined
           }
           actions={<CardLink href="/admindashboard/tenant-monitoring">Open ledger</CardLink>}
@@ -256,7 +256,7 @@ export default function AdminDashboard() {
                       square
                       name={inv.shopName}
                       image={inv.logoUrl}
-                      detail={`${inv.unitId && inv.unitId !== "PENDING_ASSIGNMENT" ? `${inv.unitId}, ` : ""}${inv.month}, #${inv.invoiceNumber.replace(/^#/, "")}`}
+                      detail={`${inv.unitId && inv.unitId !== "PENDING_ASSIGNMENT" ? `${inv.unitId}, ` : ""}${inv.month}, ${inv.invoiceNumber ? `#${inv.invoiceNumber.replace(/^#/, "")}` : "not billed yet"}`}
                     />
                   </div>
                   <div className="shrink-0 text-right">
@@ -265,9 +265,13 @@ export default function AdminDashboard() {
                       {inv.daysLate > 0 ? `${inv.daysLate} day${inv.daysLate === 1 ? "" : "s"} late` : "Due today"}
                     </p>
                   </div>
-                  <Button size="sm" variant="primary" onClick={() => setPayingInvoice(inv)}>
-                    Record
-                  </Button>
+                  {inv.status === "NOT_BILLED" ? (
+                    <CardLink href="/admindashboard/renewals">Record rent</CardLink>
+                  ) : (
+                    <Button size="sm" variant="primary" onClick={() => setPayingInvoice(inv)}>
+                      Record
+                    </Button>
+                  )}
                 </li>
               ))}
             </ul>

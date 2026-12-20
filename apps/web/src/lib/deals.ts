@@ -3,6 +3,7 @@
  * deals for the public pages: only those running now, ending soonest first.
  * Client/server safe.
  */
+import { systemNow } from "@/lib/clock";
 import { isSaleActive, saleEndsAt } from "@/lib/post-sales";
 import { realPicture } from "@/lib/media";
 
@@ -39,7 +40,7 @@ type Post = { id?: string; title?: unknown; details?: unknown; image_url?: strin
 
 const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 
-export function buildDeals(shops: DealShop[], promos: DealPromo[], now: Date = new Date()): Deal[] {
+export function buildDeals(shops: DealShop[], promos: DealPromo[], now: Date = systemNow()): Deal[] {
   const sales: Deal[] = (shops ?? []).flatMap((shop) =>
     (Array.isArray(shop?.post_sales) ? (shop.post_sales as Post[]) : [])
       .filter((post) => post && text(post.title) && isSaleActive(post, now))
@@ -72,12 +73,12 @@ export function buildDeals(shops: DealShop[], promos: DealPromo[], now: Date = n
 }
 
 /** Whole Philippine days from today to the deal's last day. */
-export function daysLeft(deal: Deal, now: Date = new Date()) {
+export function daysLeft(deal: Deal, now: Date = systemNow()) {
   const day = (d: Date) => new Date(d.getTime() + 8 * 3600_000).toISOString().slice(0, 10);
   return Math.round((Date.parse(day(new Date(deal.endsAt))) - Date.parse(day(now))) / 86_400_000);
 }
 
-export function endsText(deal: Deal, now: Date = new Date()) {
+export function endsText(deal: Deal, now: Date = systemNow()) {
   const left = daysLeft(deal, now);
   if (left <= 0) return "Ends today";
   if (left === 1) return "Ends tomorrow";

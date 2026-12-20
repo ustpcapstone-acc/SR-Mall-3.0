@@ -1,5 +1,6 @@
 "use server";
 
+import { logSpace } from "@/lib/space-log-server";
 import { auditChanges } from "@/lib/audit";
 import { recordAudit } from "@/lib/audit-server";
 /**
@@ -233,6 +234,7 @@ export async function createComplaintAction(
       actor.unitId ?? actor.tenant.unitId,
     );
     const filed = (await loadComplaint(actor, id))!;
+    await logSpace({ section: "STORE_COMPLAINTS", action: "CREATED", summary: `Filed the complaint "${excerpt(subject, 100)}"` });
 
     await notify("COMPLAINT_ACTIVITY", {
       title: `${priority === "URGENT" ? "URGENT: " : ""}New complaint from ${filed.shopName}`,
@@ -434,6 +436,7 @@ export async function addComplaintCommentAction(
         quote: { author: "SR Mall Admin", text },
       });
     } else {
+      await logSpace({ section: "STORE_COMPLAINTS", action: "SENT", summary: `Replied to the complaint "${excerpt(row.subject, 100)}"` });
       await notify("COMPLAINT_ACTIVITY", {
         title: `${row.shopName} replied to a complaint`,
         message: `${excerpt(row.subject, 80)}: "${excerpt(text)}"`,
@@ -498,6 +501,11 @@ export async function updateComplaintStatusAction(userId: string, id: string, st
         ctaLabel: "View complaint",
       });
     } else {
+      await logSpace({
+        section: "STORE_COMPLAINTS",
+        action: "CHANGED",
+        summary: `${reopened ? "Reopened" : "Marked as resolved"} the complaint "${excerpt(row.subject, 100)}"`,
+      });
       await notify("COMPLAINT_ACTIVITY", {
         title: `${row.shopName} ${reopened ? "reopened" : "marked as resolved"} a complaint`,
         message: excerpt(row.subject, 120),

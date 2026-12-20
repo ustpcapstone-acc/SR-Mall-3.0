@@ -112,7 +112,6 @@ export default function PaymentsPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {space && !space.advanceBlocker && <PayAdvanceButton space={space} onSent={() => setVersion((v) => v + 1)} />}
           {/* Contracts are for the shop owner, not store staff. */}
           {space && user?.role !== "TENANT_STAFF" && <ContractButton leaseId={space.leaseId} label="My contract" size="base" />}
           <MyScheduleButton userId={user?.id} />
@@ -127,6 +126,32 @@ export default function PaymentsPage() {
       )}
 
       {d.bills.length > 0 && <BillsToPay bills={d.bills} onSubmitted={() => setVersion((v) => v + 1)} />}
+
+      {d.rentSpaces.length > 0 && (
+        <section className="space-y-3">
+          <div>
+            <h2 className="text-lg font-semibold text-kumo-default">Pay rent in advance</h2>
+            <p className="text-sm text-kumo-subtle">Each space you rent is paid on its own.</p>
+          </div>
+          <ul className="divide-y divide-kumo-line rounded-xl border border-kumo-line bg-kumo-base">
+            {d.rentSpaces.map((s) => (
+              <li key={s.leaseId} className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+                <div className="min-w-0">
+                  <p className="font-semibold text-kumo-default">
+                    Unit {s.unitId}
+                    {s.shopName ? `, ${s.shopName}` : ""}
+                  </p>
+                  <p className="text-sm text-kumo-subtle">
+                    Paid through {formatPHDate(s.paidThrough)}. {peso(s.monthlyRent)} a month.
+                  </p>
+                  {s.advanceBlocker && <p className="mt-1 text-sm text-kumo-warning">{s.advanceBlocker}</p>}
+                </div>
+                <PayAdvanceButton space={s} disabled={!!s.advanceBlocker} onSent={() => setVersion((v) => v + 1)} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {space ? (
         <section className="grid gap-4 sm:grid-cols-3">

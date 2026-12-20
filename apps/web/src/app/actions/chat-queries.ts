@@ -1,5 +1,6 @@
 "use server";
 
+import { logSpace, logStaffMessage } from "@/lib/space-log-server";
 import { kindOfRole } from "@/lib/account-roles";
 import { auditEntry } from "@/lib/audit-server";
 import { findShopRef, shopRef } from "@/lib/shops";
@@ -766,6 +767,8 @@ export async function replyToConversation(
       });
     });
 
+    const to = recipientId === conversation.userId ? conversation.user : conversation.target;
+    await logStaffMessage(`Replied to ${to?.role === "ADMIN" ? "the mall office" : to?.name || "a customer"}${imageUrl ? " with a picture" : ""}`);
     await markConversationReadAction(senderId, [targetConversationId]);
 
     return {
@@ -824,6 +827,12 @@ export async function deleteMessageAction(messageId: string, currentUserId?: str
       ...(entry ? [prisma.auditLog.create({ data: entry })] : []),
     ]);
     after(() => signalChat({ id: msg.id, conversationId: msg.conversationId, removed: true }));
+    await logSpace({
+      section: "STORE_MESSAGES",
+      action: "DELETED",
+      summary: "Unsent a message",
+      changes: [{ field: "Message", before: (msg.content || "A picture").slice(0, 500), after: "-" }],
+    });
 
     // Update conversation updatedAt to latest remaining message if any
     if (msg.conversationId) {
@@ -874,6 +883,7 @@ export async function unsendImageAction(messageId: string, currentUserId?: strin
       ...(entry ? [prisma.auditLog.create({ data: entry })] : []),
     ]);
     after(() => signalChat({ id: msg.id, conversationId: msg.conversationId, removed }));
+    await logSpace({ section: "STORE_MESSAGES", action: "DELETED", summary: "Unsent a picture" });
 
     return { success: true };
   } catch (error: any) {
@@ -955,6 +965,15 @@ export async function toggleBlockUserAction(
           blockedId
         );
     await prisma.$transaction([change, ...(entry ? [prisma.auditLog.create({ data: entry })] : [])]);
+
+    if (account?.type === "TENANT") {
+      const target = await prisma.user.findUnique({ where: { id: blockedId }, select: { name: true } });
+      await logSpace({
+        section: "STORE_MESSAGES",
+        action: isBlocked ? "BLOCKED" : "UNBLOCKED",
+        summary: `${isBlocked ? "Blocked" : "Unblocked"} ${target?.name || "a customer"} in messages`,
+      });
+    }
 
     return { success: true, isBlocked };
   } catch (error: any) {

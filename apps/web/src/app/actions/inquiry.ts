@@ -1,5 +1,7 @@
 "use server";
 
+import { systemTime } from "@/lib/clock";
+import { syncClock } from "@/lib/clock-server";
 import { auditChanges, auditFacts } from "@/lib/audit";
 import { auditEntry, audited, systemEntry } from "@/lib/audit-server";
 import { formatPHDate } from "@/lib/ph-date";
@@ -270,7 +272,7 @@ const AUTO_REJECT_REASON =
 
 export async function processExpiredEventBookingsAction() {
   try {
-    const cutoff = new Date(Date.now() - 72 * 60 * 60 * 1000);
+    const cutoff = new Date(systemTime() - 72 * 60 * 60 * 1000);
 
     const expired = await prisma.eventInquiry.findMany({
       where: { status: "PENDING", createdAt: { lte: cutoff } },
@@ -317,13 +319,14 @@ export async function processExpiredEventBookingsAction() {
  */
 function startOfTodayPH() {
   const PH_OFFSET_MS = 8 * 60 * 60 * 1000;
-  const ph = new Date(Date.now() + PH_OFFSET_MS);
+  const ph = new Date(systemTime() + PH_OFFSET_MS);
   return new Date(Date.UTC(ph.getUTCFullYear(), ph.getUTCMonth(), ph.getUTCDate()) - PH_OFFSET_MS);
 }
 
 /** Public "Upcoming Events" slider: approved, has an image, and not over yet. */
 export async function getApprovedEventsWithImagesAction() {
   try {
+    await syncClock();
     const events = await prisma.eventInquiry.findMany({
       where: {
         status: "ACCEPTED",

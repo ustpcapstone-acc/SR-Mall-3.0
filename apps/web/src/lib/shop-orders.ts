@@ -4,6 +4,7 @@
  * flow copies the rent advance payment: pick what to pay, pay, send proof, the
  * other side approves or rejects. Safe to import from client and server code.
  */
+import { systemTime } from "@/lib/clock";
 import { stockCount } from "@/lib/products";
 import { isOwnUpload } from "@/lib/payment-proof";
 
@@ -52,7 +53,7 @@ export const GRACE_DAYS = [1, 2] as const;
 export const STANDARD_GRACE = 2;
 
 // Pickup dates are Philippine calendar days, written YYYY-MM-DD.
-export const todayPH = (now = Date.now()) => new Date(now + 8 * 3600_000).toISOString().slice(0, 10);
+export const todayPH = (now = systemTime()) => new Date(now + 8 * 3600_000).toISOString().slice(0, 10);
 export const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10);
 export const showDay = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-PH", { timeZone: "UTC", month: "long", day: "numeric", year: "numeric" });
 /** The last day the shop holds the item. */

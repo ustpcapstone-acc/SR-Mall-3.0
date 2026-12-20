@@ -4,6 +4,7 @@
  * The shop's products: short rows that can be searched, filtered and reordered,
  * each edited in a dialog. Changes stay on this page until the shop saves.
  */
+import { systemNow } from "@/lib/clock";
 import { useState } from "react";
 import { Button, Input, InputArea, Select, cn } from "@cloudflare/kumo";
 import { ArrowDown, ArrowUp, CopySimple, DownloadSimple, MagnifyingGlass, Package, PencilSimple, Plus, Trash } from "@phosphor-icons/react";
@@ -108,7 +109,7 @@ export function ProductList({
   const download = () => {
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([inventoryCsv(products)], { type: "text/csv;charset=utf-8" }));
-    link.download = `SR-Mall-Inventory-${toPHDateInput(new Date())}.csv`;
+    link.download = `SR-Mall-Inventory-${toPHDateInput(systemNow())}.csv`;
     link.click();
     URL.revokeObjectURL(link.href);
   };

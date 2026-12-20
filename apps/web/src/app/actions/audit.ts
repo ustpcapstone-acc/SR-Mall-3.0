@@ -1,6 +1,7 @@
 "use server";
 
 /** Reading the audit log. Superuser only; nothing here changes it. */
+import { SPACE_AREA } from "@/lib/space-log";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@srmall/database";
 import { AccessDenied, requireSuperuser } from "@/lib/auth-server";
@@ -19,11 +20,15 @@ const day = (value: string | undefined, make: (ymd: string) => Date) => {
   return Number.isNaN(date.getTime()) ? undefined : date;
 };
 
+/** Store activity logs share the table but are each store's own (lib/space-log). */
+const MALL: Prisma.AuditLogWhereInput = { NOT: { area: { startsWith: SPACE_AREA } } };
+
 function whereOf(f: AuditFilter): Prisma.AuditLogWhereInput {
   const search = typeof f.search === "string" ? f.search.trim().slice(0, 100) : "";
   const from = day(f.from, phDayStart);
   const to = day(f.to, phDayEnd);
   return {
+    ...MALL,
     ...(f.area && f.area in AUDIT_AREAS && { area: f.area }),
     ...(f.action && f.action in AUDIT_ACTIONS && { action: f.action }),
     ...(f.actorId && (f.actorId === SYSTEM ? { actorRole: "System" } : { actorId: String(f.actorId) })),
@@ -66,9 +71,9 @@ export async function getAuditLogAction(input: AuditFilter & { page?: number } =
     const where = whereOf(input);
     const [total, all, people] = await Promise.all([
       prisma.auditLog.count({ where }),
-      prisma.auditLog.count(),
+      prisma.auditLog.count({ where: MALL }),
       prisma.auditLog.findMany({
-        where: { actorId: { not: null } },
+        where: { ...MALL, actorId: { not: null } },
         distinct: ["actorId"],
         orderBy: { createdAt: "desc" },
         select: { actorId: true, actorName: true, actorEmail: true },

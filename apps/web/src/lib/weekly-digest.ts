@@ -1,3 +1,4 @@
+import { systemTime } from "@/lib/clock";
 import { prisma } from "@srmall/database";
 import { notify } from "./notify";
 
@@ -10,7 +11,7 @@ import { notify } from "./notify";
  */
 export async function runWeeklyDigest() {
   try {
-    const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+    const weekAgo = new Date(systemTime() - 7 * 24 * 60 * 60 * 1000);
 
     const [
       totalTenants,

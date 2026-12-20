@@ -53,6 +53,7 @@ import {
   generatePaymentHistoryPDF,
 } from "@/utils/report-generator";
 import { addDays, isOverdueBill, reportStatus } from "@/lib/leasing";
+import { rentLateWithoutBill } from "@/lib/rent-bills";
 import { MONTH_NAMES, type ReportFilter } from "@/lib/tenant-report";
 // Dynamic import used in handler to prevent SSR issues
 import { getAreaSlots } from "@/app/actions/space-slot";
@@ -428,8 +429,11 @@ export default function TenantMonitoring() {
             );
 
             const hasSlipToVerify = tenantInvoices.some((inv: any) => inv.status === "REVIEWING");
+            // Rent past its due date with no bill sent for it is overdue as well.
+            const lateLease = (item.leases ?? []).find((l: any) => rentLateWithoutBill(l, tenantInvoices));
             let paymentStatus: any = "🟢 Cleared";
-            if (tenantInvoices.length > 0) {
+            if (lateLease) paymentStatus = OVERDUE;
+            else if (tenantInvoices.length > 0) {
               const hasOverdue = tenantInvoices.some((inv: any) => isOverdueBill(inv.status, inv.dueDate));
               const hasReviewing = tenantInvoices.some(
                 (inv: any) => inv.status === "REVIEWING",
@@ -449,8 +453,10 @@ export default function TenantMonitoring() {
               (a: any, b: any) =>
                 new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime(),
             )[0];
-            const nextDueDate = nextInv
-              ? new Date(nextInv.dueDate).toLocaleDateString("en-US", {
+            const nextDue =
+              lateLease && !(nextInv && new Date(nextInv.dueDate) < new Date(lateLease.endDate)) ? lateLease.endDate : nextInv?.dueDate;
+            const nextDueDate = nextDue
+              ? new Date(nextDue).toLocaleDateString("en-US", {
                 month: "short",
                 day: "numeric",
               })
@@ -473,7 +479,7 @@ export default function TenantMonitoring() {
               paymentStatus,
               hasSlipToVerify,
               nextDueDate,
-              nextDueAt: nextInv?.dueDate ? new Date(nextInv.dueDate).toISOString() : null,
+              nextDueAt: nextDue ? new Date(nextDue).toISOString() : null,
               metrics: {
                 rating: item.avgRating || 0,
                 inquiries: item.reviewCount || 0,

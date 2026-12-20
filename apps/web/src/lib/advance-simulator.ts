@@ -130,6 +130,6 @@ export function simulateAdvance(lease: SimLease, monthsInput: number, settings: 
     aheadNow: monthsAhead(paidThrough, now),
     aheadAfter: monthsAhead(newPaidThrough, now),
     nextBillOn: addDays(newPaidThrough, -settings.billDaysBefore),
-    online: { choices: advanceChoices(asked, now), blocker: advanceBlocker(asked, lease.hasOpenBill, settings, now) },
+    online: { choices: advanceChoices(asked), blocker: advanceBlocker(asked, lease.hasOpenBill, settings, now) },
   };
 }

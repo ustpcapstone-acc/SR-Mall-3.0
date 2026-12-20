@@ -1,5 +1,6 @@
 "use client";
 
+import { systemNow } from "@/lib/clock";
 import { optimizedImage } from "@/lib/media";
 import React, { useEffect, useRef, useState } from "react";
 import {
@@ -368,7 +369,7 @@ export const EventInquiryForm = ({
                     suppressHydrationWarning
                     id="event-date"
                     type="date"
-                    min={new Date().toISOString().split("T")[0]}
+                    min={systemNow().toISOString().split("T")[0]}
                     value={eventDate}
                     onChange={(e) => setEventDate(e.target.value)}
                     className={FIELD}

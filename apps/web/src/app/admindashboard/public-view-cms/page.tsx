@@ -1,5 +1,6 @@
 "use client";
 
+import { systemNow } from "@/lib/clock";
 import { confirmAction } from "@/components/confirm-dialog";
 import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
@@ -30,6 +31,14 @@ import {
   Search,
   Upload,
   Phone,
+  Building2,
+  CalendarDays,
+  Film,
+  MapPin,
+  PanelBottom,
+  ShoppingBag,
+  Star,
+  Store,
 } from "lucide-react";
 import {
   PUBLIC_CONFIG_CACHE_KEY,
@@ -93,7 +102,13 @@ interface PublicViewConfig {
 export default function PublicViewCMSPage() {
   const router = useRouter();
   const [isLoading, setIsLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState("general");
+  const [activeTab, setActiveTab] = useState<SectionId>("brand");
+  useEffect(() => {
+    const wanted = new URLSearchParams(window.location.search).get("section");
+    const match = SECTIONS.find((s) => s.id === wanted);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (match) setActiveTab(match.id);
+  }, []);
   const [isSaving, setIsSaving] = useState(false);
 
   const [config, setConfig] = useState<PublicViewConfig>({
@@ -153,7 +168,7 @@ export default function PublicViewCMSPage() {
     title: "",
     description: "",
     location: "",
-    date: new Date().toISOString().split("T")[0],
+    date: systemNow().toISOString().split("T")[0],
     imageUrl: "",
   });
 
@@ -166,7 +181,7 @@ export default function PublicViewCMSPage() {
       title: "",
       description: "",
       location: "",
-      date: new Date().toISOString().split("T")[0],
+      date: systemNow().toISOString().split("T")[0],
       imageUrl: "",
     },
     onRestore: setLostFoundForm,
@@ -271,6 +286,7 @@ export default function PublicViewCMSPage() {
   const handleSaveConfig = async () => {
     if (hasConfigErrors) {
       showToast("Fix the highlighted fields before saving", "error");
+      if (toFix) open(toFix.id);
       return;
     }
     setIsSaving(true);
@@ -365,7 +381,7 @@ export default function PublicViewCMSPage() {
         itemDraft.clear();
         setLostAndFoundItems(prev => [res.data, ...prev]);
         setIsLostFoundModalOpen(false);
-        setLostFoundForm({ type: "FOUND", title: "", description: "", location: "", date: new Date().toISOString().split("T")[0], imageUrl: "" });
+        setLostFoundForm({ type: "FOUND", title: "", description: "", location: "", date: systemNow().toISOString().split("T")[0], imageUrl: "" });
         showToast("Item posted", "success");
       } else {
         showToast(res.error || "Failed to post item", "error");
@@ -393,22 +409,37 @@ export default function PublicViewCMSPage() {
     );
   }
 
-  const navItems = [
-    {
-      id: "general",
-      label: "General Settings",
-      icon: Globe,
-      desc: "Branding, contact, map & home page copy",
-    },
-    { id: "about", label: "About Us page", icon: Info, desc: "Mission, services, features and visibility" },
-
-    { id: "lostfound", label: "Lost & Found", icon: Search, desc: "Manage reported items" },
-  ];
+  const open = (id: SectionId) => {
+    setActiveTab(id);
+    // The address keeps the section, so a reload or a shared link opens the same one.
+    window.history.replaceState(null, "", `?section=${id}`);
+    window.scrollTo({ top: 0 });
+  };
+  const headerOf = (id: SectionId) => {
+    const s = SECTIONS.find((x) => x.id === id)!;
+    return {
+      title: s.label,
+      sub: s.desc,
+      action: s.href ? (
+        <a href={s.href} target="_blank" rel="noopener noreferrer" className={cn(LINK_BUTTON, "border border-kumo-line text-kumo-default hover:bg-kumo-tint")}>
+          <ArrowSquareOut size={16} aria-hidden /> See it on the site
+        </a>
+      ) : undefined,
+    };
+  };
+  /** What a section needs: a fix before saving, or a save. */
+  const stateOf = (s: Section): "error" | "unsaved" | null => {
+    if (s.fields.some((f) => configErrors[f])) return "error";
+    const changed = s.fields.some((f) => JSON.stringify(config[f] ?? "") !== JSON.stringify(savedConfig?.[f] ?? ""));
+    return savedConfig && changed ? "unsaved" : null;
+  };
+  const toFix = SECTIONS.find((s) => stateOf(s) === "error");
+  const newReports = lostAndFoundItems.filter((item) => item.status === "PENDING").length;
 
   return (
     <AdminPage
       title="Website Content"
-      description="Manage lost and found and mall information shown to visitors."
+      description="Choose a section, edit it, then save to publish."
       actions={
         <>
           <a href="/" target="_blank" rel="noopener noreferrer" className={cn(LINK_BUTTON, "border border-kumo-line text-kumo-default hover:bg-kumo-tint")}>
@@ -421,41 +452,72 @@ export default function PublicViewCMSPage() {
       }
     >
       <div className="grid gap-6 xl:grid-cols-12">
-        {/* Sections */}
-        <nav aria-label="Website content sections" className="xl:col-span-3 xl:sticky xl:top-24 xl:self-start">
-          <ul className="grid gap-1 rounded-xl border border-kumo-line bg-kumo-base p-2 sm:grid-cols-2 xl:grid-cols-1">
-            {navItems.map((item) => (
-              <li key={item.id}>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  aria-current={activeTab === item.id ? "page" : undefined}
-                  className={cn(
-                    "flex w-full cursor-pointer items-start gap-3 rounded-lg border-l-4 p-3 text-left hover:bg-kumo-tint",
-                    activeTab === item.id ? "border-l-kumo-brand bg-kumo-tint" : "border-l-transparent",
-                  )}
-                >
-                  <item.icon size={18} aria-hidden className={cn("mt-0.5 shrink-0", activeTab === item.id ? "text-kumo-brand" : "text-kumo-subtle")} />
-                  <span className="min-w-0">
-                    <span className="block text-sm font-semibold text-kumo-default">{item.label}</span>
-                    <span className="block text-xs text-kumo-subtle">{item.desc}</span>
-                  </span>
-                </button>
-              </li>
+        {/* Phones and tablets: one menu. Wide screens: the list beside the section. */}
+        <div className="xl:hidden">
+          <label htmlFor="cms-section" className="mb-1.5 block text-sm font-medium text-kumo-default">
+            Section to edit
+          </label>
+          <select id="cms-section" value={activeTab} onChange={(e) => open(e.target.value as SectionId)} className="cms-input">
+            {GROUPS.map((g) => (
+              <optgroup key={g} label={g}>
+                {SECTIONS.filter((s) => s.group === g).map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.label}
+                    {stateOf(s) === "error" ? " (needs fixing)" : stateOf(s) === "unsaved" ? " (not saved)" : ""}
+                  </option>
+                ))}
+              </optgroup>
             ))}
-          </ul>
+          </select>
+        </div>
+        <nav
+          aria-label="Website content sections"
+          className="hidden xl:sticky xl:top-24 xl:col-span-3 xl:block xl:max-h-[calc(100dvh-7rem)] xl:self-start xl:overflow-y-auto"
+        >
+          <div className="space-y-4 rounded-xl border border-kumo-line bg-kumo-base p-3">
+            {GROUPS.map((g) => (
+              <div key={g} role="group" aria-label={g}>
+                <p className="px-3 pb-1 text-xs font-semibold text-kumo-subtle">{g}</p>
+                <ul>
+                  {SECTIONS.filter((s) => s.group === g).map((s) => {
+                    const on = activeTab === s.id;
+                    const state = stateOf(s);
+                    return (
+                      <li key={s.id}>
+                        <button
+                          type="button"
+                          onClick={() => open(s.id)}
+                          aria-current={on ? "page" : undefined}
+                          className={cn(
+                            "flex min-h-10 w-full cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-kumo-tint",
+                            on && "bg-kumo-tint",
+                          )}
+                        >
+                          <s.icon size={18} aria-hidden className={cn("shrink-0", on ? "text-kumo-brand" : "text-kumo-subtle")} />
+                          <span className={cn("min-w-0 flex-1 text-sm text-kumo-default", on ? "font-semibold" : "font-medium")}>{s.label}</span>
+                          {state && (
+                            <span className={cn("shrink-0 text-xs font-medium", state === "error" ? "text-kumo-danger" : "text-kumo-warning")}>
+                              {state === "error" ? "Needs fixing" : "Not saved"}
+                            </span>
+                          )}
+                          {s.id === "lostfound" && newReports > 0 && (
+                            <span className="shrink-0 text-xs font-medium text-kumo-warning">{newReports} new</span>
+                          )}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))}
+          </div>
         </nav>
 
         {/* Workspace */}
         <div className="min-w-0 xl:col-span-9">
-          {activeTab === "general" && (
-            <div className="space-y-8">
-              <SectionHeader
-                title="General Settings"
-                sub="Your mall's name, logo, contact details, map, home page content and footer."
-              />
-
-              {/* ── Branding ─────────────────────────────────────────────── */}
+          {activeTab === "brand" && (
+            <div className="space-y-6">
+              <SectionHeader {...headerOf("brand")} />
               <SettingsCard
                 title="Branding"
                 sub="Shown in the public navbar and footer"
@@ -515,8 +577,12 @@ export default function PublicViewCMSPage() {
                   </div>
                 </div>
               </SettingsCard>
+            </div>
+          )}
 
-              {/* ── Contact information ──────────────────────────────────── */}
+          {activeTab === "contact" && (
+            <div className="space-y-6">
+              <SectionHeader {...headerOf("contact")} />
               <SettingsCard
                 title="Contact information"
                 sub="Used on the location section, merchant applications, and as the footer fallback"
@@ -551,265 +617,146 @@ export default function PublicViewCMSPage() {
                   </div>
                 </div>
               </SettingsCard>
-
-              {/* ── Google Maps ──────────────────────────────────────────── */}
-              <SettingsCard
-                title="Google Maps"
-                sub="The map on the public Location section"
-                badge={
-                  config.googleMapsEmbedUrl || config.googleMapsApiKey ? (
-                    <span className="text-sm font-medium text-kumo-subtle">
-                      <CheckCircle size={12} /> Connected
-                    </span>
-                  ) : undefined
-                }
-              >
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                  <Field
-                    label="Embed URL"
-                    hint="Google Maps › Share › Embed a map › copy the src link."
-                    error={configErrors.googleMapsEmbedUrl}
-                  >
-                    <input
-                      value={config.googleMapsEmbedUrl ?? ""}
-                      onChange={(e) => handleConfigChange("googleMapsEmbedUrl", e.target.value)}
-                      className="cms-input"
-                      placeholder="https://www.google.com/maps/embed?pb=…"
-                    />
-                  </Field>
-                  <Field
-                    label="API key (optional)"
-                    hint="Only needed without an embed URL. Restrict it to your domain in Google Cloud."
-                  >
-                    <input
-                      value={config.googleMapsApiKey ?? ""}
-                      onChange={(e) => handleConfigChange("googleMapsApiKey", e.target.value)}
-                      className="cms-input font-mono"
-                      placeholder="AIzaSy…"
-                    />
-                  </Field>
-                </div>
-                <div className="rounded-lg overflow-hidden border border-kumo-line aspect-video max-h-72 w-full bg-kumo-recessed">
-                  <ConsentedMapEmbed src={mapEmbedSrc(config)} className="w-full h-full" title="Map preview" />
-                </div>
+              <SettingsCard title="Opening hours" sub="Shown in the footer and on the About Us page">
+                <Field label="Opening hours" hint="Shown in the footer. Use one line per schedule.">
+                  <textarea
+                    value={config.footerOpeningHours ?? ""}
+                    onChange={(e) => handleConfigChange("footerOpeningHours", e.target.value)}
+                    className="cms-input min-h-[72px] resize-none"
+                    placeholder={`Mon–Sun: 10:00 AM – 9:00 PM\nHolidays: 10:00 AM – 8:00 PM`}
+                  />
+                </Field>
               </SettingsCard>
+              <SettingsCard title="Social links" sub="Shown in the footer and on the About Us page">
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                    <Field label="Instagram" error={configErrors.footerInstagram}>
+                      <input
+                        type="url"
+                        value={config.footerInstagram ?? ""}
+                        onChange={(e) => handleConfigChange("footerInstagram", e.target.value)}
+                        className="cms-input"
+                        placeholder="https://instagram.com/srmall"
+                      />
+                    </Field>
+                    <Field label="Facebook" error={configErrors.footerFacebook}>
+                      <input
+                        type="url"
+                        value={config.footerFacebook ?? ""}
+                        onChange={(e) => handleConfigChange("footerFacebook", e.target.value)}
+                        className="cms-input"
+                        placeholder="https://facebook.com/srmall"
+                      />
+                    </Field>
+                    <Field label="Website" error={configErrors.footerWebsite}>
+                      <input
+                        type="url"
+                        value={config.footerWebsite ?? ""}
+                        onChange={(e) => handleConfigChange("footerWebsite", e.target.value)}
+                        className="cms-input"
+                        placeholder="https://srmall.com"
+                      />
+                    </Field>
+                  </div>
+              </SettingsCard>
+            </div>
+          )}
 
-              {/* ── Homepage section text ────────────────────────────────── */}
+          {activeTab === "footer" && (
+            <div className="space-y-6">
+              <SectionHeader {...headerOf("footer")} />
               <SettingsCard
-                title="Homepage section text"
-                sub="Headings and descriptions shown on the public home page"
+                title="Footer text"
+                sub="The bottom of every public page"
               >
-                <div className="space-y-6">
-                  <div className="space-y-4">
-                    <p className="text-sm font-semibold text-kumo-default">
-                      Featured Products
-                    </p>
-                    <Field
-                      label="Heading"
-                      hint="Use a line break to keep the two-tone heading: “Featured” on the first line, “Products.” on the second."
-                    >
-                      <textarea
-                        value={config.productsTitle ?? ""}
-                        onChange={(e) => handleConfigChange("productsTitle", e.target.value)}
-                        className="cms-input min-h-[72px] resize-none"
-                        placeholder={"Featured\nProducts."}
-                      />
-                    </Field>
-                    <Field label="Description">
-                      <textarea
-                        value={config.productsDescription ?? ""}
-                        onChange={(e) => handleConfigChange("productsDescription", e.target.value)}
-                        className="cms-input min-h-[72px] resize-none"
-                        placeholder="Items sold by the shops at SR Mall."
-                      />
-                    </Field>
-                  </div>
+                <Field label="Description">
+                  <textarea
+                    value={config.footerDescription ?? ""}
+                    onChange={(e) => handleConfigChange("footerDescription", e.target.value)}
+                    className="cms-input min-h-[88px] resize-none"
+                    placeholder="Shops, food and services in Misamis Oriental."
+                  />
+                </Field>
 
-                  <div className="space-y-4 pt-6 border-t border-kumo-line">
-                    <p className="text-sm font-semibold text-kumo-default">
-                      Mall Directory
+                <div className="pt-6 border-t border-kumo-line space-y-4">
+                  <div>
+                    <p className="text-sm font-semibold text-kumo-default">Find us</p>
+                    <p className="text-sm text-kumo-subtle mt-0.5">
+                      Leave a field empty to use the matching Contact information value.
                     </p>
-                    <Field
-                      label="Heading"
-                      hint="Use a line break to keep the two-tone heading: “Mall” on the first line, “Directory.” on the second."
-                    >
-                      <textarea
-                        value={config.directoryTitle ?? ""}
-                        onChange={(e) => handleConfigChange("directoryTitle", e.target.value)}
-                        className="cms-input min-h-[72px] resize-none"
-                        placeholder={"Mall\nDirectory."}
-                      />
-                    </Field>
-                    <Field label="Description">
-                      <textarea
-                        value={config.directoryDescription ?? ""}
-                        onChange={(e) => handleConfigChange("directoryDescription", e.target.value)}
-                        className="cms-input min-h-[88px] resize-none"
-                        placeholder="Find the shops and places to eat at SR Mall."
-                      />
-                    </Field>
                   </div>
-
-                  <div className="space-y-4 pt-6 border-t border-kumo-line">
-                    <p className="text-sm font-semibold text-kumo-default">
-                      Available Spaces
-                    </p>
-                    <Field
-                      label="Heading"
-                      hint="Use a line break to keep the two-tone heading: “Available” on the first line, “Spaces.” on the second."
-                    >
-                      <textarea
-                        value={config.spacesTitle ?? ""}
-                        onChange={(e) => handleConfigChange("spacesTitle", e.target.value)}
-                        className="cms-input min-h-[72px] resize-none"
-                        placeholder={"Available\nSpaces."}
-                      />
-                    </Field>
-                    <Field label="Description">
-                      <textarea
-                        value={config.spacesDescription ?? ""}
-                        onChange={(e) => handleConfigChange("spacesDescription", e.target.value)}
-                        className="cms-input min-h-[88px] resize-none"
-                        placeholder="Units you can rent at SR Mall. Open one to see its size and ask about it."
-                      />
-                    </Field>
-                  </div>
-
-                  <div className="space-y-4 pt-6 border-t border-kumo-line">
-                    <p className="text-sm font-semibold text-kumo-default">
-                      Venue booking
-                    </p>
-                    <Field label="Small label above the heading (optional)">
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                    <Field label="Address">
                       <input
-                        value={config.venueEyebrow ?? ""}
-                        onChange={(e) => handleConfigChange("venueEyebrow", e.target.value)}
+                        value={config.footerAddress ?? ""}
+                        onChange={(e) => handleConfigChange("footerAddress", e.target.value)}
                         className="cms-input"
-                        placeholder="Leave empty for none"
+                        placeholder={config.contactAddress || "Jasaan, Misamis Oriental"}
                       />
                     </Field>
-                    <Field
-                      label="Heading"
-                      hint="Use a line break for the two lines. Wrap words in *asterisks* to keep the red italic accent."
-                    >
-                      <textarea
-                        value={config.venueTitle ?? ""}
-                        onChange={(e) => handleConfigChange("venueTitle", e.target.value)}
-                        className="cms-input min-h-[72px] resize-none"
-                        placeholder={"Plan your next *big*\n*day* here."}
-                      />
-                    </Field>
-                    <Field label="Description">
-                      <textarea
-                        value={config.venueDescription ?? ""}
-                        onChange={(e) => handleConfigChange("venueDescription", e.target.value)}
-                        className="cms-input min-h-[88px] resize-none"
-                        placeholder="Esports nights, sports meets, fitness events, trade shows and community gatherings. Tell us what you're planning and the events team gets back to you."
-                      />
-                    </Field>
-                    <div className="space-y-2">
-                      <p className="text-sm font-medium text-kumo-default">Section photo</p>
-                      <div className="aspect-4/3 w-full max-w-sm bg-kumo-recessed rounded-lg border-2 border-dashed border-kumo-line flex items-center justify-center overflow-hidden">
-                        {/* The homepage's built-in picture shows until one is uploaded. */}
-                        <img
-                          src={config.venueImageUrl || DEFAULT_VENUE_IMAGE}
-                          alt={config.venueImageAlt || "Venue booking section photo"}
-                          className="w-full h-full object-cover"
-                        />
-                      </div>
-                      <div className="flex flex-wrap items-center gap-3">
-                        <label className={cn(LINK_BUTTON, "bg-kumo-brand text-white hover:bg-kumo-brand-hover")}>
-                          <Edit size={14} />
-                          {config.venueImageUrl ? "Change photo" : "Upload photo"}
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="sr-only"
-                            onChange={(e) => {
-                              void handleImageUpload("venueImageUrl", e);
-                              e.target.value = "";
-                            }}
-                          />
-                        </label>
-                        {config.venueImageUrl && (
-                          <button
-                            type="button"
-                            onClick={() => handleConfigChange("venueImageUrl", "")}
-                            className="text-xs font-semibold text-slate-500 hover:text-primary"
-                          >
-                            Use the built-in picture
-                          </button>
-                        )}
-                      </div>
-                      <p className="text-xs text-slate-500">
-                        Landscape works best (at least 1200 × 900), with the subject in the middle and no text in it.
-                      </p>
-                    </div>
-                    <Field label="Photo URL" hint="Filled in automatically when you upload." error={configErrors.venueImageUrl}>
+                    <Field label="Phone">
                       <input
-                        value={config.venueImageUrl ?? ""}
-                        onChange={(e) => handleConfigChange("venueImageUrl", e.target.value)}
+                        value={config.footerPhone ?? ""}
+                        onChange={(e) => handleConfigChange("footerPhone", e.target.value)}
                         className="cms-input"
-                        placeholder="https://…"
+                        placeholder={config.contactPhone || "(02) 8888-1234"}
                       />
                     </Field>
-                    <Field label="Photo description" hint="What the photo shows, for screen readers and search engines.">
+                    <Field label="Email" error={configErrors.footerEmail}>
                       <input
-                        value={config.venueImageAlt ?? ""}
-                        onChange={(e) => handleConfigChange("venueImageAlt", e.target.value)}
+                        type="email"
+                        value={config.footerEmail ?? ""}
+                        onChange={(e) => handleConfigChange("footerEmail", e.target.value)}
                         className="cms-input"
-                        placeholder="Crowd watching a lion dance at the SR Mall entrance"
-                        maxLength={160}
-                      />
-                    </Field>
-                  </div>
-
-                  <div className="space-y-4 pt-6 border-t border-kumo-line">
-                    <p className="text-sm font-semibold text-kumo-default">
-                      Customer Experiences
-                    </p>
-                    <Field label="Heading">
-                      <input
-                        value={config.reviewsTitle ?? ""}
-                        onChange={(e) => handleConfigChange("reviewsTitle", e.target.value)}
-                        className="cms-input"
-                        placeholder="Customer Experiences"
-                      />
-                    </Field>
-                    <Field label="Description">
-                      <input
-                        value={config.reviewsDescription ?? ""}
-                        onChange={(e) => handleConfigChange("reviewsDescription", e.target.value)}
-                        className="cms-input"
-                        placeholder="Real feedback from our valued visitors and tenants"
-                      />
-                    </Field>
-                  </div>
-
-                  <div className="space-y-4 pt-6 border-t border-kumo-line">
-                    <p className="text-sm font-semibold text-kumo-default">
-                      Location
-                    </p>
-                    <Field label="Heading" hint="Use a line break for “Find us” and “in Jasaan.”">
-                      <textarea
-                        value={config.locationTitle ?? ""}
-                        onChange={(e) => handleConfigChange("locationTitle", e.target.value)}
-                        className="cms-input min-h-[72px] resize-none"
-                        placeholder={"Find us\nin Jasaan."}
-                      />
-                    </Field>
-                    <Field label="Description" hint="Shown under the location heading.">
-                      <textarea
-                        value={config.contactDescription ?? ""}
-                        onChange={(e) => handleConfigChange("contactDescription", e.target.value)}
-                        className="cms-input min-h-[88px] resize-none"
-                        placeholder="On the national highway in Brgy. Luz Banzon, Jasaan. Easy to reach from Cagayan de Oro and the towns of Misamis Oriental."
+                        placeholder={config.contactEmail || "info@srmall.com"}
                       />
                     </Field>
                   </div>
                 </div>
-              </SettingsCard>
 
-              {/* ── Featured video ───────────────────────────────────────── */}
+
+
+                <Field label="Copyright text">
+                  <input
+                    value={config.footerCopyrightText ?? ""}
+                    onChange={(e) => handleConfigChange("footerCopyrightText", e.target.value)}
+                    className="cms-input"
+                    placeholder={`© ${systemNow().getFullYear()} SR Mall. All rights reserved.`}
+                  />
+                </Field>
+              </SettingsCard>
+            </div>
+          )}
+
+          {activeTab === "products" && (
+            <div className="space-y-6">
+              <SectionHeader {...headerOf("products")} />
+              <SettingsCard title="Heading and description" sub="Above the products on the home page">
+                <Field
+                  label="Heading"
+                  hint="Use a line break to keep the two-tone heading: “Featured” on the first line, “Products.” on the second."
+                >
+                  <textarea
+                    value={config.productsTitle ?? ""}
+                    onChange={(e) => handleConfigChange("productsTitle", e.target.value)}
+                    className="cms-input min-h-[72px] resize-none"
+                    placeholder={"Featured\nProducts."}
+                  />
+                </Field>
+                <Field label="Description">
+                  <textarea
+                    value={config.productsDescription ?? ""}
+                    onChange={(e) => handleConfigChange("productsDescription", e.target.value)}
+                    className="cms-input min-h-[72px] resize-none"
+                    placeholder="Items sold by the shops at SR Mall."
+                  />
+                </Field>
+              </SettingsCard>
+            </div>
+          )}
+
+          {activeTab === "video" && (
+            <div className="space-y-6">
+              <SectionHeader {...headerOf("video")} />
               <SettingsCard
                 title="Featured video"
                 sub="The video section below the featured products"
@@ -872,107 +819,237 @@ export default function PublicViewCMSPage() {
                   </div>
                 </div>
               </SettingsCard>
+            </div>
+          )}
 
-              {/* ── Footer ───────────────────────────────────────────────── */}
-              <SettingsCard
-                title="Footer"
-                sub="The bottom of every public page"
-              >
+          {activeTab === "directory" && (
+            <div className="space-y-6">
+              <SectionHeader {...headerOf("directory")} />
+              <SettingsCard title="Heading and description" sub="Above the list of shops">
+                <Field
+                  label="Heading"
+                  hint="Use a line break to keep the two-tone heading: “Mall” on the first line, “Directory.” on the second."
+                >
+                  <textarea
+                    value={config.directoryTitle ?? ""}
+                    onChange={(e) => handleConfigChange("directoryTitle", e.target.value)}
+                    className="cms-input min-h-[72px] resize-none"
+                    placeholder={"Mall\nDirectory."}
+                  />
+                </Field>
                 <Field label="Description">
                   <textarea
-                    value={config.footerDescription ?? ""}
-                    onChange={(e) => handleConfigChange("footerDescription", e.target.value)}
+                    value={config.directoryDescription ?? ""}
+                    onChange={(e) => handleConfigChange("directoryDescription", e.target.value)}
                     className="cms-input min-h-[88px] resize-none"
-                    placeholder="Shops, food and services in Misamis Oriental."
+                    placeholder="Find the shops and places to eat at SR Mall."
                   />
                 </Field>
+              </SettingsCard>
+            </div>
+          )}
 
-                <div className="pt-6 border-t border-kumo-line space-y-4">
-                  <div>
-                    <p className="text-sm font-semibold text-kumo-default">Find us</p>
-                    <p className="text-sm text-kumo-subtle mt-0.5">
-                      Leave a field empty to use the matching Contact information value.
-                    </p>
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                    <Field label="Address">
-                      <input
-                        value={config.footerAddress ?? ""}
-                        onChange={(e) => handleConfigChange("footerAddress", e.target.value)}
-                        className="cms-input"
-                        placeholder={config.contactAddress || "Jasaan, Misamis Oriental"}
-                      />
-                    </Field>
-                    <Field label="Phone">
-                      <input
-                        value={config.footerPhone ?? ""}
-                        onChange={(e) => handleConfigChange("footerPhone", e.target.value)}
-                        className="cms-input"
-                        placeholder={config.contactPhone || "(02) 8888-1234"}
-                      />
-                    </Field>
-                    <Field label="Email" error={configErrors.footerEmail}>
-                      <input
-                        type="email"
-                        value={config.footerEmail ?? ""}
-                        onChange={(e) => handleConfigChange("footerEmail", e.target.value)}
-                        className="cms-input"
-                        placeholder={config.contactEmail || "info@srmall.com"}
-                      />
-                    </Field>
-                  </div>
-                </div>
-
-                <div className="pt-6 border-t border-kumo-line space-y-4">
-                  <p className="text-sm font-semibold text-kumo-default">Social links</p>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                    <Field label="Instagram" error={configErrors.footerInstagram}>
-                      <input
-                        type="url"
-                        value={config.footerInstagram ?? ""}
-                        onChange={(e) => handleConfigChange("footerInstagram", e.target.value)}
-                        className="cms-input"
-                        placeholder="https://instagram.com/srmall"
-                      />
-                    </Field>
-                    <Field label="Facebook" error={configErrors.footerFacebook}>
-                      <input
-                        type="url"
-                        value={config.footerFacebook ?? ""}
-                        onChange={(e) => handleConfigChange("footerFacebook", e.target.value)}
-                        className="cms-input"
-                        placeholder="https://facebook.com/srmall"
-                      />
-                    </Field>
-                    <Field label="Website" error={configErrors.footerWebsite}>
-                      <input
-                        type="url"
-                        value={config.footerWebsite ?? ""}
-                        onChange={(e) => handleConfigChange("footerWebsite", e.target.value)}
-                        className="cms-input"
-                        placeholder="https://srmall.com"
-                      />
-                    </Field>
-                  </div>
-                </div>
-
-                <Field label="Opening hours" hint="Shown in the footer. Use one line per schedule.">
+          {activeTab === "spaces" && (
+            <div className="space-y-6">
+              <SectionHeader {...headerOf("spaces")} />
+              <SettingsCard title="Heading and description" sub="Above the units for rent">
+                <Field
+                  label="Heading"
+                  hint="Use a line break to keep the two-tone heading: “Available” on the first line, “Spaces.” on the second."
+                >
                   <textarea
-                    value={config.footerOpeningHours ?? ""}
-                    onChange={(e) => handleConfigChange("footerOpeningHours", e.target.value)}
+                    value={config.spacesTitle ?? ""}
+                    onChange={(e) => handleConfigChange("spacesTitle", e.target.value)}
                     className="cms-input min-h-[72px] resize-none"
-                    placeholder={`Mon–Sun: 10:00 AM – 9:00 PM\nHolidays: 10:00 AM – 8:00 PM`}
+                    placeholder={"Available\nSpaces."}
                   />
                 </Field>
+                <Field label="Description">
+                  <textarea
+                    value={config.spacesDescription ?? ""}
+                    onChange={(e) => handleConfigChange("spacesDescription", e.target.value)}
+                    className="cms-input min-h-[88px] resize-none"
+                    placeholder="Units you can rent at SR Mall. Open one to see its size and ask about it."
+                  />
+                </Field>
+              </SettingsCard>
+            </div>
+          )}
 
-                <Field label="Copyright text">
+          {activeTab === "venue" && (
+            <div className="space-y-6">
+              <SectionHeader {...headerOf("venue")} />
+              <SettingsCard title="Text and photo" sub="The section where visitors ask to book the venue">
+                <Field label="Small label above the heading (optional)">
                   <input
-                    value={config.footerCopyrightText ?? ""}
-                    onChange={(e) => handleConfigChange("footerCopyrightText", e.target.value)}
+                    value={config.venueEyebrow ?? ""}
+                    onChange={(e) => handleConfigChange("venueEyebrow", e.target.value)}
                     className="cms-input"
-                    placeholder={`© ${new Date().getFullYear()} SR Mall. All rights reserved.`}
+                    placeholder="Leave empty for none"
                   />
                 </Field>
+                <Field
+                  label="Heading"
+                  hint="Use a line break for the two lines. Wrap words in *asterisks* to keep the red italic accent."
+                >
+                  <textarea
+                    value={config.venueTitle ?? ""}
+                    onChange={(e) => handleConfigChange("venueTitle", e.target.value)}
+                    className="cms-input min-h-[72px] resize-none"
+                    placeholder={"Plan your next *big*\n*day* here."}
+                  />
+                </Field>
+                <Field label="Description">
+                  <textarea
+                    value={config.venueDescription ?? ""}
+                    onChange={(e) => handleConfigChange("venueDescription", e.target.value)}
+                    className="cms-input min-h-[88px] resize-none"
+                    placeholder="Esports nights, sports meets, fitness events, trade shows and community gatherings. Tell us what you're planning and the events team gets back to you."
+                  />
+                </Field>
+                <div className="space-y-2">
+                  <p className="text-sm font-medium text-kumo-default">Section photo</p>
+                  <div className="aspect-4/3 w-full max-w-sm bg-kumo-recessed rounded-lg border-2 border-dashed border-kumo-line flex items-center justify-center overflow-hidden">
+                    {/* The homepage's built-in picture shows until one is uploaded. */}
+                    <img
+                      src={config.venueImageUrl || DEFAULT_VENUE_IMAGE}
+                      alt={config.venueImageAlt || "Venue booking section photo"}
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className={cn(LINK_BUTTON, "bg-kumo-brand text-white hover:bg-kumo-brand-hover")}>
+                      <Edit size={14} />
+                      {config.venueImageUrl ? "Change photo" : "Upload photo"}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="sr-only"
+                        onChange={(e) => {
+                          void handleImageUpload("venueImageUrl", e);
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                    {config.venueImageUrl && (
+                      <button
+                        type="button"
+                        onClick={() => handleConfigChange("venueImageUrl", "")}
+                        className="text-xs font-semibold text-slate-500 hover:text-primary"
+                      >
+                        Use the built-in picture
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-500">
+                    Landscape works best (at least 1200 × 900), with the subject in the middle and no text in it.
+                  </p>
+                </div>
+                <Field label="Photo URL" hint="Filled in automatically when you upload." error={configErrors.venueImageUrl}>
+                  <input
+                    value={config.venueImageUrl ?? ""}
+                    onChange={(e) => handleConfigChange("venueImageUrl", e.target.value)}
+                    className="cms-input"
+                    placeholder="https://…"
+                  />
+                </Field>
+                <Field label="Photo description" hint="What the photo shows, for screen readers and search engines.">
+                  <input
+                    value={config.venueImageAlt ?? ""}
+                    onChange={(e) => handleConfigChange("venueImageAlt", e.target.value)}
+                    className="cms-input"
+                    placeholder="Crowd watching a lion dance at the SR Mall entrance"
+                    maxLength={160}
+                  />
+                </Field>
+              </SettingsCard>
+            </div>
+          )}
+
+          {activeTab === "reviews" && (
+            <div className="space-y-6">
+              <SectionHeader {...headerOf("reviews")} />
+              <SettingsCard title="Heading and description" sub="Above the customer reviews">
+                <Field label="Heading">
+                  <input
+                    value={config.reviewsTitle ?? ""}
+                    onChange={(e) => handleConfigChange("reviewsTitle", e.target.value)}
+                    className="cms-input"
+                    placeholder="Customer Experiences"
+                  />
+                </Field>
+                <Field label="Description">
+                  <input
+                    value={config.reviewsDescription ?? ""}
+                    onChange={(e) => handleConfigChange("reviewsDescription", e.target.value)}
+                    className="cms-input"
+                    placeholder="Real feedback from our valued visitors and tenants"
+                  />
+                </Field>
+              </SettingsCard>
+            </div>
+          )}
+
+          {activeTab === "location" && (
+            <div className="space-y-6">
+              <SectionHeader {...headerOf("location")} />
+              <SettingsCard title="Heading and description" sub="Beside the map">
+                <Field label="Heading" hint="Use a line break for “Find us” and “in Jasaan.”">
+                  <textarea
+                    value={config.locationTitle ?? ""}
+                    onChange={(e) => handleConfigChange("locationTitle", e.target.value)}
+                    className="cms-input min-h-[72px] resize-none"
+                    placeholder={"Find us\nin Jasaan."}
+                  />
+                </Field>
+                <Field label="Description" hint="Shown under the location heading.">
+                  <textarea
+                    value={config.contactDescription ?? ""}
+                    onChange={(e) => handleConfigChange("contactDescription", e.target.value)}
+                    className="cms-input min-h-[88px] resize-none"
+                    placeholder="On the national highway in Brgy. Luz Banzon, Jasaan. Easy to reach from Cagayan de Oro and the towns of Misamis Oriental."
+                  />
+                </Field>
+              </SettingsCard>
+              <SettingsCard
+                title="Google Maps"
+                sub="The map on the public Location section"
+                badge={
+                  config.googleMapsEmbedUrl || config.googleMapsApiKey ? (
+                    <span className="text-sm font-medium text-kumo-subtle">
+                      <CheckCircle size={12} className="inline" aria-hidden /> Connected
+                    </span>
+                  ) : undefined
+                }
+              >
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                  <Field
+                    label="Embed URL"
+                    hint="Google Maps › Share › Embed a map › copy the src link."
+                    error={configErrors.googleMapsEmbedUrl}
+                  >
+                    <input
+                      value={config.googleMapsEmbedUrl ?? ""}
+                      onChange={(e) => handleConfigChange("googleMapsEmbedUrl", e.target.value)}
+                      className="cms-input"
+                      placeholder="https://www.google.com/maps/embed?pb=…"
+                    />
+                  </Field>
+                  <Field
+                    label="API key (optional)"
+                    hint="Only needed without an embed URL. Restrict it to your domain in Google Cloud."
+                  >
+                    <input
+                      value={config.googleMapsApiKey ?? ""}
+                      onChange={(e) => handleConfigChange("googleMapsApiKey", e.target.value)}
+                      className="cms-input font-mono"
+                      placeholder="AIzaSy…"
+                    />
+                  </Field>
+                </div>
+                <div className="rounded-lg overflow-hidden border border-kumo-line aspect-video max-h-72 w-full bg-kumo-recessed">
+                  <ConsentedMapEmbed src={mapEmbedSrc(config)} className="w-full h-full" title="Map preview" />
+                </div>
               </SettingsCard>
             </div>
           )}
@@ -994,7 +1071,7 @@ export default function PublicViewCMSPage() {
                 about={config.aboutPage}
                 onConfig={handleConfigChange}
                 onAbout={handleAboutChange}
-                onGeneral={() => setActiveTab("general")}
+                onGeneral={() => open("contact")}
               />
             </div>
           )}
@@ -1085,9 +1162,14 @@ export default function PublicViewCMSPage() {
             <div className="sticky bottom-4 z-30 mt-6">
               <div className="flex flex-col justify-between gap-3 rounded-xl border border-kumo-line bg-kumo-base p-4 shadow-lg sm:flex-row sm:items-center">
                 <p className={cn("text-sm font-semibold", hasConfigErrors ? "text-kumo-danger" : "text-kumo-warning")}>
-                  {hasConfigErrors ? "Fix the highlighted fields to save" : "You have unsaved changes"}
+                  {hasConfigErrors ? `Fix the highlighted fields${toFix ? ` in ${toFix.label}` : ""} to save` : "You have unsaved changes"}
                 </p>
                 <div className="flex justify-end gap-2">
+                  {toFix && toFix.id !== activeTab && (
+                    <Button variant="secondary" onClick={() => open(toFix.id)}>
+                      Go to {toFix.label}
+                    </Button>
+                  )}
                   <Button variant="secondary" onClick={handleDiscardConfig} disabled={isSaving}>
                     Discard
                   </Button>
@@ -1217,6 +1299,79 @@ export default function PublicViewCMSPage() {
     </AdminPage>
   );
 }
+
+type SectionId =
+  | "brand" | "contact" | "footer"
+  | "products" | "video" | "directory" | "spaces" | "venue" | "reviews" | "location"
+  | "about" | "lostfound";
+type Section = {
+  id: SectionId;
+  group: (typeof GROUPS)[number];
+  label: string;
+  desc: string;
+  icon: typeof Globe;
+  /** Where visitors see it. */
+  href?: string;
+  /** The settings edited there, to point at unsaved changes and errors. */
+  fields: (keyof PublicViewConfig)[];
+};
+const GROUPS = ["Whole website", "Home page", "Other pages"] as const;
+
+/** Every section, grouped by where visitors see it; the home page ones in page order. */
+const SECTIONS: Section[] = [
+  { id: "brand", group: "Whole website", label: "Name and logo", desc: "Shown at the top and bottom of every public page.", icon: Globe, href: "/", fields: ["companyName", "logoUrl"] },
+  {
+    id: "contact",
+    group: "Whole website",
+    label: "Contact and hours",
+    desc: "How visitors reach the mall and when it is open.",
+    icon: Phone,
+    href: "/about",
+    fields: ["contactEmail", "contactPhone", "contactAddress", "footerOpeningHours", "footerInstagram", "footerFacebook", "footerWebsite"],
+  },
+  {
+    id: "footer",
+    group: "Whole website",
+    label: "Footer",
+    desc: "The bottom of every public page.",
+    icon: PanelBottom,
+    href: "/",
+    fields: ["footerDescription", "footerAddress", "footerPhone", "footerEmail", "footerCopyrightText"],
+  },
+  { id: "products", group: "Home page", label: "Featured products", desc: "The products section, below the ads.", icon: ShoppingBag, href: "/#featured-products", fields: ["productsTitle", "productsDescription"] },
+  {
+    id: "video",
+    group: "Home page",
+    label: "Featured video",
+    desc: "The video below the featured products.",
+    icon: Film,
+    href: "/",
+    fields: ["featuredVideoUrl", "videoTitle", "videoDescription", "videoCtaLabel"],
+  },
+  { id: "directory", group: "Home page", label: "Mall directory", desc: "The list of shops.", icon: Store, href: "/#directory", fields: ["directoryTitle", "directoryDescription"] },
+  { id: "spaces", group: "Home page", label: "Available spaces", desc: "The units for rent.", icon: Building2, href: "/#availability", fields: ["spacesTitle", "spacesDescription"] },
+  {
+    id: "venue",
+    group: "Home page",
+    label: "Venue booking",
+    desc: "The event inquiry section.",
+    icon: CalendarDays,
+    href: "/#event-inquiry",
+    fields: ["venueEyebrow", "venueTitle", "venueDescription", "venueImageUrl", "venueImageAlt"],
+  },
+  { id: "reviews", group: "Home page", label: "Customer reviews", desc: "What visitors say about the mall.", icon: Star, href: "/#feedback", fields: ["reviewsTitle", "reviewsDescription"] },
+  {
+    id: "location",
+    group: "Home page",
+    label: "Location and map",
+    desc: "Where the mall is, with the Google map.",
+    icon: MapPin,
+    href: "/#location",
+    fields: ["locationTitle", "contactDescription", "googleMapsEmbedUrl", "googleMapsApiKey"],
+  },
+  { id: "about", group: "Other pages", label: "About Us", desc: "Mission, services, features and what visitors see.", icon: Info, href: "/about", fields: ["aboutTitle", "aboutDescription", "aboutImageUrl", "aboutPage"] },
+  { id: "lostfound", group: "Other pages", label: "Lost and found", desc: "Items reported or turned in.", icon: Search, href: "/lost-and-found", fields: [] },
+];
 
 const LINK_BUTTON = "inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg px-3 text-sm font-medium";
 const CMS_CARD = "flex flex-col overflow-hidden rounded-xl border border-kumo-line bg-kumo-base";

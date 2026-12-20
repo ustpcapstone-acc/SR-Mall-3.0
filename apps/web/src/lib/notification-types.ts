@@ -6,6 +6,8 @@
  * groups in notification settings (MONEY / ACTION / SECURITY / INFO), plus
  * MESSAGE for chat alerts (the bell shows chats from the live unread store).
  */
+import { accountTypeOf } from "@/lib/session";
+
 export type NotificationTabGroup = "MONEY" | "ACTION" | "SECURITY" | "INFO" | "MESSAGE";
 export type NotificationIconKey = "money" | "check" | "calendar" | "alert" | "message" | "store" | "star" | "megaphone" | "settings" | "search" | "bell";
 type Role = "ADMIN" | "TENANT" | "CUSTOMER";
@@ -39,10 +41,10 @@ const T: Record<string, TypeInfo> = {
   RESERVATION_EXPIRING: { label: "Reservation expiring", group: "ACTION", icon: "alert", tone: "text-orange-500", route: { ADMIN: "/admindashboard/bookings?tab=reservation", DEFAULT: "/available-spaces" } },
   RESERVATION_UPDATE: { label: "Reservation", group: "ACTION", icon: "calendar", tone: "text-emerald-500", route: { DEFAULT: "/available-spaces" } },
   EVENT_INQUIRY_UPDATE: { label: "Event inquiry", group: "ACTION", icon: "calendar", tone: "text-blue-500", route: { DEFAULT: "/" } },
-  ORDER_UPDATE: { label: "Shop order", group: "ACTION", icon: "store", tone: "text-blue-500", route: { TENANT: "/tenantdashboard/orders", DEFAULT: "/account" } },
+  ORDER_UPDATE: { label: "Shop order", group: "ACTION", icon: "store", tone: "text-blue-500", route: { TENANT: "/tenantdashboard/orders", DEFAULT: "/account/orders" } },
   STAFF_INVITATION: { label: "Staff invitation", group: "ACTION", icon: "store", tone: "text-blue-500", route: { TENANT: "/tenantdashboard/staff", DEFAULT: "/account" } },
   MERCHANT_APPLICATION_UPDATE: { label: "Application", group: "ACTION", icon: "store", tone: "text-blue-500", route: { TENANT: "/tenantdashboard", DEFAULT: "/" } },
-  LOST_AND_FOUND_REPORT: { label: "Lost & found", group: "ACTION", icon: "search", tone: "text-sky-500", route: { DEFAULT: "/admindashboard/public-view-cms" } },
+  LOST_AND_FOUND_REPORT: { label: "Lost & found", group: "ACTION", icon: "search", tone: "text-sky-500", route: { DEFAULT: "/admindashboard/public-view-cms?section=lostfound" } },
   COMPLAINT_ACTIVITY: { label: "Complaint", group: "ACTION", icon: "alert", tone: "text-orange-500", route: { ADMIN: "/admindashboard/complaints", DEFAULT: "/tenantdashboard/complaints" } },
   COMPLAINT_UPDATE: { label: "Complaint", group: "ACTION", icon: "alert", tone: "text-orange-500", route: { ADMIN: "/admindashboard/complaints", DEFAULT: "/tenantdashboard/complaints" } },
   NEW_REVIEW: { label: "New review", group: "ACTION", icon: "star", tone: "text-amber-500", route: { ADMIN: "/admindashboard/user-management", TENANT: "/tenantdashboard/feedback-reviews", DEFAULT: "/tenant-directory" } },
@@ -83,11 +85,14 @@ export function roleHome(role?: string | null) {
   return r === "ADMIN" ? "/admindashboard" : r === "TENANT" ? "/tenantdashboard" : "/";
 }
 
+const isCustomer = (role?: string | null) => !!role && accountTypeOf(role) === "CUSTOMER";
+
 /** Where the notification settings live for each role. */
 export function notificationSettingsHref(role?: string | null) {
   const r = (role || "").toUpperCase();
   if (r === "ADMIN") return "/admindashboard/profile-settings?tab=notifications";
   if (r === "TENANT") return "/tenantdashboard/profile-settings?tab=notifications";
+  if (isCustomer(role)) return "/account/settings?tab=notifications";
   return "/profile?tab=notifications";
 }
 
@@ -95,5 +100,6 @@ export function notificationsPageHref(role?: string | null) {
   const r = (role || "").toUpperCase();
   if (r === "ADMIN") return "/admindashboard/notifications";
   if (r === "TENANT") return "/tenantdashboard/notifications";
+  if (isCustomer(role)) return "/account/notifications";
   return "/profile/notifications";
 }

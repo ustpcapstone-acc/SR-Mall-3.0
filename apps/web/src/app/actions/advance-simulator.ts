@@ -9,7 +9,7 @@ import { requireStaffAny } from "@/lib/action-guard";
 import { contractedUntil } from "@/lib/contracts";
 import { getLeaseSettings } from "@/lib/leasing-server";
 import { PAYMENT_STAFF } from "@/lib/payments-server";
-import { OPEN_BILL, isAdvanceBill, monthsCovered, sameDay } from "@/lib/rent-bills";
+import { OPEN_BILL, isAdvanceBill, isRentBill, monthsCovered, sameDay } from "@/lib/rent-bills";
 import type { SimAdvance, SimLease } from "@/lib/advance-simulator";
 import type { LeaseSettingsData } from "@/lib/leasing";
 
@@ -88,7 +88,7 @@ export async function getAdvanceSimulatorAction() {
                   periodEnd: open.periodEnd!.toISOString(),
                 }
               : null,
-            hasOpenBill: l.invoices.some((b) => OPEN_BILL.includes(b.status)),
+            hasOpenBill: l.invoices.some((b) => OPEN_BILL.includes(b.status) && isRentBill(b)),
             advances,
           };
         })

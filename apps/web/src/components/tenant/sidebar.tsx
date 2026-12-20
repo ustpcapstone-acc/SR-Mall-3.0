@@ -7,6 +7,7 @@ import {
   Presentation,
   MessageSquare,
   Receipt,
+  ScrollText,
   Star,
   ClipboardList,
   ShoppingBag,
@@ -53,6 +54,7 @@ const spaceItems: NavItem[] = [
   { href: "/tenantdashboard/feedback-reviews", label: "Reviews", icon: Star, mobileLabel: "Reviews" },
   { href: "/tenantdashboard/complaints", label: "Complaints", icon: ClipboardList, mobileLabel: "Complaints" },
   { href: "/tenantdashboard/staff", label: "Staff", icon: Users, mobileLabel: "Staff" },
+  { href: "/tenantdashboard/activity-log", label: "Activity Log", icon: ScrollText, mobileLabel: "Activity Log" },
 ];
 
 /** Open before the mall office verifies the account; the rest is locked. */

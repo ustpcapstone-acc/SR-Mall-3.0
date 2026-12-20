@@ -128,7 +128,7 @@ function ItemList({
   );
 }
 
-/** Values that are edited in General Settings, shown here so nothing is typed twice. */
+/** Values that are edited in Contact and hours or Location and map, shown here so nothing is typed twice. */
 function FromGeneral({ rows, onEdit }: { rows: [string, string][]; onEdit: () => void }) {
   return (
     <div className="space-y-3">
@@ -141,7 +141,7 @@ function FromGeneral({ rows, onEdit }: { rows: [string, string][]; onEdit: () =>
         ))}
       </dl>
       <Button variant="secondary" size="sm" onClick={onEdit}>
-        Edit in General Settings
+        Edit in Contact and hours
       </Button>
     </div>
   );

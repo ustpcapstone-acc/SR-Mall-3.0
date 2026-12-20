@@ -10,7 +10,7 @@ import { prisma } from "@srmall/database";
 import { AccessDenied } from "@/lib/auth-server";
 import { graceEndDate, invoiceStatus, renewalStage, type EInvoiceStatus, type RenewalStage, type ReportStatus, reportStatus } from "@/lib/leasing";
 import { getLeaseSettings } from "@/lib/leasing-server";
-import { OPEN_BILL, advanceBlocker, isAdvanceBill } from "@/lib/rent-bills";
+import { OPEN_BILL, advanceBlocker, isAdvanceBill, isRentBill } from "@/lib/rent-bills";
 import { contractedUntil } from "@/lib/contracts";
 import { officeNote } from "@/lib/payments";
 import {
@@ -170,6 +170,19 @@ export type BillToPay = {
   advance: boolean;
 };
 
+/** One rented space, for paying its rent ahead. */
+export type RentSpace = {
+  leaseId: string;
+  unitId: string;
+  shopName: string;
+  monthlyRent: number;
+  paidThrough: string;
+  contractEnd: string | null;
+  stage: RenewalStage;
+  /** Why rent can't be paid ahead now; null when it can. */
+  advanceBlocker: string | null;
+};
+
 const PAGE_SIZE = 10;
 
 export async function getSpacePaymentsAction(query: {
@@ -184,7 +197,7 @@ export async function getSpacePaymentsAction(query: {
     if (tenant.staff && !tenant.staff.permissions.includes("payments")) throw new AccessDenied();
     const { lease } = await resolveWorkspace(tenant.id, tenant.staff?.leaseId);
     const spaces = await tenantSpaces(tenant.id);
-    const settings = lease ? await getLeaseSettings() : null;
+    const settings = await getLeaseSettings();
 
     const invoices = await prisma.invoice.findMany({
       where: {
@@ -219,12 +232,29 @@ export async function getSpacePaymentsAction(query: {
     const rows = lease ? visible.filter((r) => spaceOfBill(spaces, r)?.id === lease.id) : visible;
 
     const now = systemNow();
-    // Paying ahead stops where the contract ends.
-    const contractEnd = lease
-      ? contractedUntil(
-          await prisma.contract.findMany({ where: { leaseId: lease.id, cancelledAt: null }, select: { startDate: true, endDate: true } }),
-        )
-      : null;
+    // Every rented space can be paid from here; store staff only have their own.
+    const payable = tenant.staff ? spaces.filter((s) => s.id === lease?.id) : spaces;
+    const [contracts, nameOf] = await Promise.all([
+      prisma.contract.findMany({
+        where: { leaseId: { in: payable.map((s) => s.id) }, cancelledAt: null },
+        select: { leaseId: true, startDate: true, endDate: true },
+      }),
+      shopNames(tenant.id),
+    ]);
+    const rentSpaces: RentSpace[] = payable.map((s) => {
+      const contractEnd = contractedUntil(contracts.filter((c) => c.leaseId === s.id));
+      const openRent = invoices.some((r) => r.leaseId === s.id && isRentBill(r) && OPEN_BILL.includes(r.status));
+      return {
+        leaseId: s.id,
+        unitId: s.unitId,
+        shopName: nameOf(s.shopId),
+        monthlyRent: s.monthlyRent,
+        paidThrough: s.endDate.toISOString(),
+        contractEnd: contractEnd?.toISOString() ?? null,
+        stage: renewalStage(s.endDate, settings, now),
+        advanceBlocker: advanceBlocker({ ...s, status: "ACTIVE", contractEnd }, openRent, settings, now),
+      };
+    });
     const describe = (r: (typeof invoices)[number]) => r.description || `Rent, ${r.month}`;
     const all: PaymentRow[] = rows.map((r) => ({
       id: r.id,
@@ -281,14 +311,11 @@ export async function getSpacePaymentsAction(query: {
       data: {
         /** The space being viewed; null on Home or with no current lease. */
         space:
-          lease && settings
+          lease
             ? {
                 leaseId: lease.id,
                 unitId: lease.unitId,
-                /** Why rent can't be paid ahead now; null when it can. A current space is an active lease. */
-                advanceBlocker: advanceBlocker({ ...lease, status: "ACTIVE", contractEnd }, rows.some((r) => OPEN_BILL.includes(r.status)), settings, now),
                 monthlyRent: lease.monthlyRent,
-                contractEnd: contractEnd?.toISOString() ?? null,
                 startDate: lease.startDate.toISOString(),
                 paidThrough: lease.endDate.toISOString(),
                 graceEnds: graceEndDate(lease.endDate, settings).toISOString(),
@@ -296,10 +323,12 @@ export async function getSpacePaymentsAction(query: {
                 totalPaid: paid.reduce((sum, r) => sum + r.amount, 0),
               }
             : null,
+        /** Every space this account can pay rent for. */
+        rentSpaces,
         bills,
         rows: query?.all ? all : filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
         /** Named only for the report. */
-        shopName: query?.all ? (await shopNames(tenant.id))(lease?.shopId ?? null) : "",
+        shopName: query?.all ? nameOf(lease?.shopId ?? null) : "",
         total: filtered.length,
         page,
         pages,

@@ -4,6 +4,7 @@
  * The shop's sale posts: what is running, waiting to start or over. Changes
  * stay on this page until the shop saves.
  */
+import { systemNow } from "@/lib/clock";
 import { useState } from "react";
 import { Button, Input, InputArea, cn } from "@cloudflare/kumo";
 import { ArrowCounterClockwise, Plus, Trash } from "@phosphor-icons/react";
@@ -74,7 +75,7 @@ export function SaleList({
       title: "",
       details: "",
       image_url: "",
-      date: new Date().toISOString(),
+      date: systemNow().toISOString(),
       starts_at: phToday(),
       ends_at: phToday(DEFAULT_SALE_DAYS),
     };

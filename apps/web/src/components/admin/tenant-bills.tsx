@@ -7,6 +7,7 @@ import { BillHistory } from "@/components/admin/bill-controls";
 import { ProofThumbnail } from "@/components/admin/proof-viewer";
 import { isOverdueBill, peso } from "@/lib/leasing";
 import { PAGE_SIZE } from "@/lib/paging";
+import { formatPHDate } from "@/lib/ph-date";
 import { filterBills, sortBills, type BillFilter } from "@/lib/payment-proof";
 import { isAdvanceBill } from "@/lib/rent-bills";
 import type { PaymentLogEntry } from "@/lib/payments";
@@ -20,6 +21,9 @@ export type TenantBill = {
   amount: number;
   status: string;
   dueDate: string | Date;
+  paidAt?: string | Date | null;
+  createdAt?: string | Date;
+  updatedAt?: string | Date;
   depositSlipUrl?: string | null;
   paymentMethod?: string | null;
   referenceNo?: string | null;
@@ -43,7 +47,7 @@ const statusOf = (bill: TenantBill) =>
   isOverdueBill(bill.status, bill.dueDate) ? STATUS.OVERDUE : (STATUS[bill.status] ?? STATUS.PENDING);
 
 /**
- * One tenant's bills: proofs to check come first, with the picture on the bill
+ * One tenant's bills, latest first, with the picture of a proof on the bill
  * and the actions each bill allows. History stays folded until asked for.
  */
 export function TenantBills({
@@ -96,7 +100,8 @@ export function TenantBills({
                     <div className="min-w-0">
                       <p className="text-sm font-medium text-kumo-default wrap-anywhere">{bill.invoiceNumber}</p>
                       <p className="text-sm text-kumo-subtle">
-                        {bill.month}, due {new Date(bill.dueDate).toLocaleDateString()}
+                        {bill.month}, due {formatPHDate(bill.dueDate)}
+                        {paid && (bill.paidAt || bill.updatedAt) ? `, paid ${formatPHDate((bill.paidAt || bill.updatedAt)!)}` : ""}
                       </p>
                       {isAdvanceBill(bill) && <p className="text-sm font-medium text-kumo-default wrap-anywhere">{bill.description}</p>}
                       {paid && (bill.paymentMethod || bill.referenceNo) && (

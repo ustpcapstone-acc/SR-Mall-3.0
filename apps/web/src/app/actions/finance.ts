@@ -1,5 +1,6 @@
 "use server";
 
+import { logSpace } from "@/lib/space-log-server";
 import { audited } from "@/lib/audit-server";
 import { billsInWorkspace } from "@/lib/workspace-server";
 import { requireStaffAny, requireStore, requireTenantRecord } from "@/lib/action-guard";
@@ -8,9 +9,9 @@ import { REASON_LIMITS, checkReceipt, toLogEntry, type PaymentAction, type Recei
 import { PROOF_FOLDER, QR_METHODS, RESEND_DAYS, isOwnUpload } from "@/lib/payment-proof";
 import { TERMS_ERROR } from "@/lib/terms";
 import { PAYMENT_STAFF, logPayment, staffActor } from "@/lib/payments-server";
-import { peso } from "@/lib/leasing";
+import { daysUntil, isOverdueBill, peso } from "@/lib/leasing";
 import { RentBillError, applyRentPayment, reverseRentPayment } from "@/lib/rent-bills-server";
-import { isAdvanceBill } from "@/lib/rent-bills";
+import { isAdvanceBill, rentLateWithoutBill } from "@/lib/rent-bills";
 import { formatPHDate } from "@/lib/ph-date";
 import { prisma } from "@srmall/database";
 import { safeUserSelect } from "@/lib/user-select";
@@ -78,6 +79,13 @@ export async function submitDepositSlip(
           include: { user: { select: { id: true, name: true, email: true } } },
         },
       },
+    });
+
+    await logSpace({
+      section: "STORE_PAYMENTS",
+      action: "SENT",
+      leaseId: owner?.leaseId,
+      summary: `Sent the payment proof for ${invoice.invoiceNumber}, ${peso(invoice.amount)}`,
     });
 
     // 💰 Tell every admin a proof of payment is waiting for verification.
@@ -505,6 +513,9 @@ export async function getTenantPaymentScheduleAction(userId: string) {
     // Rent and bills are those of the unit being viewed.
     const { bills, lease } = await billsInWorkspace(tenant.id, tenant.invoices || []);
     const invoices: any[] = bills;
+    const now = systemNow();
+    // Rent is owed from the lease's paid-through date, with or without a bill.
+    const rentLate = !!lease && rentLateWithoutBill(lease, invoices, now);
     const unit = lease?.unitId ?? tenant.unitId;
 
     const slot = unit
@@ -552,26 +563,33 @@ export async function getTenantPaymentScheduleAction(userId: string) {
     let paymentStatus: "Paid" | "Pending" | "Overdue" | "Reviewing";
     let invoiceNumber: string | null = null;
 
-    const now = systemNow();
+    const monthOf = (d: Date) => d.toLocaleString("en-US", { month: "long", year: "numeric", timeZone: "Asia/Manila" });
 
-    if (unpaidInvoices.length > 0) {
+    if (lease && rentLate && !(unpaidInvoices[0] && new Date(unpaidInvoices[0].dueDate) < lease.endDate)) {
+      nextPaymentDate = lease.endDate;
+      paymentMonth = monthOf(lease.endDate);
+      paymentAmount = baseRent;
+      paymentStatus = "Overdue";
+    } else if (unpaidInvoices.length > 0) {
       const nextInv = unpaidInvoices[0];
       nextPaymentDate = nextInv.dueDate;
       paymentMonth = nextInv.month;
       paymentAmount = nextInv.amount;
       invoiceNumber = nextInv.invoiceNumber;
 
-      const isPastDue = new Date(nextInv.dueDate).getTime() < now.getTime();
-      if (
-        nextInv.status === "OVERDUE" ||
-        (nextInv.status === "PENDING" && isPastDue)
-      ) {
+      if (isOverdueBill(nextInv.status, nextInv.dueDate, now)) {
         paymentStatus = "Overdue";
       } else if (nextInv.status === "REVIEWING") {
         paymentStatus = "Reviewing";
       } else {
         paymentStatus = "Pending";
       }
+    } else if (lease) {
+      const dueToday = daysUntil(lease.endDate, now) === 0;
+      nextPaymentDate = lease.endDate;
+      paymentMonth = monthOf(lease.endDate);
+      paymentStatus = dueToday ? "Pending" : "Paid";
+      paymentAmount = dueToday ? baseRent : lastPaidInvoice?.amount || baseRent;
     } else if (paidInvoices.length > 0) {
       paymentStatus = "Paid";
       paymentAmount = lastPaidInvoice.amount || baseRent;
@@ -614,7 +632,7 @@ export async function getTenantPaymentScheduleAction(userId: string) {
 
     const totalUnpaidBalance = unpaidInvoices.reduce(
       (sum: number, inv: any) => sum + inv.amount,
-      0,
+      rentLate ? baseRent : 0,
     );
 
     return {

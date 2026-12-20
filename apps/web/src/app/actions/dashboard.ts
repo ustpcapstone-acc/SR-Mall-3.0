@@ -2,7 +2,8 @@
 
 import { requireStaffAny } from "@/lib/action-guard";
 import { addDays, addMonths, daysUntil, isOverdueBill } from "@/lib/leasing";
-import { phDayStart, toPHDateInput } from "@/lib/ph-date";
+import { formatPHDate, phDayStart, toPHDateInput } from "@/lib/ph-date";
+import { OPEN_BILL, rentLateWithoutBill } from "@/lib/rent-bills";
 import { prisma } from "@srmall/database";
 import { systemNow } from "@/lib/clock";
 
@@ -362,6 +363,37 @@ export async function getAdminDashboardAction(adminUserId?: string) {
           logoUrl: inv.tenant?.logoUrl || null,
         });
       }
+    }
+    // Rent past its due date that nobody has billed yet is overdue too.
+    const activeLeases = await prisma.lease.findMany({
+      where: { status: "ACTIVE", endDate: { lt: now } },
+      select: {
+        id: true,
+        unitId: true,
+        tenantId: true,
+        endDate: true,
+        monthlyRent: true,
+        tenant: { select: { shopName: true, logoUrl: true } },
+        invoices: { where: { status: { in: OPEN_BILL } }, select: { leaseId: true, periodStart: true, periodEnd: true, status: true } },
+      },
+    });
+    for (const l of activeLeases) {
+      if (!rentLateWithoutBill(l, l.invoices, now)) continue;
+      outstanding += l.monthlyRent;
+      overdueAmount += l.monthlyRent;
+      overdueTenantIds.add(l.tenantId);
+      overdueInvoices.push({
+        id: `rent-${l.id}`,
+        invoiceNumber: "",
+        month: `rent due ${formatPHDate(l.endDate)}`,
+        amount: l.monthlyRent,
+        status: "NOT_BILLED",
+        dueDate: l.endDate.toISOString(),
+        daysLate: -daysUntil(l.endDate, now),
+        shopName: l.tenant.shopName || "Unknown tenant",
+        unitId: l.unitId,
+        logoUrl: l.tenant.logoUrl,
+      });
     }
     overdueInvoices.sort((a, b) => b.daysLate - a.daysLate || b.amount - a.amount);
 

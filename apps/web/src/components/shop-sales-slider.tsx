@@ -1,5 +1,6 @@
 "use client";
 
+import { systemNow } from "@/lib/clock";
 import { isVideoUrl, optimizedImage, optimizedVideo, videoPoster } from "@/lib/media";
 import React, { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -31,7 +32,7 @@ export const ShopSalesSlider = ({ shops }: { shops: any[] }) => {
         id: post.id,
         title: post.title,
         details: post.details || "",
-        date: new Date(post.date || new Date()).toLocaleDateString("en-US", {
+        date: new Date(post.date || systemNow()).toLocaleDateString("en-US", {
           month: "short",
           day: "numeric",
           year: "numeric",

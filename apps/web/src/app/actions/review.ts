@@ -1,5 +1,7 @@
 "use server";
 
+import { logSpace } from "@/lib/space-log-server";
+import { sqlNow, systemNow, systemTime } from "@/lib/clock";
 import { auditChanges, auditFacts } from "@/lib/audit";
 import { auditEntry, audited, recordAudit } from "@/lib/audit-server";
 import { formatPHDate } from "@/lib/ph-date";
@@ -27,7 +29,7 @@ function effectiveCommentStatus(user?: {
   if (status === "BANNED") return "BANNED";
   if (status === "MUTED" || status === "RESTRICTED") {
     const until = user?.commentRestrictedUntil;
-    if (!until || new Date(until) > new Date()) return "MUTED";
+    if (!until || new Date(until) > systemNow()) return "MUTED";
   }
   return "ACTIVE";
 }
@@ -110,7 +112,7 @@ async function moderateCommentLanguage(
   const offense = commentOffenseCount(currentStatus) + 1;
 
   if (offense >= 3) {
-    const mutedUntil = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const mutedUntil = new Date(systemTime() + 24 * 60 * 60 * 1000);
     await (prisma as any).user.update({
       where: { id: userId },
       data: {
@@ -524,8 +526,10 @@ export async function getMyReviewAction(userId: string, tenantId?: string) {
 /**
  * Public-facing: returns only non-spam, approved reviews
  */
-export async function getApprovedReviewsAction(tenantId?: string) {
+export async function getApprovedReviewsAction(tenantId?: string, page?: { skip: number; take: number }) {
   try {
+    const skip = Math.max(0, Math.trunc(Number(page?.skip)) || 0);
+    const take = Math.min(50, Math.max(1, Math.trunc(Number(page?.take)) || 50));
     // Reviews belong to one shop: split the public id into account and shop.
     const ref = tenantId ? await shopRef(tenantId) : null;
     if (ref) tenantId = ref.tenantId;
@@ -544,10 +548,11 @@ export async function getApprovedReviewsAction(tenantId?: string) {
             select: { name: true, role: true },
           },
         },
-        orderBy: { createdAt: "desc" },
-        take: 50,
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        skip,
+        take,
       }),
-      // The summary counts every published review, not only the 50 listed.
+      // The summary counts every published review, not only those listed.
       (prisma as any).review.groupBy({ by: ["rating"], where, _count: { _all: true } }),
     ]);
     /** How many gave 1, 2, 3, 4 and 5 stars. */
@@ -615,7 +620,7 @@ export async function getAdminReviewsAction(
             { commentStatus: "BANNED" },
             {
               commentStatus: { in: ["MUTED", "RESTRICTED"] },
-              OR: [{ commentRestrictedUntil: null }, { commentRestrictedUntil: { gt: new Date() } }],
+              OR: [{ commentRestrictedUntil: null }, { commentRestrictedUntil: { gt: systemNow() } }],
             },
           ],
         },
@@ -804,7 +809,7 @@ export async function setCommentStatusAction(
     const muteDays = days && days > 0 ? days : 7;
     const until =
       normalized === "MUTED"
-        ? new Date(Date.now() + muteDays * 24 * 60 * 60 * 1000)
+        ? new Date(systemTime() + muteDays * 24 * 60 * 60 * 1000)
         : null;
 
     const target = await prisma.user.findUniqueOrThrow({
@@ -960,10 +965,10 @@ export async function getTenantReviewsAction(
                 COUNT(*) FILTER (WHERE r."rating" = 3)::int AS r3,
                 COUNT(*) FILTER (WHERE r."rating" = 2)::int AS r2,
                 COUNT(*) FILTER (WHERE r."rating" = 1)::int AS r1,
-                COUNT(*) FILTER (WHERE r."createdAt" >= date_trunc('month', timezone('utc', now())))::int AS "thisMonth",
-                AVG(r."rating") FILTER (WHERE r."createdAt" >= timezone('utc', now()) - interval '30 days')::float AS "avg30",
-                AVG(r."rating") FILTER (WHERE r."createdAt" < timezone('utc', now()) - interval '30 days'
-                                          AND r."createdAt" >= timezone('utc', now()) - interval '60 days')::float AS "avgPrev30",
+                COUNT(*) FILTER (WHERE r."createdAt" >= date_trunc('month', timezone('utc', ${sqlNow()})))::int AS "thisMonth",
+                AVG(r."rating") FILTER (WHERE r."createdAt" >= timezone('utc', ${sqlNow()}) - interval '30 days')::float AS "avg30",
+                AVG(r."rating") FILTER (WHERE r."createdAt" < timezone('utc', ${sqlNow()}) - interval '30 days'
+                                          AND r."createdAt" >= timezone('utc', ${sqlNow()}) - interval '60 days')::float AS "avgPrev30",
                 COUNT(*) FILTER (WHERE COALESCE(TRIM(r."comment"), '') <> '')::int AS "withComment",
                 COUNT(*) FILTER (WHERE COALESCE(TRIM(r."comment"), '') <> '' AND r."reply" IS NOT NULL)::int AS "replied"
            FROM "Review" r WHERE ${base}`,
@@ -1068,6 +1073,14 @@ export async function replyToReviewAction(userId: string, reviewId: string, repl
       text ? new Date() : null,
     );
 
+    await logSpace({
+      section: "STORE_REVIEWS",
+      action: text ? (hadReply ? "CHANGED" : "SENT") : "DELETED",
+      summary: text ? (hadReply ? "Edited the reply to a customer review" : "Replied to a customer review") : "Removed the reply to a customer review",
+      changes: [{ field: "Reply", before: (before.get(reviewId)?.reply || "-").slice(0, 500), after: (text || "-").slice(0, 500) }],
+      shop: { tenantId: owned.tenant.id, shopId: owned.review.shopId ?? null },
+    });
+
     // First reply → let the customer know the shop answered.
     if (text && !hadReply && owned.review.userId !== userId) {
       const { notify } = await import("@/lib/notify");
@@ -1104,6 +1117,14 @@ export async function reportReviewAction(userId: string, reviewId: string, reaso
       new Date(),
       text,
     );
+
+    await logSpace({
+      section: "STORE_REVIEWS",
+      action: "SENT",
+      summary: "Reported a customer review to the mall office",
+      reason: text,
+      shop: { tenantId: owned.tenant.id, shopId: owned.review.shopId ?? null },
+    });
 
     const { notify } = await import("@/lib/notify");
     await notify("REVIEW_REPORTED", {

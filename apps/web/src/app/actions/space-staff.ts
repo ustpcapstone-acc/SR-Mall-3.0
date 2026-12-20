@@ -8,12 +8,14 @@
  * A new email gets a new staff account. A customer's email gets an invitation:
  * their account changes only when they accept it, and stays theirs.
  */
+import { auditChanges } from "@/lib/audit";
+import { logSpace } from "@/lib/space-log-server";
 import bcrypt from "bcryptjs";
 import { after } from "next/server";
 import { prisma } from "@srmall/database";
 import { AccessDenied, forgetAccount } from "@/lib/auth-server";
 import { checkAccount } from "@/lib/tenant-onboarding";
-import { DEFAULT_SPACE_ROLES, isSpacePermission } from "@/lib/tenant-permissions";
+import { DEFAULT_SPACE_ROLES, SPACE_SECTIONS, isSpacePermission } from "@/lib/tenant-permissions";
 import { requireTenantOwner, resolveWorkspace } from "@/lib/workspace-server";
 import { INVITE_DAYS, cleanEmail, inviteProblem } from "@/lib/account-roles";
 import {
@@ -147,8 +149,10 @@ export async function saveSpaceRoleAction(input: { id?: string; name: string; pe
       await prisma.spaceRole.update({ where: { id: role.id }, data: { name, permissions } });
       const staff = await prisma.spaceStaff.findMany({ where: { roleId: role.id }, select: { userId: true } });
       staff.forEach((m) => forgetAccount(m.userId));
+      await logSpace({ section: "STORE_STAFF", action: "CHANGED", leaseId: lease.id, summary: `Edited the staff role ${name}`, changes: auditChanges([["Name", role.name, name], ["Can open", sections(role.permissions), sections(permissions)]]) });
     } else {
       await prisma.spaceRole.create({ data: { leaseId: lease.id, name, permissions } });
+      await logSpace({ section: "STORE_STAFF", action: "CREATED", leaseId: lease.id, summary: `Added the staff role ${name}`, changes: auditChanges([["Can open", "", sections(permissions)]]) });
     }
     return { success: true as const };
   } catch (e) {
@@ -170,6 +174,7 @@ export async function deleteSpaceRoleAction(id: string) {
       return { success: false as const, error: "Cancel the invitations waiting for this role first." };
     }
     await prisma.spaceRole.delete({ where: { id: role.id } });
+    await logSpace({ section: "STORE_STAFF", action: "DELETED", leaseId: lease.id, summary: `Deleted the staff role ${role.name}` });
     return { success: true as const };
   } catch (e) {
     return failure(e, "Couldn't delete the role.");
@@ -182,8 +187,13 @@ async function roleInSpace(roleId: string, leaseId: string) {
   return role.id;
 }
 
+const memberName = (m: { user: { name: string | null; email: string } }) => m.user.name || m.user.email;
+const sections = (keys: string[]) => SPACE_SECTIONS.filter((s) => keys.includes(s.key)).map((s) => s.label);
+
 async function staffInSpace(staffId: string, leaseId: string) {
-  const member = await prisma.spaceStaff.findFirst({ where: { id: String(staffId), leaseId }, select: { id: true, userId: true } });
+  const member = await prisma.spaceStaff.findFirst({ where: { id: String(staffId), leaseId },
+    select: { id: true, userId: true, role: { select: { name: true } }, user: { select: { name: true, email: true } } },
+  });
   if (!member) throw new UserError("Staff member not found.");
   return member;
 }
@@ -267,6 +277,7 @@ export async function createSpaceStaffAction(input: {
         const name = found.name || email;
         after(() => sendInvite({ userId: found.id, email: found.email, name }, invite.shopName || "A store", invite.unitId, invite.roleName));
       }
+      await logSpace({ section: "STORE_STAFF", action: "SENT", leaseId: lease.id, summary: `Invited ${found.name || email} (${email}) to the staff` });
       return { success: true, invited: true, name: found.name || email };
     }
 
@@ -279,6 +290,7 @@ export async function createSpaceStaffAction(input: {
       const user = await tx.user.create({ data: { email, name, password: hash, role: "TENANT_STAFF" }, select: { id: true } });
       await tx.spaceStaff.create({ data: { userId: user.id, tenantId: tenant.id, leaseId: lease.id, roleId } });
     });
+    await logSpace({ section: "STORE_STAFF", action: "CREATED", leaseId: lease.id, summary: `Added ${name} (${email}) to the staff` });
     return { success: true, invited: false, name };
   } catch (e) {
     return failure(e, "Couldn't add the staff member.");
@@ -289,6 +301,7 @@ export async function cancelStaffInvitationAction(id: string) {
   try {
     const { lease } = await ownerSpace();
     const done = await closeInvitation(String(id), "CANCELLED", { leaseId: lease.id });
+    if (done) await logSpace({ section: "STORE_STAFF", action: "CANCELLED", leaseId: lease.id, summary: "Cancelled a staff invitation" });
     return done ? { success: true as const } : { success: false as const, error: "This invitation was already answered." };
   } catch (e) {
     return failure(e, "Couldn't cancel the invitation.");
@@ -301,6 +314,8 @@ export async function setSpaceStaffRoleAction(staffId: string, roleId: string) {
     const member = await staffInSpace(staffId, lease.id);
     await prisma.spaceStaff.update({ where: { id: member.id }, data: { roleId: await roleInSpace(roleId, lease.id) } });
     forgetAccount(member.userId);
+    const now = await prisma.spaceRole.findUnique({ where: { id: String(roleId) }, select: { name: true } });
+    await logSpace({ section: "STORE_STAFF", action: "CHANGED", leaseId: lease.id, summary: `Changed the role of ${memberName(member)}`, changes: auditChanges([["Role", member.role.name, now?.name]]) });
     return { success: true as const };
   } catch (e) {
     return failure(e, "Couldn't change the role.");
@@ -317,6 +332,7 @@ export async function setSpaceStaffActiveAction(staffId: string, active: boolean
     }
     await prisma.spaceStaff.update({ where: { id: member.id }, data: { isActive: !!active } });
     forgetAccount(member.userId);
+    await logSpace({ section: "STORE_STAFF", action: active ? "UNBLOCKED" : "BLOCKED", leaseId: lease.id, summary: `Turned ${active ? "on" : "off"} the staff account of ${memberName(member)}` });
     return { success: true as const };
   } catch (e) {
     return failure(e, "Couldn't update the staff member.");
@@ -337,6 +353,7 @@ export async function resetSpaceStaffPasswordAction(staffId: string, password: s
       where: { id: member.userId, role: "TENANT_STAFF" },
       data: { password: await bcrypt.hash(String(password), 10) },
     });
+    await logSpace({ section: "STORE_STAFF", action: "CHANGED", leaseId: lease.id, summary: `Reset the password of ${memberName(member)}` });
     return { success: true as const };
   } catch (e) {
     return failure(e, "Couldn't reset the password.");
@@ -358,6 +375,7 @@ export async function removeSpaceStaffAction(staffId: string) {
       if (!gone.count) await prisma.spaceStaff.deleteMany({ where: { id: member.id } });
     }
     forgetAccount(member.userId);
+    await logSpace({ section: "STORE_STAFF", action: "DELETED", leaseId: lease.id, summary: `Removed ${memberName(member)} from the staff` });
     return { success: true as const, keptAccount: own };
   } catch (e) {
     return failure(e, "Couldn't remove the staff member.");

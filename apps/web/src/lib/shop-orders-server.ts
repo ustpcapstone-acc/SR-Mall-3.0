@@ -2,6 +2,7 @@
  * Server only: the database steps behind shop orders. Nothing here checks who
  * is asking, so callers must do that first.
  */
+import { systemNow } from "@/lib/clock";
 import { randomBytes } from "crypto";
 import { prisma, type Prisma } from "@srmall/database";
 import { notify } from "@/lib/notify";
@@ -13,7 +14,7 @@ type Tx = Prisma.TransactionClient;
 /** A rule the shop or the shopper broke, worded for them. */
 export class OrderError extends Error {}
 
-export function orderNumber(now = new Date()) {
+export function orderNumber(now = systemNow()) {
   const ymd = new Date(now.getTime() + 8 * 3600_000).toISOString().slice(2, 10).replace(/-/g, "");
   return `ORD-${ymd}-${randomBytes(3).toString("hex").toUpperCase()}`;
 }
@@ -38,7 +39,7 @@ export async function readPaymentSettings(tenantId: string, db: Pick<Tx, "shopPa
 }
 
 export async function logOrder(tx: Tx, orderId: string, action: string, actor: { id: string | null; name: string | null }, note?: string | null) {
-  await tx.shopOrderLog.create({ data: { orderId, action, actorId: actor.id, actorName: actor.name, note: note?.slice(0, 500) ?? null } });
+  await tx.shopOrderLog.create({ data: { orderId, action, actorId: actor.id, actorName: actor.name, note: note?.slice(0, 500) ?? null, createdAt: systemNow() } });
 }
 
 /**
@@ -69,7 +70,7 @@ export async function adjustStock(
 }
 
 /** Unpaid orders past their time become Expired. Run before orders are read or made. */
-export async function expireOrders(now = new Date()) {
+export async function expireOrders(now = systemNow()) {
   await remindPickups(now).catch((e) => console.error("[SHOP_ORDER] reminder", e));
   const gone = await prisma.shopOrder.findMany({ where: { status: "AWAITING_PAYMENT", expiresAt: { lt: now } }, select: { id: true } });
   if (!gone.length) return 0;
@@ -80,7 +81,7 @@ export async function expireOrders(now = new Date()) {
     });
     if (done.count) {
       await tx.shopOrderLog.createMany({
-        data: gone.map((g) => ({ orderId: g.id, action: "EXPIRED", note: "No receipt was sent in time." })),
+        data: gone.map((g) => ({ orderId: g.id, action: "EXPIRED", note: "No receipt was sent in time.", createdAt: now })),
       });
     }
   });
@@ -91,7 +92,7 @@ export async function expireOrders(now = new Date()) {
  * On the pickup date, tell the shopper and the shop once. There is no scheduled
  * job: this runs whenever orders are read or made.
  */
-export async function remindPickups(now = new Date()) {
+export async function remindPickups(now = systemNow()) {
   const due = await prisma.shopOrder.findMany({
     where: { status: { in: ["RESERVED", "PAID"] }, pickupDate: todayPH(now.getTime()), pickupReminderAt: null },
     take: 20,
@@ -122,4 +123,4 @@ export const tellShop = (ownerUserId: string, title: string, message: string) =>
   notify("ORDER_UPDATE", { recipients: [ownerUserId], title, message, link: "/tenantdashboard/orders", email: false });
 
 export const tellShopper = (userId: string, title: string, message: string) =>
-  notify("ORDER_UPDATE", { recipients: [userId], title, message, link: "/account", email: false });
+  notify("ORDER_UPDATE", { recipients: [userId], title, message, link: "/account/orders", email: false });

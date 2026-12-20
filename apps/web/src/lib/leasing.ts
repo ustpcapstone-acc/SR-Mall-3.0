@@ -35,8 +35,8 @@ export const STAGE_LABEL: Record<RenewalStage, string> = {
   ACTIVE: "Active",
   UPCOMING: "Upcoming",
   DUE: "Due today",
-  GRACE: "Grace period",
-  OVERDUE: "Overdue",
+  GRACE: "Overdue, in grace period",
+  OVERDUE: "Overdue, grace period ended",
 };
 
 const DAY = 24 * 60 * 60 * 1000;

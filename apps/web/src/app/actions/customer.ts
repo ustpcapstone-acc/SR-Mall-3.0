@@ -5,6 +5,8 @@
  * tenants, recent chats and the customer's own activity. Read from the
  * signed-in session only.
  */
+import { systemNow } from "@/lib/clock";
+import { syncClock } from "@/lib/clock-server";
 import { prisma } from "@srmall/database";
 import { currentAccount } from "@/lib/auth-server";
 import { getMyChatListAction, type MyChatRow } from "@/app/actions/chat-queries";
@@ -50,6 +52,8 @@ export type CustomerDashboard = {
     fromSaved: boolean;
   }[];
   chats: MyChatRow[];
+  /** Orders waiting for the shopper's payment or a new receipt. */
+  ordersToPay: number;
   reviews: { id: string; shopId: string | null; shopName: string; rating: number; comment: string | null; date: string; status: "Published" | "Waiting for approval" | "Hidden" }[];
   reports: { id: string; type: string; title: string; status: string; date: string }[];
 };
@@ -59,9 +63,10 @@ export async function getCustomerDashboardAction(): Promise<{ success: true; dat
     const account = await currentAccount();
     if (!account || account.type !== "CUSTOMER") return { success: false, error: "Please sign in to see your account." };
     const userId = account.id;
-    const now = new Date();
+    await syncClock();
+    const now = systemNow();
 
-    const [user, bookings, favorites, promos, chats, reviews, reports] = await Promise.all([
+    const [user, bookings, favorites, promos, chats, reviews, reports, ordersToPay] = await Promise.all([
       prisma.user.findUnique({
         where: { id: userId },
         select: { name: true, email: true, tenant: { select: { status: true, shopName: true } } },
@@ -69,7 +74,7 @@ export async function getCustomerDashboardAction(): Promise<{ success: true; dat
       prisma.eventInquiry.findMany({
         where: { userId },
         orderBy: { eventDate: "desc" },
-        take: 20,
+        take: 50,
         select: { id: true, eventName: true, eventType: true, eventDate: true, eventTime: true, status: true },
       }),
       prisma.favorite.findMany({
@@ -95,7 +100,7 @@ export async function getCustomerDashboardAction(): Promise<{ success: true; dat
       prisma.review.findMany({
         where: { userId },
         orderBy: { createdAt: "desc" },
-        take: 10,
+        take: 50,
         select: {
           id: true,
           rating: true,
@@ -109,8 +114,11 @@ export async function getCustomerDashboardAction(): Promise<{ success: true; dat
       prisma.lostAndFoundItem.findMany({
         where: { userId },
         orderBy: { createdAt: "desc" },
-        take: 10,
+        take: 50,
         select: { id: true, type: true, title: true, status: true, createdAt: true },
+      }),
+      prisma.shopOrder.count({
+        where: { customerId: userId, OR: [{ status: "REJECTED" }, { status: "AWAITING_PAYMENT", expiresAt: { gt: now } }] },
       }),
     ]);
 
@@ -159,7 +167,8 @@ export async function getCustomerDashboardAction(): Promise<{ success: true; dat
           }))
           .sort((a, b) => Number(b.fromSaved) - Number(a.fromSaved))
           .slice(0, 9),
-        chats: chats.slice(0, 6),
+        chats: chats.slice(0, 50),
+        ordersToPay,
         reviews: reviews.map((r) => ({
           id: r.id,
           shopId: r.tenant?.id ?? null,

@@ -6,6 +6,7 @@
  * tenant Home (to get verified), the Documents page, and the Become a Tenant
  * page for a customer whose application is waiting.
  */
+import { systemNow } from "@/lib/clock";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Banner, Button, Dialog, Input, Loader, cn } from "@cloudflare/kumo";
 import { ArrowSquareOut, FileText, UploadSimple } from "@phosphor-icons/react";
@@ -189,7 +190,7 @@ function UploadForm({ doc, onDone }: { doc: MyDocument; onDone: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const isPermit = doc.type === "BUSINESS_PERMIT";
-  const today = toPHDateInput(new Date());
+  const today = toPHDateInput(systemNow());
 
   const pick = (f: File | null) => {
     setError(null);

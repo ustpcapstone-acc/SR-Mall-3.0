@@ -1,5 +1,6 @@
 "use client";
 
+import { systemNow } from "@/lib/clock";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button, Loader, Select, Table, cn } from "@cloudflare/kumo";
@@ -70,7 +71,7 @@ function exportCsv(rows: TenantHistoryRow[], floorLabel: (id?: string | null) =>
   const blob = new Blob(["﻿" + [head.map(esc).join(","), ...lines].join("\n")], { type: "text/csv;charset=utf-8" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = `tenant-history-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.download = `tenant-history-${systemNow().toISOString().slice(0, 10)}.csv`;
   a.click();
   URL.revokeObjectURL(a.href);
 }

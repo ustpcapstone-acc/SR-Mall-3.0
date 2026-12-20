@@ -1,3 +1,4 @@
+import { systemNow } from "@/lib/clock";
 import { formatPHDate } from "@/lib/ph-date";
 import type { ReportStatus } from "@/lib/leasing";
 import { NO_METHOD, sumAmounts, totalsByMethod, type CollectionReport } from "@/lib/collections";
@@ -39,7 +40,7 @@ export const generateTenantReceiptPDF = async (
   const { default: autoTable } = await import("jspdf-autotable");
 
   const doc = new jsPDF();
-  const timestamp = new Date().toLocaleString();
+  const timestamp = systemNow().toLocaleString();
 
   try {
     const logoBase64 = await getBase64ImageFromURL(LOGO_URL);
@@ -163,7 +164,7 @@ export const generateTenantPDF = async (report: TenantReport) => {
   doc.text(`Period: ${names.period}`, 14, 45);
   doc.text("Paid bills are counted on the date paid, unpaid bills on their due date. Cancelled bills are left out.", 14, 50);
   doc.text("Unit, monthly rent and paid through date are as of today. Confidential.", 14, 55);
-  doc.text(`Generated on: ${formatPHDate(new Date())}`, 283, 45, { align: "right" });
+  doc.text(`Generated on: ${formatPHDate(systemNow())}`, 283, 45, { align: "right" });
 
   const totals = reportTotals(report);
   const boxes: [string, string, string][] = [
@@ -332,7 +333,7 @@ export const generateVoucherPDF = async (data: {
   const { jsPDF } = await import("jspdf");
 
   const doc = new jsPDF();
-  const timestamp = new Date().toLocaleString();
+  const timestamp = systemNow().toLocaleString();
 
   // Header Background
   doc.setFillColor(190, 30, 45); // #BE1E2D
@@ -516,7 +517,7 @@ export const generatePaymentHistoryPDF = async (
   doc.text(`Shop: ${shop.shopName}`, 14, 45);
   doc.text(`Unit: ${shop.units}`, 14, 50);
   if (shop.ownerName) doc.text(`Owner: ${shop.ownerName}`, 14, 55);
-  doc.text(`Generated on: ${formatPHDate(new Date())}`, 283, 45, { align: "right" });
+  doc.text(`Generated on: ${formatPHDate(systemNow())}`, 283, 45, { align: "right" });
 
   // Totals. Voided invoices are listed but not counted.
   const sum = (list: PaymentReportRow[]) => list.reduce((total, r) => total + r.amount, 0);
@@ -578,7 +579,7 @@ export const generatePaymentHistoryPDF = async (
   }
 
   const slug = shop.shopName.replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "") || "Shop";
-  doc.save(`SR-Payment-History-${slug}-${new Date().toISOString().slice(0, 10)}.pdf`);
+  doc.save(`SR-Payment-History-${slug}-${systemNow().toISOString().slice(0, 10)}.pdf`);
 };
 
 /** Money received on one day, with totals by method and places to sign. */
@@ -611,7 +612,7 @@ export const generatePeriodReportPDF = async (report: PeriodReport) => {
   doc.setFontSize(10);
   doc.setFont("helvetica", "normal");
   doc.text(`Rent and bills due ${periodLabel(report)}`, 14, 45);
-  doc.text(`Generated on: ${formatPHDate(new Date())}`, 283, 45, { align: "right" });
+  doc.text(`Generated on: ${formatPHDate(systemNow())}`, 283, 45, { align: "right" });
 
   const head = { fillColor: [190, 30, 45] as [number, number, number], textColor: [255, 255, 255] as [number, number, number], fontStyle: "bold" as const };
   const t = periodTotals(report.rows);
@@ -702,7 +703,7 @@ export const generateCollectionReportPDF = async (report: CollectionReport) => {
   doc.setFontSize(10);
   doc.setFont("helvetica", "normal");
   doc.text(`Money received on ${formatPHDate(phDayStart(report.date))}`, 14, 45);
-  doc.text(`Generated on: ${formatPHDate(new Date())}`, 283, 45, { align: "right" });
+  doc.text(`Generated on: ${formatPHDate(systemNow())}`, 283, 45, { align: "right" });
 
   const head = { fillColor: [190, 30, 45] as [number, number, number], textColor: [255, 255, 255] as [number, number, number], fontStyle: "bold" as const };
   autoTable(doc, {

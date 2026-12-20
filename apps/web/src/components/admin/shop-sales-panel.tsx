@@ -1,5 +1,6 @@
 "use client";
 
+import { systemNow } from "@/lib/clock";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button, Loader, cn } from "@cloudflare/kumo";
@@ -76,7 +77,7 @@ export function ShopSalesPanel() {
             <h3 className="text-base font-semibold text-kumo-default wrap-anywhere">{sale.title}</h3>
             <p className="text-sm text-kumo-subtle">{sale.shopName}</p>
             <p className="text-sm text-kumo-subtle">
-              Posted {formatSaleDate(new Date(sale.date || new Date()))},{" "}
+              Posted {formatSaleDate(new Date(sale.date || systemNow()))},{" "}
               <span className={cn("font-medium", isSaleActive(sale) ? "text-kumo-success" : "text-kumo-warning")}>
                 {saleState(sale) === "SCHEDULED"
                   ? `starts ${formatSaleDate(saleStartsAt(sale))}`

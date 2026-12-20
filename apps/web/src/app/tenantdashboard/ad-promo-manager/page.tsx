@@ -1,5 +1,6 @@
 "use client";
 
+import { systemNow } from "@/lib/clock";
 import React, { useState, useEffect } from "react";
 import { toast } from "sonner";
 import { Button, Input, InputArea, Loader, cn } from "@cloudflare/kumo";
@@ -219,7 +220,7 @@ export default function AdPromoManager() {
   };
 
   // What each campaign is doing right now.
-  const now = new Date();
+  const now = systemNow();
   const stateOf = (p: any) => {
     if (p.status === "PENDING") return { label: "Waiting for approval", tone: "text-kumo-warning" };
     if (p.status === "REJECTED") return { label: "Rejected", tone: "text-kumo-danger" };
@@ -367,7 +368,7 @@ export default function AdPromoManager() {
         <ChatConfirmModal
           title="Delete this promotion?"
           message={
-            deleteTarget.status === "APPROVED" && new Date(deleteTarget.endDate) >= new Date()
+            deleteTarget.status === "APPROVED" && new Date(deleteTarget.endDate) >= systemNow()
               ? `"${deleteTarget.title}" is live. Deleting it removes it from the mall website right away, along with its uploaded media. This can't be undone.`
               : `"${deleteTarget.title}" and its uploaded media will be removed from your campaign history. This can't be undone.`
           }

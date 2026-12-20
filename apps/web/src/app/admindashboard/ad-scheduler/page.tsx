@@ -1,5 +1,6 @@
 "use client";
 
+import { systemTime } from "@/lib/clock";
 import React, { useEffect, useRef, useState } from "react";
 import { Button, Input, InputArea, Loader, Select, cn } from "@cloudflare/kumo";
 import { CaretDown, CaretUp, PencilSimple, Plus, Trash, UploadSimple } from "@phosphor-icons/react";
@@ -30,7 +31,7 @@ type AdStatus = "DEFAULT" | "LIVE" | "SCHEDULED" | "EXPIRED";
 /** Where a banner stands right now (drives the badges and the counts). */
 function adStatus(ad: any): AdStatus {
   if (ad.isDefault) return "DEFAULT";
-  const now = Date.now();
+  const now = systemTime();
   if (new Date(ad.endDate).getTime() < now) return "EXPIRED";
   if (new Date(ad.startDate).getTime() > now) return "SCHEDULED";
   return "LIVE";
@@ -315,7 +316,7 @@ export default function AdScheduler() {
     const res = await updatePromoStatus(promo.id, "APPROVED");
     if (res.success) {
       showToast(
-        new Date(promo.startDate).getTime() > Date.now() ? "Promo approved. It goes live on its start date" : "Promo approved & live!",
+        new Date(promo.startDate).getTime() > systemTime() ? "Promo approved. It goes live on its start date" : "Promo approved & live!",
         "success",
       );
       fetchData();
@@ -481,7 +482,7 @@ export default function AdScheduler() {
 
   const liveBanners = mallAds.filter((a) => ["DEFAULT", "LIVE"].includes(adStatus(a))).length;
   const scheduledBanners = mallAds.filter((a) => adStatus(a) === "SCHEDULED").length;
-  const liveTenantPromos = livePromos.filter((p) => new Date(p.startDate).getTime() <= Date.now()).length;
+  const liveTenantPromos = livePromos.filter((p) => new Date(p.startDate).getTime() <= systemTime()).length;
   const promos = promoTab === "pending" ? shownPending : promoTab === "live" ? shownLive : shownHistory;
   const whenText = (ad: any, status: AdStatus) =>
     status === "DEFAULT"
@@ -588,8 +589,8 @@ export default function AdScheduler() {
           ) : (
             <ul className="divide-y divide-kumo-line">
               {promos.map((promo) => {
-                const ended = new Date(promo.endDate).getTime() < Date.now();
-                const scheduled = new Date(promo.startDate).getTime() > Date.now();
+                const ended = new Date(promo.endDate).getTime() < systemTime();
+                const scheduled = new Date(promo.startDate).getTime() > systemTime();
                 const state =
                   promoTab === "history"
                     ? promo.status === "REJECTED"

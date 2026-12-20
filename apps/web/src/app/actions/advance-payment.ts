@@ -1,5 +1,6 @@
 "use server";
 
+import { logSpace } from "@/lib/space-log-server";
 import { prisma } from "@srmall/database";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
@@ -11,9 +12,8 @@ import { getLeaseSettings, invoiceNumber } from "@/lib/leasing-server";
 import { notify } from "@/lib/notify";
 import { formatPHDate } from "@/lib/ph-date";
 import { PROOF_FOLDER, QR_METHODS, isOwnUpload } from "@/lib/payment-proof";
-import { OPEN_BILL, advanceBlocker, advanceDescription, advanceQuote, isAdvanceBill, sameDay } from "@/lib/rent-bills";
+import { OPEN_BILL, advanceBlocker, advanceDescription, advanceQuote, isAdvanceBill, isRentBill, sameDay } from "@/lib/rent-bills";
 import { TERMS_ERROR } from "@/lib/terms";
-import { spaceOfBill, tenantSpaces } from "@/lib/workspace-server";
 import { systemNow } from "@/lib/clock";
 
 type Result = { success: true } | { success: false; error: string };
@@ -74,7 +74,6 @@ export async function payAdvanceAction(form: AdvanceForm): Promise<Result> {
     const cloudName = process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME || process.env.CLOUDINARY_CLOUD_NAME;
     if (!isOwnUpload(form.url, form.storageKey, PROOF_FOLDER, cloudName)) return fail("Upload the picture of your proof again.");
     const settings = await getLeaseSettings();
-    const spaces = await tenantSpaces(lease.tenantId);
     const months = Number(form.months);
 
     const sent = await prisma.$transaction(async (tx) => {
@@ -97,10 +96,10 @@ export async function payAdvanceAction(form: AdvanceForm): Promise<Result> {
       // prepared again if this advance is cancelled.
       await tx.rentDraft.deleteMany({ where: { leaseId: lease.id, status: "PENDING", periodStart: current.endDate } });
       const open = await tx.invoice.findMany({
-        where: { tenantId: lease.tenantId, status: { in: OPEN_BILL } },
-        select: { leaseId: true, unitId: true },
+        where: { leaseId: lease.id, status: { in: OPEN_BILL } },
+        select: { leaseId: true, periodStart: true, periodEnd: true },
       });
-      const blocker = advanceBlocker(current, open.some((bill) => spaceOfBill(spaces, bill)?.id === lease.id), settings);
+      const blocker = advanceBlocker(current, open.some(isRentBill), settings);
       if (blocker) throw new AdvanceError(blocker);
       const quote = advanceQuote(current, months);
       if (!quote) throw new AdvanceError("Choose how many months to pay.");
@@ -136,6 +135,12 @@ export async function payAdvanceAction(form: AdvanceForm): Promise<Result> {
       return { invoice, unitId: current.unitId, shopName: current.tenant.shopName };
     });
 
+    await logSpace({
+      section: "STORE_PAYMENTS",
+      action: "SENT",
+      leaseId: lease.id,
+      summary: `Sent an advance payment for ${months} month${months === 1 ? "" : "s"}, ${sent.invoice.invoiceNumber}, ${peso(sent.invoice.amount)}`,
+    });
     after(() =>
       notify("DEPOSIT_SLIP_SUBMITTED", {
         title: "Advance payment proof to check",
@@ -182,7 +187,7 @@ export async function cancelAdvanceAction(invoiceId: string): Promise<Result> {
     await prisma.$transaction(async (tx) => {
       const done = await tx.invoice.updateMany({ where: { id: bill.id, status: { in: CANCELLABLE } }, data: { status: "VOID" } });
       if (!done.count) throw new AdvanceError("This bill just changed. Reload the page and check it again.");
-      // Payment history only: the audit log is for staff actions.
+      // Payment history and the space's activity log: the audit log is for mall staff.
       await tx.paymentLog.create({
         data: {
           invoiceId: bill.id,
@@ -196,6 +201,12 @@ export async function cancelAdvanceAction(invoiceId: string): Promise<Result> {
           actorName: user?.name || user?.email || null,
         },
       });
+    });
+    await logSpace({
+      section: "STORE_PAYMENTS",
+      action: "CANCELLED",
+      leaseId: bill.leaseId,
+      summary: `Cancelled the advance payment ${bill.invoiceNumber}, ${peso(bill.amount)}`,
     });
     refresh();
     return { success: true };

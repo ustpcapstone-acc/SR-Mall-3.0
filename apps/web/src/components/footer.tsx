@@ -1,5 +1,6 @@
 "use client";
 
+import { systemNow } from "@/lib/clock";
 import { optimizedImage } from "@/lib/media";
 import Link from "next/link";
 import { LEGAL_LINKS } from "@/lib/legal";
@@ -61,7 +62,7 @@ export const Footer = ({ config }: FooterProps = {}) => {
     { href: config?.footerWebsite, label: "Website", icon: Globe },
   ].filter((s): s is { href: string; label: string; icon: typeof Globe } => Boolean(s.href));
 
-  const year = new Date().getFullYear();
+  const year = systemNow().getFullYear();
   // Size the big name so it always fits on one line (capitals run wider).
   const caps = name === name.toUpperCase();
   const watermarkSize = `${Math.min(27, 189 / Math.max(name.length, 1)) * (caps ? 0.78 : 1)}vw`;

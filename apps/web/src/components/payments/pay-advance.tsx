@@ -13,15 +13,15 @@ type Space = { leaseId: string; unitId: string; monthlyRent: number; paidThrough
 
 const monthsText = (n: number) => `${n} month${n === 1 ? "" : "s"}`;
 
-/** Pay rent ahead online, offered only while no bill is waiting. */
-export function PayAdvanceButton({ space, onSent }: { space: Space; onSent: () => void }) {
+/** Pay one space's rent ahead online; disabled while something stands in the way. */
+export function PayAdvanceButton({ space, disabled, onSent }: { space: Space; disabled?: boolean; onSent: () => void }) {
   const [open, setOpen] = useState(false);
   // Rent that has reached its due date is no longer "in advance".
   const label = daysUntil(space.paidThrough) <= 0 ? "Pay rent online" : "Pay in advance";
 
   return (
     <>
-      <Button variant="primary" icon={<CalendarPlus />} onClick={() => setOpen(true)}>
+      <Button variant="primary" icon={<CalendarPlus />} disabled={disabled} aria-label={`${label}, Unit ${space.unitId}`} onClick={() => setOpen(true)} className="shrink-0 justify-center">
         {label}
       </Button>
       {open && (
@@ -83,7 +83,8 @@ function AdvanceDialog({ space, title, onClose, onSent }: { space: Space; title:
         </div>
         {space.contractEnd && choices.length < ADVANCE_MONTHS.length && (
           <p className="text-sm text-kumo-subtle">
-            Longer payments aren&apos;t offered: your contract covers up to {formatPHDate(addDays(space.contractEnd, -1))}.
+            Your contract covers up to {formatPHDate(addDays(space.contractEnd, -1))}. Past that day, rent can be paid one month at a
+            time until you have a new contract.
           </p>
         )}
       </fieldset>

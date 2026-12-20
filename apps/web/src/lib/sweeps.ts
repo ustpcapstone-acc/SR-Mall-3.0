@@ -1,7 +1,7 @@
 import { after } from "next/server";
 import { processExpiredReservationsAction } from "@/app/actions/space-slot";
 import { processExpiredEventBookingsAction } from "@/app/actions/inquiry";
-import { systemTime } from "@/lib/clock";
+import { syncClock } from "@/lib/clock-server";
 
 /**
  * Auto-rejection sweeps (expired reservations and event
@@ -26,13 +26,14 @@ export async function runAllSweeps() {
 }
 
 export function scheduleSweeps() {
-  if (sweeping || systemTime() - lastSweepAt < SWEEP_INTERVAL_MS) return;
+  if (sweeping || Date.now() - lastSweepAt < SWEEP_INTERVAL_MS) return;
   sweeping = true;
-  lastSweepAt = systemTime();
+  lastSweepAt = Date.now();
 
   after(async () => {
     try {
-      await runAllSweeps();
+      // On a demo date they run only with "Run today's jobs", like the cron.
+      if (!(await syncClock()).enabled) await runAllSweeps();
     } catch (err) {
       console.error("[SWEEPS] background sweep failed:", err);
     } finally {

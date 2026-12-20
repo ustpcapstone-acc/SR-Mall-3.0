@@ -6,6 +6,9 @@
  * Orders. This copies the rent advance payment: choose, pay, send proof, the
  * other side approves or rejects. Approving takes the pieces off the stock.
  */
+import { auditChanges, type AuditAction, type AuditChange } from "@/lib/audit";
+import { logSpace } from "@/lib/space-log-server";
+import { systemNow, systemTime } from "@/lib/clock";
 import { after } from "next/server";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@srmall/database";
@@ -169,7 +172,7 @@ async function orderable(shopId: string, productId: string) {
 
 /** An order the shopper can still work on for this product. */
 async function findOpenOrder(customerId: string, tenantId: string, shopId: string | null, productId: string) {
-  const since = new Date(Date.now() - RESEND_ORDER_DAYS * 86400000);
+  const since = new Date(systemTime() - RESEND_ORDER_DAYS * 86400000);
   return prisma.shopOrder.findFirst({
     where: {
       customerId,
@@ -262,7 +265,7 @@ export async function createOrderAction(form: {
             amountDue: amounts.amountDue,
             unitPrice,
             ...pickup,
-            expiresAt: new Date(Date.now() + ORDER_HOURS * 3600_000),
+            expiresAt: new Date(systemTime() + ORDER_HOURS * 3600_000),
           },
         });
         if (!updated.count) throw new OrderError("This order just changed. Close this and try again.");
@@ -273,6 +276,7 @@ export async function createOrderAction(form: {
       const made = await tx.shopOrder.create({
         data: {
           orderNumber: orderNumber(),
+          createdAt: systemNow(),
           tenantId: shop.tenantId,
           shopId: key,
           productId: form.productId,
@@ -286,7 +290,7 @@ export async function createOrderAction(form: {
           customerName: account.name || null,
           conversationId,
           ...pickup,
-          expiresAt: new Date(Date.now() + ORDER_HOURS * 3600_000),
+          expiresAt: new Date(systemTime() + ORDER_HOURS * 3600_000),
         },
       });
       await logOrder(tx, made.id, "CREATED", { id: account.id, name: account.name || null });
@@ -332,7 +336,7 @@ export async function submitOrderProofAction(
     await prisma.$transaction(async (tx) => {
       const sent = await tx.shopOrder.updateMany({
         where: { id: order.id, customerId: account.id, status: { in: ["AWAITING_PAYMENT", "REJECTED"] } },
-        data: { status: "CHECKING", proofUrl: proof.url, proofKey: proof.storageKey, referenceNo: reference, rejectReason: null, proofAt: new Date() },
+        data: { status: "CHECKING", proofUrl: proof.url, proofKey: proof.storageKey, referenceNo: reference, rejectReason: null, proofAt: systemNow() },
       });
       if (!sent.count) throw new OrderError("This order can't take a receipt now. It may have expired or been cancelled.");
       await logOrder(tx, order.id, "PROOF_SENT", { id: account.id, name: account.name || null });
@@ -383,7 +387,7 @@ export async function cancelMyOrderAction(orderId: string): Promise<{ success: t
     await prisma.$transaction(async (tx) => {
       const done = await tx.shopOrder.updateMany({
         where: { id: order.id, customerId: account.id, status: { in: ["AWAITING_PAYMENT", "REJECTED"] } },
-        data: { status: "CANCELLED", decidedAt: new Date() },
+        data: { status: "CANCELLED", decidedAt: systemNow() },
       });
       if (!done.count) throw new OrderError("This order can't be cancelled now. Ask the shop in the chat.");
       await logOrder(tx, order.id, "CANCELLED", { id: account.id, name: account.name || null }, "Cancelled by the shopper.");
@@ -401,7 +405,7 @@ export async function listMyOrdersAction(): Promise<{ success: true; data: Shopp
     // A restricted account can still see its orders and any refund owed to it.
     const account = await requireAccount();
     await expireOrders();
-    const rows = await prisma.shopOrder.findMany({ where: { customerId: account.id }, orderBy: { createdAt: "desc" }, take: 30 });
+    const rows = await prisma.shopOrder.findMany({ where: { customerId: account.id }, orderBy: { createdAt: "desc" }, take: 200 });
     const names = new Map<string, string>();
     for (const r of rows) {
       const key = r.shopId ?? r.tenantId;
@@ -586,11 +590,18 @@ export async function saveShopPaymentSettingsAction(form: Partial<ShopPaymentSet
     const tenant = await requireOrdersTenant();
     const checked = checkPaymentSettings(form, cloudName());
     if (typeof checked === "string") return fail(checked);
+    const before = await readPaymentSettings(tenant.id);
     await prisma.shopPaymentSettings.upsert({
       where: { tenantId: tenant.id },
       update: checked,
       create: { tenantId: tenant.id, ...checked },
     });
+    const changes = auditChanges([
+      ["GCash name", before.gcashName, checked.gcashName],
+      ["GCash number", before.gcashNumber, checked.gcashNumber],
+      ["QR picture", before.qrUrl ? "Set" : "None", !checked.qrUrl ? "None" : checked.qrUrl === before.qrUrl ? "Set" : "Changed"],
+    ]);
+    await logSpace({ section: "STORE_ORDERS", action: "CHANGED", summary: "Saved the shop's payment settings", changes });
     revalidatePath("/tenantdashboard/orders");
     return { success: true, data: checked };
   } catch (e) {
@@ -609,6 +620,20 @@ async function ownOrder(tenantId: string, orderId: string) {
   if (!order) throw new OrderError("This order no longer exists.");
   return order;
 }
+
+/** The space's activity log: who handled which order. */
+function logOrderWork(order: OrderRow, action: AuditAction, what: string, changes: AuditChange[] = [], reason?: string) {
+  return logSpace({
+    section: "STORE_ORDERS",
+    action,
+    summary: `${what} order ${order.orderNumber}, ${order.quantity} x ${order.productName}`,
+    changes,
+    reason,
+    shop: { tenantId: order.tenantId, shopId: order.shopId },
+  });
+}
+const stockChange = (s: { before: number; after: number } | null): AuditChange[] =>
+  s ? [{ field: "Stock", before: String(s.before), after: String(s.after) }] : [];
 
 /** What to tell the shopper after a decision, in the chat and as a notice. */
 async function tellAfter(order: OrderRow, owner: string, text: string, title: string) {
@@ -632,7 +657,7 @@ export async function approveOrderAction(orderId: string): Promise<{ success: tr
         data: {
           status: next,
           stockTaken: fresh.stockTaken || stock !== null,
-          decidedAt: new Date(),
+          decidedAt: systemNow(),
           rejectReason: null,
           // Checked late: the pickup date can't already be past on the day it is accepted.
           ...(fresh.pickupDate && fresh.pickupDate < todayPH() && { pickupDate: todayPH() }),
@@ -644,6 +669,7 @@ export async function approveOrderAction(orderId: string): Promise<{ success: tr
     });
     const day = order.pickupDate && order.pickupDate < todayPH() ? todayPH() : order.pickupDate;
     after(() => tellAfter(order, tenant.userId, `${orderMessages.approved(order)}${day ? ` Pickup date: ${showDay(day)}.` : ""}`, "Your order was accepted"));
+    await logOrderWork(order, "APPROVED", "Accepted the payment receipt of", stockChange(result.stock));
     revalidatePath("/tenantdashboard/orders");
     revalidatePath("/tenantdashboard/digital-storefront");
     return { success: true, stock: result.stock };
@@ -663,12 +689,13 @@ export async function rejectOrderAction(orderId: string, why: string): Promise<{
     await prisma.$transaction(async (tx) => {
       const done = await tx.shopOrder.updateMany({
         where: { id: order.id, tenantId: tenant.id, status: "CHECKING" },
-        data: { status: "REJECTED", rejectReason: reason, decidedAt: new Date() },
+        data: { status: "REJECTED", rejectReason: reason, decidedAt: systemNow() },
       });
       if (!done.count) throw new OrderError("This receipt was already decided.");
       await logOrder(tx, order.id, "REJECTED", actor, reason);
     });
     after(() => tellAfter(order, tenant.userId, orderMessages.rejected(order, reason.endsWith(".") ? reason : `${reason}.`), "Your receipt was not accepted"));
+    await logOrderWork(order, "REJECTED", "Rejected the payment receipt of", [], reason);
     revalidatePath("/tenantdashboard/orders");
     return { success: true };
   } catch (e) {
@@ -685,12 +712,13 @@ export async function balanceReceivedAction(orderId: string): Promise<{ success:
     await prisma.$transaction(async (tx) => {
       const done = await tx.shopOrder.updateMany({
         where: { id: order.id, tenantId: tenant.id, status: "RESERVED", paymentType: "DOWN" },
-        data: { status: "PAID", decidedAt: new Date() },
+        data: { status: "PAID", decidedAt: systemNow() },
       });
       if (!done.count) throw new OrderError("This order isn't waiting for a balance.");
       await logOrder(tx, order.id, "BALANCE_RECEIVED", actor);
     });
     after(() => tellAfter(order, tenant.userId, orderMessages.balance(order), "Your order is paid"));
+    await logOrderWork(order, "RECORDED", "Received the balance of");
     revalidatePath("/tenantdashboard/orders");
     return { success: true };
   } catch (e) {
@@ -710,13 +738,14 @@ export async function paidAtShopAction(orderId: string): Promise<{ success: true
       const taken = fresh.stockTaken ? null : await adjustStock(tx, { tenantId: tenant.id, shopId: fresh.shopId }, fresh.productId, -fresh.quantity);
       const claimed = await tx.shopOrder.updateMany({
         where: { id: fresh.id, status: fresh.status },
-        data: { status: "PAID", paymentType: "FULL", amountDue: fresh.total, stockTaken: fresh.stockTaken || taken !== null, decidedAt: new Date(), rejectReason: null },
+        data: { status: "PAID", paymentType: "FULL", amountDue: fresh.total, stockTaken: fresh.stockTaken || taken !== null, decidedAt: systemNow(), rejectReason: null },
       });
       if (!claimed.count) throw new OrderError("This order just changed. Reload and try again.");
       await logOrder(tx, fresh.id, "PAID_AT_SHOP", actor, taken ? `Stock ${taken.before} to ${taken.after}` : null);
       return taken;
     });
     after(() => tellAfter(order, tenant.userId, orderMessages.paidAtShop(order), "Your order is paid"));
+    await logOrderWork(order, "RECORDED", "Received full payment at the shop for", [{ field: "Amount", before: "-", after: peso(order.total) }, ...stockChange(stock)]);
     revalidatePath("/tenantdashboard/orders");
     revalidatePath("/tenantdashboard/digital-storefront");
     return { success: true, stock };
@@ -734,13 +763,14 @@ export async function pickedUpAction(orderId: string): Promise<{ success: true }
     await prisma.$transaction(async (tx) => {
       const done = await tx.shopOrder.updateMany({
         where: { id: order.id, tenantId: tenant.id, status: "RESERVED", paymentType: "DOWN" },
-        data: { status: "COMPLETED", decidedAt: new Date() },
+        data: { status: "COMPLETED", decidedAt: systemNow() },
       });
       if (!done.count) throw new OrderError("This order isn't waiting for a balance.");
       await logOrder(tx, order.id, "BALANCE_RECEIVED", actor);
       await logOrder(tx, order.id, "COMPLETED", actor);
     });
     after(() => tellAfter(order, tenant.userId, orderMessages.completed(order), "Your order is complete"));
+    await logOrderWork(order, "RECORDED", "Received the balance and released");
     revalidatePath("/tenantdashboard/orders");
     return { success: true };
   } catch (e) {
@@ -757,12 +787,13 @@ export async function completeOrderAction(orderId: string): Promise<{ success: t
     await prisma.$transaction(async (tx) => {
       const done = await tx.shopOrder.updateMany({
         where: { id: order.id, tenantId: tenant.id, status: "PAID" },
-        data: { status: "COMPLETED", decidedAt: new Date() },
+        data: { status: "COMPLETED", decidedAt: systemNow() },
       });
       if (!done.count) throw new OrderError("Receive the balance first, then mark it done.");
       await logOrder(tx, order.id, "COMPLETED", actor);
     });
     after(() => tellAfter(order, tenant.userId, orderMessages.completed(order), "Your order is complete"));
+    await logOrderWork(order, "CHANGED", "Marked as picked up");
     revalidatePath("/tenantdashboard/orders");
     return { success: true };
   } catch (e) {
@@ -800,7 +831,7 @@ export async function cancelOrderAction(
         data: {
           status: "CANCELLED",
           rejectReason: reason,
-          decidedAt: new Date(),
+          decidedAt: systemNow(),
           stockTaken: false,
           refundStatus: refund > 0 ? "DUE" : null,
           refundAmount: refund > 0 ? refund : null,
@@ -818,6 +849,7 @@ export async function cancelOrderAction(
       if (money.refund > 0) await tellAfter(order, tenant.userId, orderMessages.refundDue(order, money.refund), "A refund is due to you");
       if (money.kept > 0) await tellAfter(order, tenant.userId, orderMessages.downKept(order), "Your down payment was kept");
     });
+    await logOrderWork(order, "CANCELLED", "Cancelled", money.refund > 0 ? [{ field: "Refund due", before: "-", after: peso(money.refund) }] : [], reason);
     revalidatePath("/tenantdashboard/orders");
     revalidatePath("/tenantdashboard/digital-storefront");
     return { success: true, refund: money.refund };
@@ -837,12 +869,13 @@ export async function refundSentAction(orderId: string, reference: string): Prom
     await prisma.$transaction(async (tx) => {
       const done = await tx.shopOrder.updateMany({
         where: { id: order.id, tenantId: tenant.id, refundStatus: "DUE" },
-        data: { refundStatus: "SENT", refundRef: ref, refundSentAt: new Date() },
+        data: { refundStatus: "SENT", refundRef: ref, refundSentAt: systemNow() },
       });
       if (!done.count) throw new OrderError("No refund is waiting for this order.");
       await logOrder(tx, order.id, "REFUND_SENT", actor, `Reference ${ref}`);
     });
     after(() => tellAfter(order, tenant.userId, orderMessages.refundSent(order, order.refundAmount ?? 0, ref), "Your refund was sent"));
+    await logOrderWork(order, "SENT", "Recorded the refund of", [{ field: "GCash reference", before: "-", after: ref }]);
     revalidatePath("/tenantdashboard/orders");
     return { success: true };
   } catch (e) {

@@ -106,19 +106,23 @@ export function checkQrPayments(input: unknown, cloudName?: string): QrPayment[]
   return out;
 }
 
-type Reviewable = { status: string; dueDate: string | Date; createdAt?: string | Date };
+type Reviewable = {
+  status: string;
+  dueDate: string | Date;
+  paidAt?: string | Date | null;
+  createdAt?: string | Date;
+  updatedAt?: string | Date;
+};
 
 export type BillFilter = "check" | "unpaid" | "paid" | "all";
 
 const UNPAID_STATUSES = ["PENDING", "OVERDUE", "REJECTED"];
 
-const rank = (status: string) =>
-  status === "REVIEWING" ? 0 : UNPAID_STATUSES.includes(status) ? 1 : status === "PAID" ? 2 : 3;
-
-/** Proofs to check first, then unpaid, paid and cancelled. Unpaid: oldest due first. */
+/** Latest first: the day it was paid, the day its proof was sent, or the due date while unpaid. */
 export function sortBills<B extends Reviewable>(bills: B[]) {
-  const due = (b: B) => new Date(b.dueDate).getTime();
-  return [...bills].sort((a, b) => rank(a.status) - rank(b.status) || (rank(a.status) < 2 ? due(a) - due(b) : due(b) - due(a)));
+  const time = (d?: string | Date | null) => (d ? new Date(d).getTime() : 0);
+  const day = (b: B) => time((b.status === "PAID" && (b.paidAt || b.updatedAt)) || (b.status === "REVIEWING" && b.updatedAt) || b.dueDate);
+  return [...bills].sort((a, b) => day(b) - day(a) || time(b.createdAt) - time(a.createdAt));
 }
 
 export function filterBills<B extends Reviewable>(bills: B[], filter: BillFilter) {
