@@ -1,6 +1,8 @@
 "use client";
 
 import { optimizedImage, optimizedVideo, realPicture, videoPoster } from "@/lib/media";
+import { tiktokId } from "@/lib/featured-video";
+import { TikTokPlayer } from "@/components/tiktok-player";
 import React, { useState, useEffect, useRef } from "react";
 import { Navbar } from "@/components/navbar";
 import { Footer } from "@/components/footer";
@@ -143,6 +145,8 @@ export default function PublicDigitalConcierge() {
   );
 
   const [isVideoModalOpen, setIsVideoModalOpen] = useState(false);
+  // A TikTok link plays in TikTok's own player instead.
+  const tiktok = tiktokId(config?.featuredVideoUrl);
   // Featured Campaign preview: autoplays muted (browser rule); the viewer can unmute.
   const campaignVideoRef = useRef<HTMLVideoElement>(null);
   const [campaignMuted, setCampaignMuted] = useState(true);
@@ -161,7 +165,7 @@ export default function PublicDigitalConcierge() {
     );
     io.observe(video);
     return () => io.disconnect();
-  }, []);
+  }, [tiktok]);
 
   useEffect(() => {
     // Opening the full video silences the preview so two sounds never overlap.
@@ -685,6 +689,14 @@ export default function PublicDigitalConcierge() {
 
           {/* Video */}
           <div className="lg:col-span-7">
+            {tiktok ? (
+              <div className="rounded-2xl border border-kumo-line bg-white/60 p-1.5 shadow-2xl shadow-black/10 sm:p-2 dark:bg-white/4 dark:shadow-black/50">
+                {/* TikTok videos are tall, so phones get a taller box. */}
+                <div className="relative aspect-[3/4] overflow-hidden rounded-2xl bg-black sm:aspect-video">
+                  {!isVideoModalOpen && <TikTokPlayer id={tiktok} title={config?.videoTitle || "SR Mall video"} />}
+                </div>
+              </div>
+            ) : (
             <div
               role="button"
               tabIndex={0}
@@ -749,6 +761,7 @@ export default function PublicDigitalConcierge() {
                 </div>
               </div>
             </div>
+            )}
           </div>
         </div>
         </Reveal>
@@ -1497,8 +1510,7 @@ export default function PublicDigitalConcierge() {
           <div
             className={clsx(
               "w-full",
-              "max-w-5xl",
-              "aspect-video",
+              tiktok ? "h-[85vh] max-w-md" : "max-w-5xl aspect-video",
               "bg-black",
               "rounded-2xl",
               "overflow-hidden",
@@ -1508,13 +1520,17 @@ export default function PublicDigitalConcierge() {
               "relative",
             )}
           >
-            <video
-              src={config?.featuredVideoUrl || "/vid/Download.mp4"}
-              className={clsx("w-full", "h-full", "object-contain")}
-              controls
-              autoPlay
-              playsInline
-            />
+            {tiktok ? (
+              <TikTokPlayer id={tiktok} autoplay title={config?.videoTitle || "SR Mall video"} />
+            ) : (
+              <video
+                src={config?.featuredVideoUrl || "/vid/Download.mp4"}
+                className={clsx("w-full", "h-full", "object-contain")}
+                controls
+                autoPlay
+                playsInline
+              />
+            )}
           </div>
         </div>
       )}

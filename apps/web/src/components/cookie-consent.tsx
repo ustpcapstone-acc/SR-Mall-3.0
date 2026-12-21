@@ -106,8 +106,8 @@ export function CookieConsent() {
         >
           <h2 className="text-base font-semibold">Cookies on SR Mall</h2>
           <p className="mt-1 text-sm leading-relaxed text-kumo-subtle">
-            We use cookies that the site needs to work, such as keeping you signed in. With your OK we also load Google Maps, which sets
-            Google&apos;s own cookies. We use no analytics or ad cookies. You can change this any time under Cookie settings.{" "}
+            We use cookies that the site needs to work, such as keeping you signed in. With your OK we also load Google Maps and TikTok
+            videos, which set their own cookies. We use no analytics or ad cookies. You can change this any time under Cookie settings.{" "}
             <Link href="/cookies" className="font-medium text-kumo-link underline">
               Cookie Policy
             </Link>
@@ -166,11 +166,12 @@ export function CookieConsent() {
                   />
                 </div>
                 <span className="mt-1 block text-sm text-kumo-subtle">
-                  The Google map on the About page. Google sets its own cookies and may use them for its purposes.
+                  The Google map on the About page and TikTok videos on the home page. Google and TikTok set their own cookies and may use
+                  them for their purposes.
                 </span>
               </label>
               <p className="text-sm text-kumo-subtle">
-                Turning this off stops Google Maps loading from now on. Cookies Google already set can be deleted in your browser settings. Details
+                Turning this off stops Google Maps and TikTok videos loading from now on. Cookies they already set can be deleted in your browser settings. Details
                 are in the{" "}
                 <Link href="/cookies" className="font-medium text-kumo-link underline" onClick={() => setSettings(false)}>
                   Cookie Policy

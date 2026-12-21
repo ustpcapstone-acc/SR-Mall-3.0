@@ -6,6 +6,7 @@ import { prisma } from "@srmall/database";
 import { revalidatePath } from "next/cache";
 import { destroyFile } from "@/lib/upload-server";
 import { requireStaff } from "@/lib/auth-server";
+import { isShortTiktok, tiktokId, videoProblem } from "@/lib/featured-video";
 import { cleanAbout, readAbout, unnamedItem, type AboutPageContent } from "@/lib/about";
 
 /*
@@ -14,6 +15,23 @@ import { cleanAbout, readAbout, unnamedItem, type AboutPageContent } from "@/lib
  * that changes the public site checks for a signed-in staff account with the
  * Public-View CMS permission. The public reads stay open.
  */
+
+/** The full link behind a TikTok Share link (vt.tiktok.com/...). Asks TikTok only. */
+export async function fullTiktokLinkAction(url: string): Promise<{ success: true; url: string } | { success: false; error: string }> {
+  await requireStaff("cms");
+  const failed = { success: false as const, error: "Couldn't open this TikTok link. Check that the video is public, or paste the full link from your browser." };
+  let next = String(url ?? "").trim();
+  try {
+    for (let hop = 0; hop < 3 && isShortTiktok(next); hop++) {
+      const res = await fetch(next, { redirect: "manual", signal: AbortSignal.timeout(8000) });
+      next = new URL(res.headers.get("location") ?? "", next).href;
+    }
+  } catch {
+    return failed;
+  }
+  // Without the tracking part after "?".
+  return tiktokId(next) ? { success: true, url: next.split(/[?#]/)[0] } : failed;
+}
 
 // Public View Config Actions
 export async function getPublicViewConfigAction() {
@@ -125,6 +143,11 @@ export async function updatePublicViewConfigAction(
       aboutPage,
       ...updateData
     } = data as any;
+    if (updateData.featuredVideoUrl !== undefined) {
+      updateData.featuredVideoUrl = String(updateData.featuredVideoUrl ?? "").trim();
+      const problem = videoProblem(updateData.featuredVideoUrl);
+      if (problem) throw new Error(problem);
+    }
     if (aboutPage) {
       const content = cleanAbout(aboutPage);
       if (unnamedItem(content)) throw new Error("Every service and feature needs a name.");

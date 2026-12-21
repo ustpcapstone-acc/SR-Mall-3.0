@@ -5,12 +5,15 @@ import { confirmAction } from "@/components/confirm-dialog";
 import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import {
+  fullTiktokLinkAction,
   getAboutPageAction,
   getPublicViewConfigAction,
   updatePublicViewConfigAction,
 } from "@/app/actions/cms";
 import { AboutEditor } from "@/components/admin/about-editor";
 import { ConsentedMapEmbed } from "@/components/cookie-consent";
+import { TikTokPlayer } from "@/components/tiktok-player";
+import { isShortTiktok, tiktokId, videoProblem } from "@/lib/featured-video";
 import { unnamedItem, type AboutPageContent } from "@/lib/about";
 import { getLostAndFoundItems, updateLostAndFoundItemStatus, createLostAndFoundItem } from "@/app/actions/lost-and-found";
 import { Thumb } from "@/components/admin/media";
@@ -257,6 +260,21 @@ export default function PublicViewCMSPage() {
     setConfig((prev) => ({ ...prev, [field]: value }));
   };
 
+  /** The link that couldn't be opened or played, and why. */
+  const [videoFailed, setVideoFailed] = useState<{ url: string; message: string } | null>(null);
+  const handleVideoUrl = async (value: string) => {
+    const url = value.trim();
+    handleConfigChange("featuredVideoUrl", url);
+    if (!isShortTiktok(url)) return;
+    const res = await fullTiktokLinkAction(url).catch(() => null);
+    // Typed something else meanwhile: leave that alone.
+    if (res?.success) setConfig((prev) => (prev.featuredVideoUrl === url ? { ...prev, featuredVideoUrl: res.url } : prev));
+    else setVideoFailed({ url, message: res?.error ?? "Couldn't open this TikTok link. Check your connection." });
+  };
+  const videoUrl = config.featuredVideoUrl ?? "";
+  const videoTiktok = tiktokId(videoUrl);
+  const videoError = videoFailed?.url === videoUrl ? videoFailed.message : configErrors.featuredVideoUrl;
+
   const handleAboutChange = (change: (current: AboutPageContent) => AboutPageContent) =>
     setConfig((prev) => (prev.aboutPage ? { ...prev, aboutPage: change(prev.aboutPage) } : prev));
 
@@ -274,7 +292,7 @@ export default function PublicViewCMSPage() {
       const result = await storageProvider.uploadFile(file, "web-cms");
 
       handleConfigChange(field, result.url);
-      showToast("Image uploaded. Save changes to publish it.", "success");
+      showToast(`${file.type.startsWith("video/") ? "Video" : "Image"} uploaded. Save changes to publish it.`, "success");
     } catch (error) {
       console.error("Upload error:", error);
       showToast("Couldn't upload the file. Please try again.", "error");
@@ -762,15 +780,33 @@ export default function PublicViewCMSPage() {
                 sub="The video section below the featured products"
               >
                 <div className="flex flex-col md:flex-row md:items-start items-center gap-8">
-                  <div className="w-full md:w-48 shrink-0 aspect-video bg-kumo-recessed rounded-lg border-2 border-dashed border-kumo-line flex items-center justify-center overflow-hidden group relative">
-                    <video
-                      key={config.featuredVideoUrl || "default"}
-                      src={config.featuredVideoUrl || "/vid/Download.mp4"}
-                      className="w-full h-full object-cover"
-                      controls
-                    />
-                    <label className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 flex flex-col items-center justify-center cursor-pointer transition-opacity text-white text-xs font-semibold gap-1">
-                      <Plus size={22} />
+                  <div className={cn("w-full md:w-48 shrink-0 bg-kumo-recessed rounded-lg border-2 border-dashed border-kumo-line flex items-center justify-center overflow-hidden group relative", videoTiktok ? "max-w-64 aspect-[9/16]" : "aspect-video")}>
+                    {videoTiktok ? (
+                      <TikTokPlayer id={videoTiktok} title="Video preview" />
+                    ) : configErrors.featuredVideoUrl ? (
+                      <p className="p-3 text-center text-sm text-kumo-subtle">No preview</p>
+                    ) : (
+                      <video
+                        key={videoUrl || "default"}
+                        src={videoUrl || "/vid/Download.mp4"}
+                        className="w-full h-full object-cover"
+                        controls
+                        onError={() =>
+                          videoUrl &&
+                          setVideoFailed({ url: videoUrl, message: "This video doesn't play. Check that the link goes straight to a video file." })
+                        }
+                      />
+                    )}
+                    {/* A TikTok preview stays clickable; there the upload is a small button. */}
+                    <label
+                      className={cn(
+                        "absolute flex cursor-pointer items-center justify-center gap-1 text-xs font-semibold text-white",
+                        videoTiktok
+                          ? "right-2 top-2 rounded-lg bg-black/70 px-2 py-1 hover:bg-black"
+                          : "inset-0 flex-col bg-black/60 opacity-0 transition-opacity group-hover:opacity-100",
+                      )}
+                    >
+                      <Plus size={videoTiktok ? 14 : 22} />
                       Replace
                       <input
                         type="file"
@@ -783,11 +819,12 @@ export default function PublicViewCMSPage() {
                   <div className="flex-1 space-y-5 w-full min-w-0">
                     <Field
                       label="Video URL"
-                      hint="Leave empty to use the default mall film. Uploading replaces it automatically."
+                      hint="Paste a TikTok link or a link to a video file. Leave empty to use the default mall film. Uploading replaces it automatically."
+                      error={videoError}
                     >
                       <input
                         value={config.featuredVideoUrl ?? ""}
-                        onChange={(e) => handleConfigChange("featuredVideoUrl", e.target.value)}
+                        onChange={(e) => void handleVideoUrl(e.target.value)}
                         className="cms-input"
                         placeholder="https://…"
                       />
@@ -1439,6 +1476,8 @@ function validateConfig(config: Record<string, any>) {
     if (val(k) && !EMAIL_RE.test(val(k))) errors[k] = "Enter a valid email address.";
   for (const k of ["venueImageUrl", "googleMapsEmbedUrl", "footerInstagram", "footerFacebook", "footerWebsite"])
     if (val(k) && !URL_RE.test(val(k))) errors[k] = "Must start with https://";
+  const video = videoProblem(config.featuredVideoUrl);
+  if (video) errors.featuredVideoUrl = video;
   if (config.aboutPage && unnamedItem(config.aboutPage)) errors.aboutPage = "Give every service and feature a name.";
   return errors;
 }

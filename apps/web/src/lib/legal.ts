@@ -10,8 +10,8 @@
 /** People agree to this version of the Terms and Privacy Policy when they sign in. */
 export const TERMS_VERSION = "2026-12-19";
 /** The cookie choice is asked again when this changes. */
-export const COOKIE_CONSENT_VERSION = 1;
-export const LEGAL_UPDATED = "19 December 2026";
+export const COOKIE_CONSENT_VERSION = 2;
+export const LEGAL_UPDATED = "22 December 2026";
 
 /** A paragraph, or a list when it is an array. */
 export type LegalBlock = string | string[] | { table: { head: string[]; rows: string[][] } };
@@ -55,6 +55,13 @@ export const OPTIONAL_ITEMS: StoredItem[] = [
     set: "Google",
     purpose: "Shows the Google map on the About page. Google may use these cookies for its own purposes.",
     lasts: "Up to 13 months (Google's own periods)",
+  },
+  {
+    name: "TikTok video player (TikTok cookies)",
+    kind: "Cookies and device data",
+    set: "TikTok",
+    purpose: "Plays a TikTok video on the home page when the mall shows one there. TikTok may use this data for its own purposes.",
+    lasts: "TikTok's own periods (see tiktok.com/legal)",
   },
 ];
 
@@ -112,7 +119,7 @@ export function legalDocs(c: Contact): Record<LegalDoc["slug"], LegalDoc> {
                 ["Answer messages, complaints, inquiries and lost and found reports", "Contract or legitimate interest in running the mall"],
                 ["Keep billing and tax records", "Legal obligation"],
                 ["Record staff actions in the action log", "Legitimate interest in accountability and fraud prevention"],
-                ["Load Google Maps on the About page", "Your consent (cookie settings)"],
+                ["Load Google Maps on the About page and TikTok videos on the home page", "Your consent (cookie settings)"],
               ],
             },
           },
@@ -130,6 +137,7 @@ export function legalDocs(c: Contact): Record<LegalDoc["slug"], LegalDoc> {
             "Vercel: website hosting (servers in Singapore) and request logs.",
             "Cloudinary: storing and resizing uploaded pictures and files.",
             "Google: Gmail for sending our emails, Google sign-in, reCAPTCHA on sign-in forms, and the Google Maps embed (only with your consent).",
+            "TikTok: the player for TikTok videos on the home page (only with your consent).",
             "Esri and OpenStreetMap: map tiles on the mall map. They receive your IP address to send the tiles but set no cookies.",
           ],
           "Some of these providers store data outside the Philippines and the EU (for example in Singapore and the United States). Where the GDPR applies, such transfers rely on adequacy decisions or the European Commission's Standard Contractual Clauses.",
@@ -322,7 +330,7 @@ export function legalDocs(c: Contact): Record<LegalDoc["slug"], LegalDoc> {
         id: "optional",
         title: "Third-party content (optional)",
         body: [
-          "These load only if you accept them. Until then, the About page shows a button in place of the Google map.",
+          "These load only if you accept them. Until then, the page shows a button in place of the Google map or the TikTok video.",
           { table: { head: ["Name", "Type", "Set by", "Purpose", "Lasts"], rows: OPTIONAL_ITEMS.map((i) => [i.name, i.kind, i.set, i.purpose, i.lasts]) } },
         ],
       },
