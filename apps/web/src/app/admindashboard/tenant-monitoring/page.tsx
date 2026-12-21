@@ -51,7 +51,6 @@ import {
 } from "@/app/actions/tenant";
 import { getOrCreateAdminConversationForTenantAction } from "@/app/actions/chat-queries";
 import {
-  generateVoucherPDF,
   generateTenantReceiptPDF,
   generateTenantPDF,
   generatePaymentHistoryPDF,
@@ -721,28 +720,6 @@ export default function TenantMonitoring() {
       setDeleteError("Couldn't reach the server. Check your connection.");
     } finally {
       setIsDeletingTenant(false);
-    }
-  };
-
-  const handleDownloadVoucher = async (tenant: Tenant, lease: RentLease) => {
-    try {
-      setGeneratingDoc(`voucher-${lease.unitId}`);
-      await generateVoucherPDF({
-        shopName: tenant.shopName,
-        category: tenant.category || "Other",
-        email: tenant.user?.email || "Not recorded",
-        tempPass: "••••••••",
-        slotId: lease.unitId,
-        rentCost: lease.monthlyRent,
-        startDate: formatPHDate(lease.startDate),
-        endDate: formatPHDate(lease.endDate),
-      });
-      setToast({ msg: "Voucher downloaded", type: "success" });
-    } catch (e: any) {
-      console.error("Voucher download error:", e);
-      setToast({ msg: "Couldn't create the voucher PDF.", type: "error" });
-    } finally {
-      setGeneratingDoc(null);
     }
   };
 
@@ -1975,22 +1952,11 @@ export default function TenantMonitoring() {
             />
 
             <section className="space-y-3">
-              <h3 className="text-sm font-semibold text-kumo-default">Contract and voucher</h3>
+              <h3 className="text-sm font-semibold text-kumo-default">Contract</h3>
               <LeaseList
                 tenant={selectedTenant}
                 action={(lease) => (
-                  <div className="flex flex-wrap gap-2">
-                    <ContractButton leaseId={lease.id} />
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      icon={<DownloadSimple />}
-                      loading={generatingDoc === `voucher-${lease.unitId}`}
-                      onClick={() => handleDownloadVoucher(selectedTenant, lease)}
-                    >
-                      Download voucher
-                    </Button>
-                  </div>
+                  <ContractButton leaseId={lease.id} />
                 )}
               />
             </section>

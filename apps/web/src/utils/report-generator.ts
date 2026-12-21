@@ -30,102 +30,99 @@ const getBase64ImageFromURL = (url: string): Promise<string> => {
 
 const LOGO_URL = "/images/srmall-logo/sr_logo2.jpg";
 
-export const generateTenantReceiptPDF = async (
-  receiptData: any,
-  tenantData: any,
-) => {
+/**
+ * The official receipt of one paid bill. Takes an invoice row (Tenant
+ * Monitoring, Payment History or the tenant's Payments page) and its shop.
+ */
+export const generateTenantReceiptPDF = async (receiptData: any, tenantData: any) => {
   if (typeof window === "undefined") return;
 
   const { jsPDF } = await import("jspdf");
   const { default: autoTable } = await import("jspdf-autotable");
-
   const doc = new jsPDF();
-  const timestamp = systemNow().toLocaleString();
 
   try {
     const logoBase64 = await getBase64ImageFromURL(LOGO_URL);
     doc.addImage(logoBase64, "JPEG", 14, 10, 15, 15);
-  } catch (e) {
+  } catch {
     doc.setFillColor(190, 30, 45);
     doc.rect(14, 10, 15, 15, "F");
   }
 
-  doc.setTextColor(190, 30, 45); // Crimson
-  doc.setFontSize(20);
-  doc.setFont("helvetica", "bold");
-  doc.text("SR-MANAGE", 32, 22);
+  const text = (v: unknown) => (v == null ? "" : String(v).trim());
+  const date = (v: unknown) => (v && !Number.isNaN(new Date(v as string).getTime()) ? formatPHDate(v as string) : "");
+  const money = (v: unknown) => `PHP ${(Number(v) || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
+  // The same number on every download: from the bill's number, else its record.
+  const billNo = text(receiptData.invoiceNumber).replace(/^#?(INV-)?/i, "");
+  const recordNo = text(receiptData.id).replace(/[^a-z0-9]/gi, "").slice(-8).toUpperCase();
+  const orNumber = `OR-${billNo || recordNo || "MANUAL"}`;
+  // The bill's own unit and shop first: a tenant with several spaces has several.
+  const shopName = text(receiptData.lease?.shop?.shopName) || text(receiptData.shopName) || text(tenantData?.shopName ?? tenantData?.shop_name);
+  const unit = [receiptData.unitId, receiptData.lease?.unitId, tenantData?.unitId, tenantData?.unit_id]
+    .map(text)
+    .find((u) => u && !["UNASSIGNED", "PENDING", "PENDING_ASSIGNMENT", "N/A"].includes(u));
+  // Older paid bills have no payment date, so their last update stands in.
+  const paidOn = date(receiptData.paidAt ?? receiptData.paidOn) || date(receiptData.updatedAt);
+  const method = text(receiptData.paymentMethod ?? receiptData.method);
+  const reference = text(receiptData.referenceNo);
+  const description = text(receiptData.description) || (text(receiptData.month) ? `Rent, ${text(receiptData.month)}` : `Bill ${text(receiptData.invoiceNumber)}`);
+
+  doc.setTextColor(190, 30, 45);
+  doc.setFontSize(20).setFont("helvetica", "bold");
+  doc.text("SR-MANAGE", 32, 22);
   doc.setTextColor(40, 40, 40);
   doc.setFontSize(22);
   doc.text("OFFICIAL RECEIPT", 14, 40);
 
-  doc.setFontSize(10);
-  doc.setFont("helvetica", "normal");
-  const orNumber = `OR-${receiptData.invoiceNumber ? receiptData.invoiceNumber.replace("#INV-", "").replace("#", "") : Math.floor(100000 + Math.random() * 900000)}`;
-  doc.text(`Receipt No: ${orNumber}`, 14, 48);
-  doc.text(`Reference No: ${receiptData.referenceNo || "SYS-PAY"}`, 14, 53);
-  doc.text(`Date Issued: ${timestamp}`, 14, 58);
+  // Only what is known: no "N/A" lines.
+  const rows = (pairs: [string, string][]) => pairs.filter(([, v]) => v);
+  let y = 48;
+  doc.setFontSize(10).setFont("helvetica", "normal");
+  for (const [label, value] of rows([
+    ["Receipt no.", orNumber],
+    ["Date paid", paidOn],
+    ["Paid by", method],
+    ["Reference no.", reference],
+  ])) {
+    doc.text(`${label}:  ${value}`, 14, y);
+    y += 5;
+  }
 
-  doc.setLineWidth(0.5);
-  doc.setDrawColor(220, 220, 220);
-  doc.line(14, 63, 196, 63);
-
-  doc.setFontSize(12);
-  doc.setFont("helvetica", "bold");
-  doc.text("Tenant Information", 14, 73);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(10);
-  doc.text(
-    `Shop Name:  ${tenantData.shopName || tenantData.shop_name || "N/A"}`,
-    14,
-    81,
-  );
-  doc.text(
-    `Unit Number:  ${tenantData.unitId || tenantData.unit_id || "N/A"}`,
-    14,
-    87,
-  );
-  doc.text(`Billed Month:  ${receiptData.month || "N/A"}`, 14, 93);
-  doc.text(
-    `Due Date:  ${receiptData.dueDate ? new Date(receiptData.dueDate).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" }) : "N/A"}`,
-    14,
-    99,
-  );
+  doc.setLineWidth(0.5).setDrawColor(220, 220, 220);
+  doc.line(14, y + 2, 196, y + 2);
+  y += 12;
+  doc.setFontSize(12).setFont("helvetica", "bold");
+  doc.text("Received from", 14, y);
+  y += 8;
+  doc.setFontSize(10).setFont("helvetica", "normal");
+  for (const [label, value] of rows([
+    ["Shop", shopName],
+    ["Unit", unit ?? ""],
+    ["Bill no.", text(receiptData.invoiceNumber)],
+    ["Billed month", text(receiptData.month)],
+    ["Due date", date(receiptData.dueDate)],
+  ])) {
+    doc.text(`${label}:  ${value}`, 14, y);
+    y += 6;
+  }
 
   autoTable(doc, {
-    startY: 105,
+    startY: y + 2,
     head: [["Description", "Amount"]],
-    body: [
-      [
-        `Payment for Invoice ${receiptData.invoiceNumber || "Manual"}`,
-        `PHP ${Number(receiptData.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
-      ],
-      ["", ""],
-    ],
-    foot: [
-      [
-        "TOTAL PAID",
-        `PHP ${Number(receiptData.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
-      ],
-    ],
+    body: [[description, money(receiptData.amount)]],
+    foot: [["TOTAL PAID", money(receiptData.amount)]],
     theme: "grid",
+    columnStyles: { 1: { halign: "right", cellWidth: 50 } },
     headStyles: { fillColor: [190, 30, 45], textColor: 255, fontStyle: "bold" },
-    footStyles: {
-      fillColor: [240, 240, 240],
-      textColor: [40, 40, 40],
-      fontStyle: "bold",
-    },
+    footStyles: { fillColor: [240, 240, 240], textColor: [40, 40, 40], fontStyle: "bold" },
   });
 
-  const finalY = (doc as any).lastAutoTable.finalY + 20;
-  doc.setFont("helvetica", "italic");
-  doc.text(
-    "This is a system generated receipt. Retain for your records.",
-    14,
-    finalY,
-  );
+  const finalY = (doc as any).lastAutoTable.finalY + 16;
+  doc.setFont("helvetica", "italic").setFontSize(9).setTextColor(90, 90, 90);
+  doc.text("This is a system generated receipt. Keep it for your records.", 14, finalY);
+  doc.text(`Printed ${formatPHDate(systemNow())}`, 14, finalY + 5);
 
-  // Save PDF
   doc.save(`SR-Receipt-${orNumber}.pdf`);
 };
 
