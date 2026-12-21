@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { Banner, Button, Dialog, cn } from "@cloudflare/kumo";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Banner, Button, Dialog, Loader, cn } from "@cloudflare/kumo";
 import { ArrowSquareOut, DownloadSimple, FileText, UploadSimple } from "@phosphor-icons/react";
 import { toast } from "sonner";
 import {
@@ -12,23 +12,34 @@ import {
 } from "@/app/actions/required-documents";
 import { FilePicker, openInTab, uploadDocument } from "@/components/documents/document-file";
 import { DialogHeader } from "@/components/leasing/shared";
-import { formatPHDate, toPHDateInput } from "@/lib/ph-date";
+import { formatPHDate } from "@/lib/ph-date";
 import { fileSizeText, requiredDocState, requirementLines } from "@/lib/required-documents";
-import { systemNow } from "@/lib/clock";
-
-const ymdText = (ymd: string) => formatPHDate(`${ymd}T00:00:00+08:00`);
+import { useAutoRefresh } from "@/lib/use-auto-refresh";
 
 /**
- * Documents the mall office assigned to this tenant (Admin > Documents), under
- * the business documents. Nothing shows while there are none.
+ * The documents the mall office requires from this tenant: only the ones the
+ * admin put on the list for incoming tenants (Admin > Documents). An edit or a delete by
+ * the admin shows here on the next load or refresh.
  */
-export function RequestedDocuments() {
-  const [list, setList] = useState<MyRequiredDocument[]>([]);
+export function RequestedDocuments({
+  heading = true,
+  onLoaded,
+}: {
+  heading?: boolean;
+  /** Called with the list each time it loads. */
+  onLoaded?: (list: MyRequiredDocument[]) => void;
+}) {
+  const [list, setList] = useState<MyRequiredDocument[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
   const [uploading, setUploading] = useState<MyRequiredDocument | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
   const reload = useCallback(() => setVersion((v) => v + 1), []);
+  const loaded = useRef(onLoaded);
+  useEffect(() => {
+    loaded.current = onLoaded;
+  });
+  useAutoRefresh(reload, !uploading);
 
   useEffect(() => {
     let alive = true;
@@ -36,7 +47,10 @@ export function RequestedDocuments() {
       .then((res) => {
         if (!alive) return;
         setError(res.success ? null : res.error);
-        if (res.success) setList(res.data);
+        if (res.success) {
+          setList(res.data);
+          loaded.current?.(res.data);
+        }
       })
       .catch(() => alive && setError("Couldn't load the documents the mall office asked for."));
     return () => {
@@ -50,19 +64,33 @@ export function RequestedDocuments() {
     setOpening(null);
   };
 
-  if (error) return <Banner variant="error" description={error} />;
-  if (!list.length) return null;
-  const today = toPHDateInput(systemNow());
+  if (error && !list) return <Banner variant="error" description={error} />;
+  if (!list) {
+    return (
+      <div className="flex justify-center py-12">
+        <Loader />
+      </div>
+    );
+  }
+  if (!list.length) {
+    return (
+      <p className="rounded-xl border border-kumo-line bg-kumo-base p-6 text-sm text-kumo-subtle">
+        The mall office has not asked you for any documents. You get a notification when it does.
+      </p>
+    );
+  }
 
   return (
     <section className="space-y-4">
-      <div>
-        <h2 className="text-lg font-semibold text-kumo-default">Requested by the mall office</h2>
-        <p className="text-sm text-kumo-subtle">Upload each one before its deadline. The mall office checks it and tells you the result.</p>
-      </div>
+      {heading && (
+        <div>
+          <h2 className="text-lg font-semibold text-kumo-default">Required documents</h2>
+          <p className="text-sm text-kumo-subtle">Upload each one. The mall office checks it and tells you the result.</p>
+        </div>
+      )}
       <ul className="divide-y divide-kumo-line rounded-xl border border-kumo-line bg-kumo-base">
         {list.map((d) => {
-          const state = requiredDocState(d.status, d.dueOn, today);
+          const state = requiredDocState(d.status);
           const lines = requirementLines(d.requirements);
           const again = d.status === "RETURNED";
           return (
@@ -81,9 +109,6 @@ export function RequestedDocuments() {
                   )}
                   <p className="text-sm">
                     <span className={cn("font-medium", state.tone)}>{state.label}</span>
-                    {d.dueOn && d.status !== "ACCEPTED" && (
-                      <span className={state.late ? "text-kumo-danger" : "text-kumo-subtle"}>, due {ymdText(d.dueOn)}</span>
-                    )}
                   </p>
                   {d.file && (
                     <p className="truncate text-sm text-kumo-subtle">

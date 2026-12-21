@@ -550,12 +550,18 @@ async function deleteUserCascade(
   const user = await prisma.user.findUnique({ where: { id: userId }, include: { tenant: true } });
   if (!user) return false;
   await prisma.$transaction(async (tx: any) => {
+    // Units held by the account go back to AVAILABLE. A customer can hold one
+    // too: reserved, or approved before the shop is set up.
+    await tx.areaSlot.updateMany({
+      where: {
+        OR: [
+          { tenant_id: userId },
+          ...(user.tenant ? [{ tenant_id: user.tenant.id }, { unit_id: user.tenant.unitId, status: "OCCUPIED" }] : []),
+        ],
+      },
+      data: { status: "AVAILABLE", tenant_id: null },
+    });
     if (user.tenant) {
-      // Units held by the shop go back to AVAILABLE.
-      await tx.areaSlot.updateMany({
-        where: { OR: [{ tenant_id: user.tenant.id }, { tenant_id: userId }, { unit_id: user.tenant.unitId, status: "OCCUPIED" }] },
-        data: { status: "AVAILABLE", tenant_id: null },
-      });
       // Reviews ON the shop would otherwise turn into mall reviews (tenantId → NULL).
       await tx.review.deleteMany({ where: { tenantId: user.tenant.id } });
     }

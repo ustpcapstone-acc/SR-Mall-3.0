@@ -39,7 +39,7 @@ export function GettingStarted({
     {
       title: "Get your account verified",
       done: verified,
-      help: "Upload your business documents above. The mall office checks them and verifies your account.",
+      help: "Upload the documents the mall office asks for above. The mall office checks them and verifies your account.",
     },
     {
       title: "Choose a space and send a request",

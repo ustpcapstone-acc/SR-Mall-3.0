@@ -121,11 +121,11 @@ export default function TenantHomePage() {
 
       <DocumentsReminder />
 
-      <GettingStarted
+      {!data.ended && <GettingStarted
         progress={{ verified: data.verified, hasSpace: spaces.length > 0, hasPendingRequest: pending.length > 0, storefront: data.storefront }}
         opening={opening === "/tenantdashboard/digital-storefront"}
         onOpenStorefront={() => spaces[0] && open(spaces[0].id, "/tenantdashboard/digital-storefront")}
-      />
+      />}
 
       <section className="grid gap-4 sm:grid-cols-3">
         <div className="rounded-xl border border-kumo-line bg-kumo-base p-5">

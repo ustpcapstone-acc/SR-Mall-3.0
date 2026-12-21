@@ -57,8 +57,8 @@ const spaceItems: NavItem[] = [
   { href: "/tenantdashboard/activity-log", label: "Activity Log", icon: ScrollText, mobileLabel: "Activity Log" },
 ];
 
-/** Open before the mall office verifies the account; the rest is locked. */
-const OPEN_UNVERIFIED = ["/tenantdashboard/home"];
+/** Open before the mall office verifies the account; the rest is locked. Rent a Space is view only until then. */
+const OPEN_UNVERIFIED = ["/tenantdashboard/home", "/tenantdashboard/rent-a-space", "/tenantdashboard/documents"];
 const LOCKED_NOTE = "Available once your account is verified";
 /** Also reachable before verification, from the top bar (account settings, notices). */
 const ALSO_OPEN = ["/tenantdashboard/profile-settings", "/tenantdashboard/notifications"];
@@ -85,6 +85,7 @@ export const TenantSidebar = ({
     staffRole: string | null;
     shopName: string;
     verified: boolean;
+    ended: boolean;
   } | null>(null);
   // The workspace this tab's screens were loaded for.
   const loadedFor = useRef<string | null>(null);
@@ -128,6 +129,7 @@ export const TenantSidebar = ({
       : spaceItems;
   // Unknown while loading: shown open, so a verified tenant never sees a flash of locks.
   const unverified = ws ? !ws.verified : false;
+  const lockedNote = ws?.ended ? "Your shop is closed. Contact the mall office" : LOCKED_NOTE;
   const isLocked = (item: NavItem) => unverified && !OPEN_UNVERIFIED.includes(item.href.split("?")[0]);
   // A locked page opened by its address goes back to Home.
   useEffect(() => {
@@ -301,7 +303,7 @@ export const TenantSidebar = ({
                 <div
                   key={item.href}
                   aria-disabled="true"
-                  title={LOCKED_NOTE}
+                  title={lockedNote}
                   className="flex min-h-[56px] cursor-not-allowed items-center gap-3 rounded-[1.25rem] px-4 py-4 text-sm font-bold text-slate-400 opacity-60 lg:gap-4 lg:px-5 dark:text-slate-500"
                 >
                   <div className="shrink-0 rounded-xl bg-slate-50 p-2.5 dark:bg-white/5">
@@ -309,7 +311,7 @@ export const TenantSidebar = ({
                   </div>
                   <span className="flex-1 text-xs tracking-tight">
                     {isMobile ? item.mobileLabel : item.label}
-                    <span className="block text-xs font-normal">{LOCKED_NOTE}</span>
+                    <span className="block text-xs font-normal">{lockedNote}</span>
                   </span>
                   <Lock size={16} aria-hidden className="mr-1 shrink-0" />
                 </div>

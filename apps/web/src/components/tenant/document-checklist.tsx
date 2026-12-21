@@ -1,14 +1,14 @@
 "use client";
 
 /**
- * The business documents a tenant gives the mall office: each one with Open,
- * Upload or Replace, and a note when the office sent it back. Used on the
- * tenant Home (to get verified), the Documents page, and the Become a Tenant
- * page for a customer whose application is waiting.
+ * Files a tenant sent before the admin managed the required documents, folded
+ * away under them: Open, Replace, and a note when the office sent one back or
+ * the business permit is running out. Not requirements. Nothing shows when
+ * there are none.
  */
 import { systemNow } from "@/lib/clock";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Banner, Button, Dialog, Input, Loader, cn } from "@cloudflare/kumo";
+import { Banner, Button, Dialog, Input, cn } from "@cloudflare/kumo";
 import { ArrowSquareOut, FileText, UploadSimple } from "@phosphor-icons/react";
 import { toast } from "sonner";
 import {
@@ -27,25 +27,13 @@ const ymdText = (ymd: string) => formatPHDate(`${ymd}T00:00:00+08:00`);
 const sizeText = (bytes: number) =>
   bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
-export function DocumentChecklist({
-  onLoaded,
-  showNotes = true,
-}: {
-  /** Called with the list each time it loads (after every upload too). */
-  onLoaded?: (data: DocumentsData) => void;
-  /** The banner above the list about missing, sent back or expiring papers. */
-  showNotes?: boolean;
-}) {
+export function DocumentChecklist() {
   const [data, setData] = useState<DocumentsData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
   const [uploading, setUploading] = useState<MyDocument | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
   const reload = useCallback(() => setVersion((v) => v + 1), []);
-  const loaded = useRef(onLoaded);
-  useEffect(() => {
-    loaded.current = onLoaded;
-  });
 
   useEffect(() => {
     let alive = true;
@@ -54,7 +42,6 @@ export function DocumentChecklist({
       if (res.success) {
         setError(null);
         setData(res.data);
-        loaded.current?.(res.data);
       } else setError(res.error);
     });
     return () => {
@@ -78,30 +65,26 @@ export function DocumentChecklist({
     } else window.location.assign(res.url);
   };
 
-  const check = data?.check;
+  const check = data?.filesCheck;
   const permitNote = check ? permitText(check.permitState, check.permitDays, check.expiresOn, ymdText) : null;
   const notes = check
     ? [
         check.returned.length ? `The mall office sent back your ${check.returned.join(", ")}. Upload ${check.returned.length === 1 ? "it" : "them"} again.` : "",
-        check.missing.length ? `Please upload your ${check.missing.join(", ")}.` : "",
         permitNote ? `${permitNote}. Upload the renewed permit when you have it.` : "",
       ].filter(Boolean)
     : [];
 
   if (error) return <Banner variant="error" description={error} />;
-  if (!data) {
-    return (
-      <div className="flex justify-center py-12">
-        <Loader />
-      </div>
-    );
-  }
+  if (!data?.list.length) return null;
 
   return (
-    <div className="space-y-4">
-      {showNotes && notes.length > 0 && (
+    // Open by itself when a file was sent back or the permit is running out.
+    <details open={notes.length > 0} className="space-y-4">
+      <summary className="cursor-pointer font-medium text-kumo-default">Files you sent earlier</summary>
+      <p className="text-sm text-kumo-subtle">The mall office keeps these. They are not part of the list above.</p>
+      {notes.length > 0 && (
         <Banner
-          variant={check!.missing.length || check!.returned.length || check!.permitState === "EXPIRED" ? "error" : "default"}
+          variant={check!.returned.length || check!.permitState === "EXPIRED" ? "error" : "default"}
           description={notes.join(" ")}
         />
       )}
@@ -109,7 +92,7 @@ export function DocumentChecklist({
         {data.list.map((d) => {
           const isPermit = d.type === "BUSINESS_PERMIT";
           const permitLine =
-            isPermit && d.file
+            isPermit
               ? d.file.expiresOn
                 ? check?.permitState === "EXPIRED"
                   ? { text: `Expired on ${ymdText(d.file.expiresOn)}`, tone: "text-kumo-danger" }
@@ -118,46 +101,27 @@ export function DocumentChecklist({
                     : { text: `Valid until ${ymdText(d.file.expiresOn)}`, tone: "text-kumo-subtle" }
                 : { text: "No expiry date. Upload it again with the date.", tone: "text-kumo-warning" }
               : null;
-          const sentBack = d.file?.returnedReason;
+          const sentBack = d.file.returnedReason;
           return (
             <li key={d.type} className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
               <div className="flex min-w-0 gap-3">
                 <FileText size={22} aria-hidden className="mt-0.5 shrink-0 text-kumo-subtle" />
                 <div className="min-w-0">
-                  <p className="font-medium text-kumo-default">
-                    {d.label} {!d.required && <span className="font-normal text-kumo-subtle">(optional)</span>}
+                  <p className="font-medium text-kumo-default">{d.label}</p>
+                  <p className="truncate text-sm text-kumo-subtle">
+                    {d.file.name}, {sizeText(d.file.size)}
+                    {d.file.uploadedAt ? `, uploaded ${formatPHDate(d.file.uploadedAt)}` : ""}
                   </p>
-                  {d.file ? (
-                    <>
-                      <p className="truncate text-sm text-kumo-subtle">
-                        {d.file.name}, {sizeText(d.file.size)}
-                        {d.file.uploadedAt ? `, uploaded ${formatPHDate(d.file.uploadedAt)}` : ""}
-                      </p>
-                      {sentBack && (
-                        <p className="text-sm font-medium text-kumo-danger">Sent back by the mall office: {sentBack}</p>
-                      )}
-                      {!sentBack && permitLine && <p className={cn("text-sm font-medium", permitLine.tone)}>{permitLine.text}</p>}
-                    </>
-                  ) : (
-                    <p className={cn("text-sm", d.required ? "font-medium text-kumo-danger" : "text-kumo-subtle")}>
-                      {d.required ? "Not uploaded yet" : d.help}
-                    </p>
-                  )}
+                  {sentBack && <p className="text-sm font-medium text-kumo-danger">Sent back by the mall office: {sentBack}</p>}
+                  {!sentBack && permitLine && <p className={cn("text-sm font-medium", permitLine.tone)}>{permitLine.text}</p>}
                 </div>
               </div>
               <div className="flex shrink-0 gap-2">
-                {d.file && (
-                  <Button size="sm" variant="secondary" icon={<ArrowSquareOut />} loading={opening === d.type} onClick={() => open(d.type)}>
-                    Open
-                  </Button>
-                )}
-                <Button
-                  size="sm"
-                  variant={!d.file || sentBack ? "primary" : "secondary"}
-                  icon={<UploadSimple />}
-                  onClick={() => setUploading(d)}
-                >
-                  {!d.file ? "Upload" : sentBack ? "Upload again" : "Replace"}
+                <Button size="sm" variant="secondary" icon={<ArrowSquareOut />} loading={opening === d.type} onClick={() => open(d.type)}>
+                  Open
+                </Button>
+                <Button size="sm" variant={sentBack ? "primary" : "secondary"} icon={<UploadSimple />} onClick={() => setUploading(d)}>
+                  {sentBack ? "Upload again" : "Replace"}
                 </Button>
               </div>
             </li>
@@ -179,14 +143,14 @@ export function DocumentChecklist({
           )}
         </Dialog>
       </Dialog.Root>
-    </div>
+    </details>
   );
 }
 
 function UploadForm({ doc, onDone }: { doc: MyDocument; onDone: () => void }) {
   const input = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
-  const [expiresOn, setExpiresOn] = useState(doc.file?.expiresOn ?? "");
+  const [expiresOn, setExpiresOn] = useState(doc.file.expiresOn ?? "");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const isPermit = doc.type === "BUSINESS_PERMIT";
@@ -222,11 +186,7 @@ function UploadForm({ doc, onDone }: { doc: MyDocument; onDone: () => void }) {
         ...(isPermit ? { expiresOn } : {}),
       } as TenantDocument);
       if (!saved.success) throw new Error(saved.error);
-      toast.success(
-        saved.ready
-          ? "All required documents are in. The mall office will check them and verify your account."
-          : `${doc.label} saved. The mall office has been told.`,
-      );
+      toast.success(`${doc.label} saved. The mall office has been told.`);
       onDone();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Upload failed. Please try again.");
@@ -237,8 +197,8 @@ function UploadForm({ doc, onDone }: { doc: MyDocument; onDone: () => void }) {
 
   return (
     <div className="space-y-4">
-      <DialogHeader title={`${doc.file ? "Replace" : "Upload"} ${doc.label}`} description={doc.help} />
-      {doc.file?.returnedReason && (
+      <DialogHeader title={`Replace ${doc.label}`} />
+      {doc.file.returnedReason && (
         <p className="rounded-lg border border-kumo-danger/40 bg-kumo-danger/5 p-3 text-sm text-kumo-danger">
           The mall office said: {doc.file.returnedReason}
         </p>

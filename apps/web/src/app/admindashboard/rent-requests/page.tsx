@@ -249,7 +249,7 @@ function ReviewRequest({ request: r, onDone }: { request: RentRequestRow; onDone
         <section>
           <h3 className="mb-3 text-sm font-semibold text-kumo-default">Documents</h3>
           {r.tenant.documents.length === 0 ? (
-            <p className="text-sm text-kumo-subtle">No documents on file. This tenant registered before documents were collected.</p>
+            <p className="text-sm text-kumo-subtle">No documents on file.</p>
           ) : (
             <ul className="divide-y divide-kumo-line rounded-lg border border-kumo-line">
               {r.tenant.documents.map((d) => (

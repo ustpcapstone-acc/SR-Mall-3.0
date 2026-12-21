@@ -13,15 +13,12 @@ export type StoredDocument = { name: string; url: string; key?: string; mime: st
 
 export type RequiredDocStatus = "WAITING" | "SUBMITTED" | "RETURNED" | "ACCEPTED";
 
-/** The status in words. A missing file past its deadline is "Overdue". */
-export function requiredDocState(status: RequiredDocStatus, dueOn: string | null, today: string) {
-  if (status === "ACCEPTED") return { label: "Accepted", tone: "text-kumo-success", late: false };
-  if (status === "SUBMITTED") return { label: "Waiting for a check", tone: "text-kumo-warning", late: false };
-  const late = !!dueOn && dueOn < today;
-  if (status === "RETURNED") return { label: late ? "Sent back, overdue" : "Sent back", tone: "text-kumo-danger", late };
-  return late
-    ? { label: "Overdue", tone: "text-kumo-danger", late }
-    : { label: "Not submitted", tone: "text-kumo-subtle", late };
+/** The status in words. */
+export function requiredDocState(status: RequiredDocStatus) {
+  if (status === "ACCEPTED") return { label: "Accepted", tone: "text-kumo-success" };
+  if (status === "SUBMITTED") return { label: "Waiting for a check", tone: "text-kumo-warning" };
+  if (status === "RETURNED") return { label: "Sent back", tone: "text-kumo-danger" };
+  return { label: "Not submitted", tone: "text-kumo-subtle" };
 }
 
 /** Checks a file against the same upload rules as the tenant's business documents. */
@@ -72,13 +69,13 @@ export const RECOMMENDED_DOCUMENTS: { title: string; description: string; requir
     requirements: ["Signed on every page by the tenant and the mall", "Notarized copy", "Shows the correct unit and lease dates"],
   },
   {
-    title: "Valid ID",
+    title: "Valid Government ID",
     description: "A government ID of the owner or authorized representative.",
     requirements: ["Not expired", "Front and back in one file", "Name and photo easy to read"],
   },
   {
-    title: "BIR Certificate",
-    description: "BIR Certificate of Registration (Form 2303).",
+    title: "BIR Certificate of Registration (Form 2303)",
+    description: "The registration certificate the BIR gives a business.",
     requirements: ["Shows the TIN and registered address", "All pages included"],
   },
   {

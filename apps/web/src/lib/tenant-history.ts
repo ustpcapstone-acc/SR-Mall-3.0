@@ -9,9 +9,11 @@
 import { prisma } from "@srmall/database";
 import { systemNow } from "@/lib/clock";
 
-export type TenantExitReason = "REMOVED" | "ROLE_CHANGED" | "MARKED_PAST" | "RESERVATION_REJECTED";
+export type TenantExitReason = "LEASE_ENDED" | "NOT_PAID" | "REMOVED" | "ROLE_CHANGED" | "MARKED_PAST" | "RESERVATION_REJECTED";
 
 export const TENANT_EXIT_REASONS: Record<TenantExitReason, string> = {
+  LEASE_ENDED: "Lease ended",
+  NOT_PAID: "Removed for non-payment",
   REMOVED: "Removed by admin",
   ROLE_CHANGED: "Changed to customer",
   MARKED_PAST: "Marked as past tenant",
@@ -72,7 +74,12 @@ export async function recordRejectedReservation(opts: {
 export async function recordTenantExit(
   tenantId: string,
   reason: TenantExitReason,
-  opts: { endedById?: string | null; note?: string | null } = {},
+  opts: {
+    endedById?: string | null;
+    note?: string | null;
+    /** The lease that just ended, when the unit was already freed. */
+    lease?: { unitId: string; startDate: Date };
+  } = {},
 ) {
   try {
     const t = await prisma.tenant.findUnique({
@@ -81,7 +88,7 @@ export async function recordTenantExit(
     });
     if (!t) return;
 
-    const unit = t.unitId && !["UNASSIGNED", "PENDING_ASSIGNMENT"].includes(t.unitId) ? t.unitId : null;
+    const unit = opts.lease ? opts.lease.unitId : t.unitId && !["UNASSIGNED", "PENDING_ASSIGNMENT"].includes(t.unitId) ? t.unitId : null;
     const [slot, money, rating, admin] = await Promise.all([
       unit ? prisma.areaSlot.findUnique({ where: { unit_id: unit }, select: { floor: true } }) : null,
       prisma.$queryRawUnsafe<{ paid: number; outstanding: number; n: number }[]>(
@@ -109,7 +116,7 @@ export async function recordTenantExit(
       slot?.floor ?? null,
       t.category ?? null,
       t.logoUrl ?? null,
-      t.createdAt,
+      opts.lease?.startDate ?? t.createdAt,
       systemNow(),
       reason,
       opts.note?.trim() || null,

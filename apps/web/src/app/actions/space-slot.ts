@@ -331,6 +331,62 @@ export async function occupySlot(unit_id: string) {
   }
 }
 
+/**
+ * Why this account can't reserve another unit, or null when it can. One unit
+ * per account: rented, approved (even before the shop is set up) or waiting.
+ */
+async function reserveBlock(account: { id: string; role: string }) {
+  const [tenantProfile, occupiedUnit, waiting] = await Promise.all([
+    prisma.tenant.findUnique({
+      where: { userId: account.id },
+      select: { status: true, unitId: true },
+    }),
+    prisma.areaSlot.findFirst({
+      where: { tenant_id: account.id, status: "OCCUPIED" },
+      select: { unit_id: true },
+    }),
+    // Within the hold window; an older one is about to be released.
+    prisma.areaSlot.findFirst({
+      where: { tenant_id: account.id, status: "RESERVED", updatedAt: { gt: new Date(systemTime() - RESERVATION_HOLD_MS) } },
+      select: { unit_id: true },
+    }),
+  ]);
+  const activeTenant = tenantProfile?.status === "ACTIVE";
+  const unit =
+    occupiedUnit?.unit_id ||
+    (activeTenant && tenantProfile.unitId && !["PENDING_ASSIGNMENT", "PENDING"].includes(tenantProfile.unitId)
+      ? tenantProfile.unitId
+      : null);
+
+  if (account.role === "TENANT" || activeTenant || occupiedUnit) {
+    return {
+      code: "ALREADY_TENANT" as const,
+      error: unit
+        ? `You already have Unit ${unit}. Each account can have one unit only. Contact the mall office if you need a different space.`
+        : "Your account is already a tenant account. Each account can have one unit only. Contact the mall office if you need a space.",
+    };
+  }
+  if (waiting) {
+    return {
+      code: "ALREADY_RESERVED" as const,
+      error: `You already reserved Unit ${waiting.unit_id}. Wait for the mall office to decide before you reserve another unit.`,
+    };
+  }
+  return null;
+}
+
+/** For the unit window: says why before the customer fills in the form. The reservation checks it again. */
+export async function getReserveBlockAction(userId: string) {
+  try {
+    await requireSelf(userId);
+    const account = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, role: true } });
+    return account ? ((await reserveBlock(account))?.error ?? null) : null;
+  } catch (error) {
+    console.error("Error checking the one unit rule:", error);
+    return null;
+  }
+}
+
 export async function reserveSlotAction(
   unit_id: string,
   userId: string,
@@ -368,57 +424,8 @@ export async function reserveSlotAction(
     }
     userName = reserver.name || reserver.email.split("@")[0] || userName;
 
-    // A tenant account can only hold one unit. Block the role plus any unit that
-    // is already occupied by this user (e.g. an approved reservation that has
-    // not been converted into a Tenant profile yet).
-    const [tenantProfile, occupiedUnit] = await Promise.all([
-      prisma.tenant.findUnique({
-        where: { userId },
-        select: { status: true, unitId: true },
-      }),
-      prisma.areaSlot.findFirst({
-        where: { tenant_id: userId, status: "OCCUPIED" },
-        select: { unit_id: true },
-      }),
-    ]);
-    const tenantUnit =
-      occupiedUnit?.unit_id ||
-      (tenantProfile?.status === "ACTIVE" &&
-      tenantProfile.unitId &&
-      tenantProfile.unitId !== "PENDING_ASSIGNMENT" &&
-      tenantProfile.unitId !== "PENDING"
-        ? tenantProfile.unitId
-        : null);
-
-    if (
-      reserver.role === "TENANT" ||
-      tenantProfile?.status === "ACTIVE" ||
-      occupiedUnit
-    ) {
-      return {
-        success: false,
-        code: "ALREADY_TENANT" as const,
-        error: tenantUnit
-          ? `You already hold Unit ${tenantUnit}. A tenant account can only reserve one unit. Contact mall administration if you need a different space.`
-          : "Your account is already registered as a tenant. A tenant account can only reserve one unit. Contact mall administration if you need a different space.",
-      };
-    }
-
-    // One active reservation per customer (within the hold window)
-    const holdCutoff = new Date(systemTime() - RESERVATION_HOLD_MS);
-    const existing = await prisma.areaSlot.findFirst({
-      where: { tenant_id: userId, status: "RESERVED", updatedAt: { gt: holdCutoff } },
-      select: { unit_id: true },
-    });
-    if (existing) {
-      return {
-        success: false,
-        error:
-          existing.unit_id === unit_id
-            ? `You already reserved Unit ${unit_id}. The leasing team will contact you.`
-            : `You already have an active reservation for Unit ${existing.unit_id}. Wait for it to be approved or released before reserving another unit.`,
-      };
-    }
+    const block = await reserveBlock(reserver);
+    if (block) return { success: false, ...block };
 
     const agreement = await acceptanceData(reserver, "RESERVATION", unit_id);
 

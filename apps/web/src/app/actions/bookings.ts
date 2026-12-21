@@ -2,6 +2,7 @@
 
 import { getAreaSlots, getReservedSlotsWithDetailsAction } from "@/app/actions/space-slot";
 import { getAdminEventsAction, getInquiriesAction } from "@/app/actions/inquiry";
+import { getDecidedEventsAction, getDecidedReservationsAction } from "@/app/actions/booking-history";
 
 /**
  * Everything the admin Bookings page needs, in ONE request.
@@ -11,11 +12,13 @@ import { getAdminEventsAction, getInquiriesAction } from "@/app/actions/inquiry"
  * function calls, so the queries genuinely run in parallel.
  */
 export async function getBookingsDataAction() {
-  const [slots, inquiries, reservedDetailed, events] = await Promise.all([
+  const [slots, inquiries, reservedDetailed, events, decided, decidedEvents] = await Promise.all([
     getAreaSlots(),
     getInquiriesAction(),
     getReservedSlotsWithDetailsAction(),
     getAdminEventsAction(),
+    getDecidedReservationsAction(),
+    getDecidedEventsAction(),
   ]);
-  return { slots, inquiries, reservedDetailed, events };
+  return { slots, inquiries, reservedDetailed, events, decided, decidedEvents };
 }

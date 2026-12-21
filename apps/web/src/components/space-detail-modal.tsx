@@ -7,7 +7,7 @@ import { AreaSlot } from "@srmall/database";
 import { Button, Checkbox, cn } from "@cloudflare/kumo";
 import { CaretLeft, CaretRight, Storefront, X } from "@phosphor-icons/react";
 import { useAuth } from "@/app/providers";
-import { reserveSlotAction } from "@/app/actions/space-slot";
+import { getReserveBlockAction, reserveSlotAction } from "@/app/actions/space-slot";
 import { toast } from "sonner";
 import { announceSlotChange } from "@/lib/slot-live";
 import { ReservationStepper } from "@/components/reservation-stepper";
@@ -63,8 +63,20 @@ export default function SpaceDetailModal({
   // This person's own reservation, waiting for the admin's review
   const isMyReservation =
     status === "RESERVED" && !!user?.id && ((slot as any).tenant_id === user.id || submitted);
-  // Tenants already hold a unit and cannot reserve a second one.
-  const isTenant = user?.role === "TENANT";
+  // Why this account can't reserve (one unit per account); undefined while checking.
+  const [reserveBlock, setReserveBlock] = useState<string | null | undefined>(undefined);
+  const viewerId = user?.id;
+  useEffect(() => {
+    if (preview || !viewerId) return;
+    let open = true;
+    getReserveBlockAction(viewerId)
+      .catch(() => null) // the reservation itself checks again
+      .then((reason) => open && setReserveBlock(reason));
+    return () => {
+      open = false;
+    };
+  }, [viewerId, preview]);
+  const checking = Boolean(viewerId) && reserveBlock === undefined;
 
   // Images are now a native array in PostgreSQL
   const images: string[] = Array.isArray(slot.space_images)
@@ -91,13 +103,7 @@ export default function SpaceDetailModal({
       else toast.error("Please log in to reserve a unit.");
       return;
     }
-    if (user.role === "TENANT") {
-      toast.error("You're already a tenant", {
-        description:
-          "A tenant account can only hold one unit. Contact mall administration if you need a different space.",
-      });
-      return;
-    }
+    if (checking || reserveBlock) return;
     if (status !== "AVAILABLE") {
       toast.error("Unit unavailable", {
         description: "This unit has already been reserved or occupied.",
@@ -274,13 +280,10 @@ export default function SpaceDetailModal({
               </p>
             ) : status === "AVAILABLE" ? (
               <>
-                {isTenant ? (
-                  <p className="rounded-lg bg-kumo-warning-tint p-3 text-sm text-kumo-default">
-                    <strong>You already rent a unit.</strong> A tenant account can only reserve one. Contact the mall office if you
-                    need another space.
-                  </p>
+                {viewerId && reserveBlock ? (
+                  <p className="rounded-lg bg-kumo-warning-tint p-3 text-sm text-kumo-default">{reserveBlock}</p>
                 ) : (
-                  <Button variant="primary" size="lg" className="w-full justify-center" disabled={isReserving} onClick={handleReservation}>
+                  <Button variant="primary" size="lg" className="w-full justify-center" disabled={isReserving || checking} onClick={handleReservation}>
                     Reserve this unit
                   </Button>
                 )}

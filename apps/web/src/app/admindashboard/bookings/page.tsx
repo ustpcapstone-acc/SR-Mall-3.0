@@ -15,6 +15,8 @@ import { toast } from "sonner";
 import { useDraft } from "@/lib/drafts/use-draft";
 import { DraftNote } from "@/components/drafts/draft-note";
 import { ReservationDecisionModal } from "@/components/admin/reservation-decision-modal";
+import { BookingHistory } from "@/components/admin/booking-history";
+import type { DecidedBooking } from "@/app/actions/booking-history";
 import { UpcomingEvents, type AdminEvent } from "@/components/admin/upcoming-events";
 import { systemNow, systemTime } from "@/lib/clock";
 
@@ -38,6 +40,11 @@ const MONTHS = [
   "November",
   "December",
 ];
+
+type DecisionTab = "PENDING" | "APPROVED" | "REJECTED";
+const isApproved = (b: DecidedBooking) => b.status === "APPROVED";
+// The ones that ran out of time were rejected by the system.
+const isRejected = (b: DecidedBooking) => b.status !== "APPROVED";
 
 export default function MasterBookingsPage() {
   const [activeTab, setActiveTab] = useState<
@@ -73,6 +80,11 @@ export default function MasterBookingsPage() {
 
   // Reservation Queue State
   const [reservedSlots, setReservedSlots] = useState<any[]>([]);
+  /** Reservations already decided; null when they couldn't be loaded. */
+  const [decidedReservations, setDecidedReservations] = useState<DecidedBooking[] | null>(null);
+  const [reservationTab, setReservationTab] = useState<DecisionTab>("PENDING");
+  const [decidedEvents, setDecidedEvents] = useState<DecidedBooking[] | null>(null);
+  const [eventTab, setEventTab] = useState<DecisionTab>("PENDING");
 
   // Calendar State
   const [currentDate, setCurrentDate] = useState(systemNow());
@@ -86,7 +98,7 @@ export default function MasterBookingsPage() {
 
     try {
       // One request for all tabs (see getBookingsDataAction).
-      const { slots, inquiries, reservedDetailed, events } =
+      const { slots, inquiries, reservedDetailed, events, decided, decidedEvents: pastEvents } =
         await getBookingsDataAction();
 
       if (reservedDetailed.success && reservedDetailed.data) {
@@ -96,6 +108,8 @@ export default function MasterBookingsPage() {
           slots.data?.filter((s: any) => s.status === "RESERVED") || [],
         );
       }
+      if (decided.success) setDecidedReservations(decided.data);
+      if (pastEvents.success) setDecidedEvents(pastEvents.data);
       if (inquiries.success) setEventInquiries(inquiries.data || []);
       if (events.success) setApprovedEvents((events.data || []) as AdminEvent[]);
     } catch (err) {
@@ -218,6 +232,14 @@ export default function MasterBookingsPage() {
   const needImage = approvedEvents.filter((ev) => !ev.isPast && !ev.imageUrl).length;
   const upcoming = acceptedEvents.filter((i) => new Date(i.eventDate).getTime() >= systemTime() - 864e5);
   const urgentReservations = reservedSlots.filter((r: any) => r.isUrgent).length;
+  const approvedReservations = decidedReservations?.filter(isApproved) ?? null;
+  const rejectedReservations = decidedReservations?.filter(isRejected) ?? null;
+  const approvedBookings = decidedEvents?.filter(isApproved) ?? null;
+  const rejectedBookings = decidedEvents?.filter(isRejected) ?? null;
+  const openWaiting = () => {
+    setActiveTab("reservation");
+    setReservationTab("PENDING");
+  };
   const eventsThisMonth = days.reduce((sum, d) => sum + getEventsForDay(d).length, 0);
   const shortDate = (value: string) =>
     new Date(value).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
@@ -232,20 +254,23 @@ export default function MasterBookingsPage() {
           label="Event requests waiting"
           value={pendingEvents.length}
           tone={pendingEvents.length ? "warning" : "default"}
-          onClick={() => setActiveTab("event")}
+          onClick={() => {
+            setActiveTab("event");
+            setEventTab("PENDING");
+          }}
         />
         <Stat label="Approved events ahead" value={upcoming.length} onClick={() => setActiveTab("events")} />
         <Stat
           label="Reservations waiting"
           value={reservedSlots.length}
           tone={reservedSlots.length ? "warning" : "default"}
-          onClick={() => setActiveTab("reservation")}
+          onClick={openWaiting}
         />
         <Stat
           label="Expiring within 6 hours"
           value={urgentReservations}
           tone={urgentReservations ? "danger" : "default"}
-          onClick={() => setActiveTab("reservation")}
+          onClick={openWaiting}
         />
       </StatRow>
 
@@ -262,6 +287,27 @@ export default function MasterBookingsPage() {
       {activeTab === "events" && <UpcomingEvents events={approvedEvents} onChanged={() => loadData(true)} />}
 
       {activeTab === "event" && (
+        <PageTabs
+          value={eventTab}
+          onValueChange={(v) => setEventTab(v as DecisionTab)}
+          tabs={[
+            { value: "PENDING", label: `Pending (${pendingEvents.length})` },
+            { value: "APPROVED", label: `Approved (${approvedBookings?.length ?? 0})` },
+            { value: "REJECTED", label: `Rejected (${rejectedBookings?.length ?? 0})` },
+          ]}
+        />
+      )}
+
+      {activeTab === "event" && eventTab !== "PENDING" && (
+        <BookingHistory
+          key={eventTab}
+          of="event bookings"
+          kind={eventTab}
+          rows={eventTab === "APPROVED" ? approvedBookings : rejectedBookings}
+        />
+      )}
+
+      {activeTab === "event" && eventTab === "PENDING" && (
         <div className="grid items-start gap-6 xl:grid-cols-5">
           <Panel
             className="xl:col-span-3"
@@ -379,6 +425,27 @@ export default function MasterBookingsPage() {
       )}
 
       {activeTab === "reservation" && (
+        <PageTabs
+          value={reservationTab}
+          onValueChange={(v) => setReservationTab(v as DecisionTab)}
+          tabs={[
+            { value: "PENDING", label: `Pending (${reservedSlots.length})` },
+            { value: "APPROVED", label: `Approved (${approvedReservations?.length ?? 0})` },
+            { value: "REJECTED", label: `Rejected (${rejectedReservations?.length ?? 0})` },
+          ]}
+        />
+      )}
+
+      {activeTab === "reservation" && reservationTab !== "PENDING" && (
+        <BookingHistory
+          key={reservationTab}
+          of="reservations"
+          kind={reservationTab}
+          rows={reservationTab === "APPROVED" ? approvedReservations : rejectedReservations}
+        />
+      )}
+
+      {activeTab === "reservation" && reservationTab === "PENDING" && (
         <Panel
           title="Space reservations"
           description="A reservation is rejected automatically after 2 days without a decision."

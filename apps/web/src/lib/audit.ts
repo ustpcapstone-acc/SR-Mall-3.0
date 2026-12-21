@@ -36,6 +36,7 @@ export const AUDIT_ACTIONS = {
   VOIDED: "Voided",
   SENT: "Sent",
   CANCELLED: "Cancelled",
+  RECOVERED: "Recovered",
 } as const;
 export type AuditAction = keyof typeof AUDIT_ACTIONS;
 

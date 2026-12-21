@@ -26,6 +26,7 @@ import { findShop, listPublicShops, ownShop, shopKey, shopOfLease, type Shop } f
 import { resolveWorkspace } from "@/lib/workspace-server";
 import { AccessDenied, forgetAccount, type Account } from "@/lib/auth-server";
 import { documentCheck, type TenantDocument } from "@/lib/tenant-onboarding";
+import { askIncomingTenants } from "@/lib/incoming-documents-server";
 import { toPHDateInput } from "@/lib/ph-date";
 import { systemNow } from "@/lib/clock";
 
@@ -505,6 +506,7 @@ export async function getAllStorefrontsAction() {
 export async function getAllTenantsAction() {
   try {
     await requireStaffAny("tenant_monitoring", "payments");
+    await askIncomingTenants();
     const tenants = await (prisma as any).tenant.findMany({
       orderBy: { shopName: "asc" },
       include: {
@@ -521,6 +523,7 @@ export async function getAllTenantsAction() {
           where: { isApproved: true },
           select: { rating: true },
         },
+        requiredDocuments: { select: { id: true, status: true, returnedReason: true, submittedAt: true, file: true, document: { select: { title: true } } } },
         leases: {
           where: { status: "ACTIVE" },
           select: {
@@ -562,6 +565,17 @@ export async function getAllTenantsAction() {
             expiresOn: d.expiresOn ?? null,
             returned: d.returned?.reason ? { reason: String(d.returned.reason), at: String(d.returned.at ?? "") } : null,
           })),
+          // What the admin requires from this tenant (Admin > Documents).
+          assignedDocuments: (t.requiredDocuments ?? [])
+            .map((a: any) => ({
+              id: a.id,
+              title: a.document.title,
+              status: a.status,
+              returnedReason: a.returnedReason ?? null,
+              fileName: a.file?.name ?? null,
+              submittedAt: a.submittedAt?.toISOString() ?? null,
+            }))
+            .sort((a: any, b: any) => a.title.localeCompare(b.title)),
           customerAccount: CUSTOMER_ROLES.includes(t.user?.role),
           description: t.description,
           logoUrl: t.logoUrl,
@@ -742,9 +756,13 @@ export async function registerTenantAction(data: {
 export async function approveTenantAction(tenantId: string, unitId?: string) {
   try {
     const staff = await requireStaffAny("bookings", "tenant_monitoring");
+    await askIncomingTenants(String(tenantId));
     const tenant = await prisma.tenant.findUnique({
       where: { id: tenantId },
-      include: { user: { select: safeUserSelect } },
+      include: {
+        user: { select: safeUserSelect },
+        requiredDocuments: { select: { status: true, document: { select: { title: true } } } },
+      },
     });
 
     if (!tenant) return { success: false, error: "Application not found" };
@@ -760,8 +778,13 @@ export async function approveTenantAction(tenantId: string, unitId?: string) {
     if (tenant.user?.isBlacklisted) {
       return { success: false, error: "This account is blocked. Unblock it in User Management first." };
     }
-    // Verified means the required documents are in and none was sent back.
-    const docs = documentCheck(Array.isArray(tenant.documents) ? (tenant.documents as TenantDocument[]) : [], toPHDateInput(systemNow()));
+    // Verified means every document on the admin's list is in and none was sent back.
+    const docs = documentCheck(
+      Array.isArray(tenant.documents) ? (tenant.documents as TenantDocument[]) : [],
+      toPHDateInput(systemNow()),
+      tenant.requiredDocuments.map((a) => ({ title: a.document.title, status: a.status })),
+    );
+    if (!docs.requiredCount) return { success: false, error: "Can't verify yet: add the documents incoming tenants must submit in Documents first." };
     if (docs.missing.length) return { success: false, error: `Can't verify yet: ${docs.missing.join(", ")} not uploaded.` };
     if (docs.returned.length) return { success: false, error: `Can't verify yet: the ${docs.returned.join(", ")} was sent back and not uploaded again.` };
 
@@ -929,24 +952,20 @@ export async function deleteTenantAction(tenantId: string, _adminUserId?: string
     if (!tenant) {
       return { success: false, error: "Tenant not found" };
     }
-
-    // Keep a permanent history record before the tenant (and invoices) are deleted.
-    // A tenant already marked PAST was recorded when that happened.
-    if (tenant.status !== "PAST" && tenant.status !== "PENDING" && tenant.status !== "REJECTED") {
-      await recordTenantExit(tenantId, "REMOVED", { endedById: actorId });
+    // A current shop is never deleted: its lease ends first, which saves its history.
+    if (!["PAST", "REJECTED"].includes(tenant.status)) {
+      return { success: false, error: "This shop is not in Tenant History. End its lease first." };
     }
 
-    // Free up the unit if they had one
-    if (tenant.unitId && tenant.unitId !== "PENDING_ASSIGNMENT") {
-      try {
-        await prisma.areaSlot.update({
-          where: { unit_id: tenant.unitId },
-          data: { status: "AVAILABLE", tenant_id: null },
-        });
-      } catch (e) {
-        console.warn(`Could not free unit ${tenant.unitId}`, e);
-      }
-    }
+    // The shop's unit, and any the owner holds: an approved reservation is kept
+    // under their account, before the shop has a unit of its own.
+    const theirUnits = {
+      OR: [
+        { unit_id: tenant.unitId },
+        { status: "OCCUPIED", tenant_id: { in: [tenantId, tenant.userId].filter(Boolean) as string[] } },
+      ],
+    };
+    const units = await prisma.areaSlot.findMany({ where: theirUnits, select: { unit_id: true }, orderBy: { unit_id: "asc" } });
 
     const bills = await prisma.invoice.count({ where: { tenantId } });
     const entry = await auditEntry(actorId, {
@@ -956,7 +975,7 @@ export async function deleteTenantAction(tenantId: string, _adminUserId?: string
       summary: `Deleted the tenant ${tenant.shopName || "New shop"}`,
       changes: auditFacts("before", [
         ["Owner", tenant.user ? `${tenant.user.name || ""} ${tenant.user.email}`.trim() : null],
-        ["Unit", tenant.unitId],
+        ["Unit", units.map((u) => u.unit_id).join(", ") || tenant.unitId],
         ["Status", tenant.status],
         ["Bills deleted with it", bills],
       ]),
@@ -965,6 +984,7 @@ export async function deleteTenantAction(tenantId: string, _adminUserId?: string
     // Use a transaction to ensure both operations complete atomically
     await prisma.$transaction(async (tx: any) => {
       await tx.auditLog.create({ data: entry });
+      await tx.areaSlot.updateMany({ where: theirUnits, data: { status: "AVAILABLE", tenant_id: null } });
       // Revert the user back to CUSTOMER instead of deleting them
       if (tenant.userId) {
         await tx.user.updateMany({
@@ -1284,7 +1304,7 @@ export async function getPastTenantsAction(
   input: { search?: string; reason?: string; year?: string; page?: number; all?: boolean } = {},
 ) {
   try {
-    await requireStaffAny("users");
+    await requireStaffAny("tenant_monitoring", "leasing", "users");
     // The year as it reads in the Philippines.
     const YEAR = `EXTRACT(YEAR FROM ("endedAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Manila')::int`;
     const params: unknown[] = [];
@@ -1301,7 +1321,12 @@ export async function getPastTenantsAction(
 
     const [[matching], years] = await Promise.all([
       prisma.$queryRawUnsafe<{ total: number; unpaid: number }[]>(
-        `SELECT COUNT(*)::int AS "total", COALESCE(SUM("outstanding"), 0)::float AS "unpaid" FROM "TenantHistory" ${where}`,
+        // A shop can leave more than once: its newest record counts, unless it is a tenant again.
+        `WITH m AS (SELECT * FROM "TenantHistory" ${where}),
+              newest AS (SELECT DISTINCT ON ("tenantId") "tenantId", "outstanding" FROM m ORDER BY "tenantId", "endedAt" DESC, "id" DESC)
+         SELECT (SELECT COUNT(*) FROM m)::int AS "total",
+                (SELECT COALESCE(SUM(n."outstanding"), 0) FROM newest n
+                  WHERE NOT EXISTS (SELECT 1 FROM "Tenant" t WHERE t."id" = n."tenantId" AND t."status" NOT IN ('PAST', 'REJECTED')))::float AS "unpaid"`,
         ...params,
       ),
       prisma.$queryRawUnsafe<{ year: number; count: number }[]>(
@@ -1311,7 +1336,11 @@ export async function getPastTenantsAction(
     const page = clampPage(input.page, matching.total);
     const limit = input.all ? "" : `LIMIT ${PAGE_SIZE} OFFSET ${(page - 1) * PAGE_SIZE}`;
     const rows = await prisma.$queryRawUnsafe<any[]>(
-      `SELECT * FROM "TenantHistory" ${where} ORDER BY "endedAt" DESC, "id" DESC ${limit}`,
+      `SELECT h.*, (SELECT t."status" FROM "Tenant" t WHERE t."id" = h."tenantId") AS "shopStatus",
+              h."id" = (SELECT n."id" FROM "TenantHistory" n WHERE n."tenantId" = h."tenantId" AND n."reason" <> 'RESERVATION_REJECTED'
+                         ORDER BY n."endedAt" DESC, n."id" DESC LIMIT 1) AS "latest"
+         FROM (SELECT * FROM "TenantHistory" ${where} ORDER BY "endedAt" DESC, "id" DESC ${limit}) h
+        ORDER BY h."endedAt" DESC, h."id" DESC`,
       ...params,
     );
     return {

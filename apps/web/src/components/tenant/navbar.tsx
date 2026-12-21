@@ -22,11 +22,14 @@ export const TenantNavbar = ({ onMenuClick }: TenantNavbarProps) => {
   const router = useRouter();
   /** null while loading. */
   const [verified, setVerified] = useState<boolean | null>(null);
+  const [ended, setEnded] = useState(false);
   useEffect(() => {
     let alive = true;
     loadWorkspaces(user?.id)
       .then((res) => {
-        if (alive && res.success) setVerified(res.data.verified);
+        if (!alive || !res.success) return;
+        setVerified(res.data.verified);
+        setEnded(res.data.ended);
       })
       .catch(() => {});
     return () => {
@@ -103,7 +106,7 @@ export const TenantNavbar = ({ onMenuClick }: TenantNavbarProps) => {
                 </span>
                 <span className="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400 font-medium tracking-tight">
                   {verified && <VerifiedBadge size={12} />}
-                  {verified === null ? "Account" : verified ? "Verified" : "Not verified yet"}
+                  {verified === null ? "Account" : verified ? "Verified" : ended ? "Lease ended" : "Not verified yet"}
                 </span>
               </div>
               <ChevronDown

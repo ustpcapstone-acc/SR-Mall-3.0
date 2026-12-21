@@ -1,10 +1,11 @@
 "use server";
 
 /**
- * Document Management. The mall office creates a document it needs, with its
- * requirements, deadline and (if it likes) a form to fill in, and assigns it to
- * tenants. Each tenant uploads a copy from their Documents page; the office
- * accepts it or sends it back with a reason.
+ * Document Management. The mall office keeps the list of documents an incoming
+ * tenant must submit before their account is verified, each with requirements
+ * and (if it likes) a form to fill in. Every incoming tenant gets the
+ * whole list and uploads a copy of each; the office accepts it or sends it back
+ * with a reason. Tenants who are already verified are not asked.
  */
 import { after } from "next/server";
 import { revalidatePath } from "next/cache";
@@ -14,10 +15,11 @@ import { requireStaffAny } from "@/lib/action-guard";
 import { requireTenantOwner } from "@/lib/workspace-server";
 import { notify } from "@/lib/notify";
 import { recordAudit } from "@/lib/audit-server";
+import { INCOMING_TENANT, askIncomingTenants } from "@/lib/incoming-documents-server";
 import { destroyFile, privateFileUrl } from "@/lib/upload-server";
-import { formatPHDate, toPHDateInput } from "@/lib/ph-date";
+import { toPHDateInput } from "@/lib/ph-date";
 import { systemNow } from "@/lib/clock";
-import { RETURN_REASON_MAX, TENANT_DOC_FOLDER, YMD_RE } from "@/lib/tenant-onboarding";
+import { RETURN_REASON_MAX, TENANT_DOC_FOLDER, documentCheck, type TenantDocument } from "@/lib/tenant-onboarding";
 import {
   DESCRIPTION_MAX,
   REQUIREMENTS_MAX,
@@ -39,7 +41,6 @@ const TENANT_PAGE = "/tenantdashboard/documents";
 const ADMIN_PAGE = "/admindashboard/documents";
 
 const staffOnly = () => requireStaffAny("tenant_monitoring");
-const dateText = (ymd: string) => formatPHDate(`${ymd}T00:00:00+08:00`);
 const fileOf = (value: unknown) => (value && typeof value === "object" ? (value as StoredDocument) : null);
 /** What the browser may know about a file: never its address. */
 const fileInfo = (value: unknown) => {
@@ -56,74 +57,40 @@ const removeFiles = (files: unknown[]) =>
 const refreshPages = () => {
   revalidatePath(ADMIN_PAGE);
   revalidatePath(TENANT_PAGE);
+  // Both show whether a tenant's documents are complete.
+  revalidatePath("/tenantdashboard/home");
+  revalidatePath("/admindashboard/tenant-monitoring");
 };
-
-/** Tenant accounts that can sign in and upload (a customer still applying can't). */
-const CAN_ASSIGN = { status: { in: ["ACTIVE", "PENDING"] }, user: { role: "TENANT" } } satisfies Prisma.TenantWhereInput;
 
 type FileInfo = { name: string; size: number };
-
-export type AssignedTenant = {
-  id: string;
-  tenantId: string;
-  shopName: string;
-  ownerName: string;
-  status: RequiredDocStatus;
-  file: FileInfo | null;
-  submittedAt: string | null;
-  returnedReason: string | null;
-};
 
 export type AdminRequiredDocument = {
   id: string;
   title: string;
   description: string;
   requirements: string;
-  dueOn: string | null;
   file: FileInfo | null;
-  tenants: AssignedTenant[];
+  /** How many tenants sent a file, which deleting it would remove too. */
+  submitted: number;
 };
-
-export type TenantOption = { id: string; shopName: string; ownerName: string };
 
 /** Everything on the admin Documents page. */
 export async function getRequiredDocumentsAction() {
   try {
     await staffOnly();
-    const who = { shopName: true, user: { select: { name: true, email: true } } } as const;
-    const [docs, tenants] = await Promise.all([
-      prisma.requiredDocument.findMany({
-        orderBy: { createdAt: "desc" },
-        include: { tenants: { include: { tenant: { select: who } } } },
-      }),
-      prisma.tenant.findMany({ where: CAN_ASSIGN, select: { id: true, ...who }, orderBy: { shopName: "asc" } }),
-    ]);
+    const docs = await prisma.requiredDocument.findMany({
+      orderBy: { createdAt: "desc" },
+      include: { _count: { select: { tenants: { where: { submittedAt: { not: null } } } } } },
+    });
     const list: AdminRequiredDocument[] = docs.map((d) => ({
       id: d.id,
       title: d.title,
       description: d.description ?? "",
       requirements: d.requirements ?? "",
-      dueOn: d.dueOn,
       file: fileInfo(d.file),
-      tenants: d.tenants
-        .map((t) => ({
-          id: t.id,
-          tenantId: t.tenantId,
-          shopName: t.tenant.shopName || "Unnamed shop",
-          ownerName: t.tenant.user.name || t.tenant.user.email,
-          status: t.status as RequiredDocStatus,
-          file: fileInfo(t.file),
-          submittedAt: t.submittedAt?.toISOString() ?? null,
-          returnedReason: t.returnedReason,
-        }))
-        .sort((a, b) => a.shopName.localeCompare(b.shopName)),
+      submitted: d._count.tenants,
     }));
-    const options: TenantOption[] = tenants.map((t) => ({
-      id: t.id,
-      shopName: t.shopName || "Unnamed shop",
-      ownerName: t.user.name || t.user.email,
-    }));
-    return { success: true as const, data: { list, tenants: options } };
+    return { success: true as const, data: list };
   } catch (e) {
     return errorOf(e, "Couldn't load the documents.");
   }
@@ -135,112 +102,69 @@ export type RequiredDocumentInput = {
   title: string;
   description: string;
   requirements: string;
-  /** YYYY-MM-DD, or empty for no deadline. */
-  dueOn: string;
-  tenantIds: string[];
   /** A newly uploaded form. Leave out to keep the one on file. */
   file?: StoredDocument;
   removeFile?: boolean;
 };
 
-/** Adds a document, or changes one, and tells the tenants it concerns. */
+/** Adds a document to the list, or changes one, and tells the incoming tenants. */
 export async function saveRequiredDocumentAction(input: RequiredDocumentInput) {
   try {
     const staff = await staffOnly();
     const title = String(input?.title ?? "").trim();
     const description = String(input?.description ?? "").trim();
     const requirements = String(input?.requirements ?? "").replace(/\r\n/g, "\n").trim();
-    const dueOn = String(input?.dueOn ?? "").trim() || null;
     if (title.length < 2) return fail("Enter the document title.");
     if (title.length > TITLE_MAX) return fail(`Keep the title to ${TITLE_MAX} characters.`);
     if (description.length > DESCRIPTION_MAX) return fail(`Keep the description to ${DESCRIPTION_MAX} characters.`);
     if (requirements.length > REQUIREMENTS_MAX) return fail(`Keep the requirements to ${REQUIREMENTS_MAX} characters.`);
-    if (dueOn && (!YMD_RE.test(dueOn) || Number.isNaN(Date.parse(dueOn)))) return fail("Choose a valid deadline.");
 
     const old = input.id
-      ? await prisma.requiredDocument.findUnique({ where: { id: String(input.id) }, include: { tenants: true } })
+      ? await prisma.requiredDocument.findUnique({ where: { id: String(input.id) } })
       : null;
     if (input.id && !old) return fail("This document was deleted.");
-    const newDeadline = !!dueOn && dueOn !== old?.dueOn;
-    if (newDeadline && dueOn < toPHDateInput(systemNow())) return fail("The deadline can't be in the past.");
 
     const file = input.file ? storedDocument(input.file) : null;
     if (input.file && !file) return fail("This file can't be used. Upload it again.");
     const formChanged = !!file || !!input.removeFile;
 
-    const asked = [...new Set((Array.isArray(input.tenantIds) ? input.tenantIds : []).map(String))];
-    const already = new Set((old?.tenants ?? []).map((t) => t.tenantId));
-    const added = await prisma.tenant.findMany({
-      where: { AND: [CAN_ASSIGN, { id: { in: asked.filter((id) => !already.has(id)) } }] },
-      select: { id: true, userId: true },
-    });
-
     const data = {
       title,
       description: description || null,
       requirements: requirements || null,
-      dueOn,
       ...(file ? { file } : input.removeFile ? { file: Prisma.DbNull } : {}),
     };
-    const saved = await prisma.$transaction(async (tx) => {
-      const doc = old
-        ? await tx.requiredDocument.update({ where: { id: old.id }, data })
-        : await tx.requiredDocument.create({ data: { ...data, createdById: staff.id } });
-      // A tenant who already sent a file stays, so their copy is never lost here.
-      if (old) {
-        await tx.requiredDocumentTenant.deleteMany({
-          where: { documentId: old.id, submittedAt: null, tenantId: { notIn: asked } },
+    const saved = old
+      ? await prisma.requiredDocument.update({ where: { id: old.id }, data })
+      : await prisma.requiredDocument.create({ data: { ...data, createdById: staff.id } });
+    await askIncomingTenants();
+    // Told about a new document, not about an edit.
+    const waiting = old
+      ? []
+      : await prisma.requiredDocumentTenant.findMany({
+          where: { documentId: saved.id, tenant: INCOMING_TENANT },
+          select: { tenant: { select: { userId: true } } },
         });
-      }
-      if (added.length) {
-        await tx.requiredDocumentTenant.createMany({
-          data: added.map((t) => ({ documentId: doc.id, tenantId: t.id })),
-          skipDuplicates: true,
-        });
-      }
-      return doc;
-    });
 
     await recordAudit(staff.id, {
       area: "TENANTS",
       action: old ? "CHANGED" : "CREATED",
       targetId: saved.id,
-      summary: `${old ? "Changed" : "Added"} the required document ${title}${
-        added.length ? `, assigned to ${added.length} tenant${added.length === 1 ? "" : "s"}` : ""
-      }`,
+      summary: `${old ? "Changed" : "Added"} the required document ${title}`,
     });
 
     after(async () => {
       if (old && formChanged) await removeFiles([old.file]);
-      if (added.length) {
-        await notify("MERCHANT_APPLICATION_UPDATE", {
-          recipients: added.map((t) => t.userId),
-          title: `Document needed: ${title}`,
-          message: `The mall office asks for your ${title}.${dueOn ? ` Submit it by ${dateText(dueOn)}.` : ""} Upload it in Documents.`,
-          link: TENANT_PAGE,
-        });
-      }
-      if (old && newDeadline) {
-        const waiting = await prisma.requiredDocumentTenant.findMany({
-          where: {
-            documentId: old.id,
-            status: { in: ["WAITING", "RETURNED"] },
-            tenantId: { notIn: added.map((t) => t.id) },
-          },
-          select: { tenant: { select: { userId: true } } },
-        });
-        if (waiting.length) {
-          await notify("MERCHANT_APPLICATION_UPDATE", {
-            recipients: waiting.map((w) => w.tenant.userId),
-            title: `New deadline: ${title}`,
-            message: `Please submit your ${title} by ${dateText(dueOn)}.`,
-            link: TENANT_PAGE,
-          });
-        }
-      }
+      if (!waiting.length) return;
+      await notify("MERCHANT_APPLICATION_UPDATE", {
+        recipients: waiting.map((w) => w.tenant.userId),
+        title: `Document needed: ${title}`,
+        message: `The mall office asks for your ${title}. Upload it in Documents.`,
+        link: TENANT_PAGE,
+      });
     });
     refreshPages();
-    return { success: true as const, id: saved.id };
+    return { success: true as const, told: waiting.length };
   } catch (e) {
     return errorOf(e, "Couldn't save the document. Please try again.");
   }
@@ -363,14 +287,11 @@ export async function uploadForTenantAction(assignmentId: string, input: StoredD
   }
 }
 
-/** Mall office: a 5-minute link to the attached form, or to a tenant's copy. */
-export async function openRequiredDocumentAction(kind: "FORM" | "COPY", id: string) {
+/** Mall office: a 5-minute link to the attached form. */
+export async function openRequiredFormAction(id: string) {
   try {
     await staffOnly();
-    const row =
-      kind === "FORM"
-        ? await prisma.requiredDocument.findUnique({ where: { id: String(id) }, select: { file: true } })
-        : await prisma.requiredDocumentTenant.findUnique({ where: { id: String(id) }, select: { file: true } });
+    const row = await prisma.requiredDocument.findUnique({ where: { id: String(id) }, select: { file: true } });
     const file = fileOf(row?.file);
     if (!file) return fail("There's no file to open.");
     return { success: true as const, url: await privateFileUrl(file.url, file.key) };
@@ -384,7 +305,6 @@ export type MyRequiredDocument = {
   title: string;
   description: string;
   requirements: string;
-  dueOn: string | null;
   /** The form the office attached. */
   form: FileInfo | null;
   status: RequiredDocStatus;
@@ -393,10 +313,11 @@ export type MyRequiredDocument = {
   returnedReason: string | null;
 };
 
-/** Tenant owner: what the mall office asked this tenant for, soonest deadline first. */
+/** Tenant owner: what the mall office asks this tenant for, by name. */
 export async function getMyRequiredDocumentsAction() {
   try {
     const owner = await requireTenantOwner();
+    if (owner.status === "PENDING") await askIncomingTenants(owner.id);
     const rows = await prisma.requiredDocumentTenant.findMany({
       where: { tenantId: owner.id },
       include: { document: true },
@@ -407,14 +328,13 @@ export async function getMyRequiredDocumentsAction() {
         title: r.document.title,
         description: r.document.description ?? "",
         requirements: r.document.requirements ?? "",
-        dueOn: r.document.dueOn,
         form: fileInfo(r.document.file),
         status: r.status as RequiredDocStatus,
         file: fileInfo(r.file),
         submittedAt: r.submittedAt?.toISOString() ?? null,
         returnedReason: r.returnedReason,
       }))
-      .sort((a, b) => (a.dueOn ?? "9999").localeCompare(b.dueOn ?? "9999") || a.title.localeCompare(b.title));
+      .sort((a, b) => a.title.localeCompare(b.title));
     return { success: true as const, data: list };
   } catch (e) {
     return errorOf(e, "Couldn't load the documents the mall office asked for.");
@@ -455,11 +375,29 @@ export async function submitRequiredDocumentAction(id: string, input: StoredDocu
     if (!count) return fail("The mall office already accepted this document.");
     after(async () => {
       await removeFiles([row.file]);
+      // Waiting for verification, and this upload completed the list.
+      const tenant =
+        owner.status === "PENDING"
+          ? await prisma.tenant.findUnique({
+              where: { id: owner.id },
+              select: { documents: true, requiredDocuments: { select: { status: true, document: { select: { title: true } } } } },
+            })
+          : null;
+      const ready =
+        !!tenant &&
+        documentCheck(
+          Array.isArray(tenant.documents) ? (tenant.documents as TenantDocument[]) : [],
+          toPHDateInput(systemNow()),
+          tenant.requiredDocuments.map((a) => ({ title: a.document.title, status: a.status })),
+        ).ready;
+      const shop = owner.shopName || "A tenant";
       await notify("NEW_TENANT_APPLICATION", {
         roles: ["ADMIN"],
-        title: `Document to check: ${owner.shopName || "Tenant"}`,
-        message: `${owner.shopName || "A tenant"} ${row.file ? "replaced" : "submitted"} their ${row.document.title}.`,
-        link: ADMIN_PAGE,
+        title: `${ready ? "Ready to verify" : "Document to check"}: ${owner.shopName || "Tenant"}`,
+        message: ready
+          ? `${shop} submitted every required document. Check them, then verify the account.`
+          : `${shop} ${row.file ? "replaced" : "submitted"} their ${row.document.title}.`,
+        link: `/admindashboard/tenant-monitoring?tenant=${owner.id}`,
       });
     });
     refreshPages();

@@ -10,10 +10,13 @@ import { auditEntry, auditedIfChanged, auditor } from "@/lib/audit-server";
 import { previousShopOfUnit, shopNames } from "@/lib/shops";
 import { after } from "next/server";
 import { revalidatePath } from "next/cache";
-import { prisma } from "@srmall/database";
+import { prisma, type Prisma } from "@srmall/database";
+import { CUSTOMER_ROLES } from "@/lib/account-roles";
+import { cancelInvitations } from "@/lib/account-roles-server";
+import { recordTenantExit } from "@/lib/tenant-history";
 import { floorLabel } from "@/lib/floors";
 import { listFloors } from "@/lib/floors-server";
-import { AccessDenied, currentAccount, requireStaff } from "@/lib/auth-server";
+import { AccessDenied, currentAccount, forgetAccount, requireStaff } from "@/lib/auth-server";
 import { notify } from "@/lib/notify";
 import { phDayStart, formatPHDate } from "@/lib/ph-date";
 import { TENANT_DOCUMENTS, type TenantDocument } from "@/lib/tenant-onboarding";
@@ -198,6 +201,8 @@ export async function getRentASpaceAction() {
         shopName: tenant.shopName,
         /** The mall office verified the account; until then no rent requests. */
         verified: tenant.status === "ACTIVE",
+        /** The last lease ended: the shop is closed, not waiting for verification. */
+        ended: tenant.status === "PAST",
         /** What the storefront still lacks (for the Home checklist). */
         storefront: {
           logo: !!shop?.logoUrl,
@@ -255,6 +260,7 @@ export async function createRentRequestAction(input: { unitId: string; months: n
     if (tenant.status === "PENDING") {
       return fail("Your account isn't verified yet. Upload your documents on Home; once the mall office verifies them you can rent a space.");
     }
+    if (tenant.status !== "ACTIVE") return fail("Your account can't send rent requests right now. Please contact the mall office.");
     const unitId = String(input?.unitId ?? "");
     const months = Number(input?.months);
     const note = String(input?.note ?? "").trim().slice(0, 1000) || null;
@@ -427,6 +433,7 @@ export async function listRentRequestsAction(): Promise<{ success: true; data: R
             businessAddress: true,
             status: true,
             documents: true,
+            requiredDocuments: { select: { id: true, file: true, document: { select: { title: true } } } },
             user: { select: { name: true, email: true } },
             leases: { where: { status: "ACTIVE" }, select: { unitId: true } },
           },
@@ -465,7 +472,13 @@ export async function listRentRequestsAction(): Promise<{ success: true; data: R
           ownerName: r.tenant.user.name,
           ownerEmail: r.tenant.user.email,
           status: r.tenant.status,
-          documents: docs.map((d) => ({ type: d.type, label: label(d.type), name: d.name })),
+          documents: [
+            // Files for the documents the admin requires, then the ones sent before that.
+            ...r.tenant.requiredDocuments
+              .filter((a) => a.file)
+              .map((a) => ({ type: `${REQUIRED_PREFIX}${a.id}`, label: a.document.title, name: (a.file as { name?: string }).name ?? "document" })),
+            ...docs.map((d) => ({ type: d.type, label: label(d.type), name: d.name })),
+          ],
           activeSpaces: r.tenant.leases.map((l) => l.unitId),
         },
         space: s ? { floor: s.floor, category: s.category, sqm: s.sqm_size, monthlyRent: s.base_rent, status: s.status } : null,
@@ -483,11 +496,23 @@ export async function listRentRequestsAction(): Promise<{ success: true; data: R
   }
 }
 
-/** Short-lived link to one of a tenant's onboarding documents. */
+/** Marks a file for a document the admin requires, next to the older kinds of file. */
+const REQUIRED_PREFIX = "required:";
+
+/** Short-lived link to one of a tenant's documents. */
 export async function getTenantDocumentLinkAction(tenantId: string, type: string) {
   try {
     // Rent Requests (Leasing) and Tenant Monitoring both show these.
     await requireStaffAny("leasing", "tenant_monitoring");
+    if (String(type).startsWith(REQUIRED_PREFIX)) {
+      const row = await prisma.requiredDocumentTenant.findFirst({
+        where: { id: String(type).slice(REQUIRED_PREFIX.length), tenantId: String(tenantId) },
+        select: { file: true },
+      });
+      const file = row?.file as { url: string; key?: string } | null | undefined;
+      if (!file) return fail("Document not found.");
+      return { success: true as const, url: await privateFileUrl(file.url, file.key) };
+    }
     const tenant = await prisma.tenant.findUnique({ where: { id: String(tenantId) }, select: { documents: true } });
     const docs = Array.isArray(tenant?.documents) ? (tenant!.documents as TenantDocument[]) : [];
     const doc = docs.find((d) => d.type === type);
@@ -713,6 +738,8 @@ export type RenewalRow = {
   stage: RenewalStage | null;
   endReason: string | null;
   endedAt: string | null;
+  /** Ended, and Recover can bring back the shop, the unit or both. */
+  recoverable: boolean;
   lastInvoiceId: string | null;
   /** A rent bill sent for the coming period and not yet paid. */
   openBill: { invoiceNumber: string; amount: number; months: number; checking: boolean; periodEnd: string } | null;
@@ -762,7 +789,7 @@ export async function listRenewalsAction(): Promise<
       where: { OR: [{ status: "ACTIVE" }, { status: "ENDED", endedAt: { gte: since } }] },
       orderBy: { endDate: "asc" },
       include: {
-        tenant: { select: { shopName: true, user: { select: { name: true } } } },
+        tenant: { select: { shopName: true, status: true, user: { select: { name: true } } } },
         invoices: {
           orderBy: { createdAt: "desc" },
           select: { id: true, invoiceNumber: true, amount: true, status: true, periodStart: true, periodEnd: true },
@@ -775,14 +802,12 @@ export async function listRenewalsAction(): Promise<
         },
       },
     });
-    const floors = new Map(
-      (
-        await prisma.areaSlot.findMany({
-          where: { unit_id: { in: leases.map((l) => l.unitId) } },
-          select: { unit_id: true, floor: true },
-        })
-      ).map((s) => [s.unit_id, s.floor]),
-    );
+    const slots = await prisma.areaSlot.findMany({
+      where: { unit_id: { in: leases.map((l) => l.unitId) } },
+      select: { unit_id: true, floor: true, status: true },
+    });
+    const floors = new Map(slots.map((s) => [s.unit_id, s.floor]));
+    const free = new Set(slots.filter((s) => s.status === "AVAILABLE").map((s) => s.unit_id));
     // The daily job leaves an overdue lease alone while one of these holds.
     const holds = new Map(
       await Promise.all(
@@ -813,6 +838,7 @@ export async function listRenewalsAction(): Promise<
           stage: l.status === "ACTIVE" ? renewalStage(l.endDate, settings) : null,
           endReason: l.endReason,
           endedAt: l.endedAt?.toISOString() ?? null,
+          recoverable: l.status === "ENDED" && (l.tenant.status === "PAST" || (l.tenant.status === "ACTIVE" && free.has(l.unitId))),
           lastInvoiceId: l.invoices.find((i) => i.status === "PAID")?.id ?? null,
           openBill: openBillOf(l),
           hold: holds.get(l.id) ?? null,
@@ -830,111 +856,123 @@ export async function listRenewalsAction(): Promise<
   }
 }
 
+/** Money for an active lease: settles an open rent bill first, then extends the paid-through date. */
+async function renewLease(
+  tx: Prisma.TransactionClient,
+  leaseId: string,
+  pay: ReturnType<typeof checkPayment>,
+  by: Awaited<ReturnType<typeof staffActor>>,
+  audit: Awaited<ReturnType<typeof auditor>>,
+) {
+  const lease = await tx.lease.findUnique({
+    where: { id: String(leaseId) },
+    include: {
+      tenant: { select: { userId: true, shopName: true } },
+      contracts: { where: { cancelledAt: null }, select: { startDate: true, endDate: true } },
+    },
+  });
+  if (!lease || lease.status !== "ACTIVE") {
+    throw new UserError("This lease has ended. The tenant needs to send a new rent request.");
+  }
+  // A bill already sent for the coming period is paid by this money first.
+  const open = (
+    await tx.invoice.findMany({
+      where: { leaseId: lease.id, status: { in: OPEN_BILL }, periodStart: { not: null }, periodEnd: { not: null } },
+      select: { id: true, invoiceNumber: true, amount: true, status: true, periodStart: true, periodEnd: true },
+    })
+  ).find((b) => sameDay(b.periodStart!, lease.endDate));
+  const covered = open ? monthsCovered(open.periodStart!, open.periodEnd!) : 0;
+  const rest = pay.months - covered;
+  const restAmount = Math.round((pay.amount - (open?.amount ?? 0)) * 100) / 100;
+  if (open) {
+    if (open.status === "REVIEWING") {
+      throw new UserError(`A deposit slip is waiting for bill ${open.invoiceNumber}. Approve or reject it on Payments first.`);
+    }
+    const exact = `bill ${open.invoiceNumber}, ${peso(open.amount)} for ${covered} month${covered === 1 ? "" : "s"}`;
+    if (rest < 0) throw new UserError(`There is an open ${exact}. Record at least ${covered} months.`);
+    if (rest === 0 && restAmount !== 0) throw new UserError(`The amount must match the open ${exact}.`);
+    if (rest > 0 && restAmount <= 0) throw new UserError(`The amount must cover the open ${exact}, plus the extra months.`);
+  }
+  const newEnd = paidThroughAfter(lease.endDate, pay.months, open ? { months: covered, periodEnd: open.periodEnd! } : null);
+  // Several months can't run past the contract. One month at a time still can,
+  // so a tenant waiting for a new contract isn't removed for being unable to pay.
+  const until = contractedUntil(lease.contracts);
+  if (until && pay.months > 1 && daysUntil(newEnd, until) > 0) {
+    throw new UserError(
+      `This goes past the contract, which covers up to ${formatPHDate(addDays(until, -1))}. Make the new contract first, or record 1 month at a time.`,
+    );
+  }
+  const moved = await tx.lease.updateMany({
+    where: { id: lease.id, status: "ACTIVE", endDate: lease.endDate },
+    data: { endDate: newEnd, noticesSent: [] },
+  });
+  if (!moved.count) throw new UserError("Someone just updated this lease. Reload and try again.");
+  await tx.auditLog.create({
+    data: audit({
+      area: "LEASES",
+      action: "CHANGED",
+      targetId: lease.id,
+      summary: `Renewed the lease of ${lease.tenant.shopName || "New shop"}, Unit ${lease.unitId}`,
+      changes: [
+        ...auditChanges([["Paid through", formatPHDate(lease.endDate), formatPHDate(newEnd)]]),
+        ...auditFacts("after", [["Amount received", peso(pay.amount)]]),
+      ],
+    }),
+  });
+  if (open) {
+    const settled = await tx.invoice.updateMany({
+      where: { id: open.id, status: open.status },
+      data: { status: "PAID", paidAt: pay.paidAt, paymentMethod: pay.method, referenceNo: pay.referenceNo },
+    });
+    if (!settled.count) throw new UserError("The open bill just changed. Reload and try again.");
+    await logPayment(tx, {
+      invoiceId: open.id,
+      invoiceNumber: open.invoiceNumber,
+      tenantId: lease.tenantId,
+      action: "RECORDED",
+      amount: open.amount,
+      method: pay.method,
+      referenceNo: pay.referenceNo,
+      paidOn: pay.paidAt,
+      by,
+    });
+    if (!rest) return { lease, newEnd, invoice: { id: open.id, invoiceNumber: open.invoiceNumber, amount: open.amount }, received: pay.amount };
+  }
+  const invoice = await createPaidInvoice(tx, {
+    ...pay,
+    months: open ? rest : pay.months,
+    amount: open ? restAmount : pay.amount,
+    tenantId: lease.tenantId,
+    leaseId: lease.id,
+    unitId: lease.unitId,
+    monthlyRent: lease.monthlyRent,
+    periodStart: open ? open.periodEnd! : lease.endDate,
+    kind: "Renewal",
+  }, by);
+  return { lease, newEnd, invoice, received: pay.amount };
+}
+
+/** A renewal's thank-you and e-invoice. */
+async function sendRenewalNotices(out: Awaited<ReturnType<typeof renewLease>>) {
+  await notify("PAYMENT_CONFIRMED", {
+    recipients: [out.lease.tenant.userId],
+    unitId: out.lease.unitId,
+    title: `Lease renewed: Unit ${out.lease.unitId}`,
+    message: `Thank you. Unit ${out.lease.unitId} is now paid through ${formatPHDate(out.newEnd)} (${peso(out.received)}).`,
+    link: "/tenantdashboard/rent-a-space",
+    email: false,
+  });
+  await sendInvoiceNotice(out.lease.tenant.userId, out.invoice, out.lease.unitId);
+}
+
 export async function recordRenewalAction(leaseId: string, form: PaymentForm) {
   try {
     const staff = await requireStaffAny("leasing", "payments");
     const pay = checkPayment(form);
     const by = await staffActor(staff.id);
     const audit = await auditor(staff.id);
-    const out = await prisma.$transaction(async (tx) => {
-      const lease = await tx.lease.findUnique({
-        where: { id: String(leaseId) },
-        include: {
-          tenant: { select: { userId: true, shopName: true } },
-          contracts: { where: { cancelledAt: null }, select: { startDate: true, endDate: true } },
-        },
-      });
-      if (!lease || lease.status !== "ACTIVE") {
-        throw new UserError("This lease has ended. The tenant needs to send a new rent request.");
-      }
-      // A bill already sent for the coming period is paid by this money first.
-      const open = (
-        await tx.invoice.findMany({
-          where: { leaseId: lease.id, status: { in: OPEN_BILL }, periodStart: { not: null }, periodEnd: { not: null } },
-          select: { id: true, invoiceNumber: true, amount: true, status: true, periodStart: true, periodEnd: true },
-        })
-      ).find((b) => sameDay(b.periodStart!, lease.endDate));
-      const covered = open ? monthsCovered(open.periodStart!, open.periodEnd!) : 0;
-      const rest = pay.months - covered;
-      const restAmount = Math.round((pay.amount - (open?.amount ?? 0)) * 100) / 100;
-      if (open) {
-        if (open.status === "REVIEWING") {
-          throw new UserError(`A deposit slip is waiting for bill ${open.invoiceNumber}. Approve or reject it on Payments first.`);
-        }
-        const exact = `bill ${open.invoiceNumber}, ${peso(open.amount)} for ${covered} month${covered === 1 ? "" : "s"}`;
-        if (rest < 0) throw new UserError(`There is an open ${exact}. Record at least ${covered} months.`);
-        if (rest === 0 && restAmount !== 0) throw new UserError(`The amount must match the open ${exact}.`);
-        if (rest > 0 && restAmount <= 0) throw new UserError(`The amount must cover the open ${exact}, plus the extra months.`);
-      }
-      const newEnd = paidThroughAfter(lease.endDate, pay.months, open ? { months: covered, periodEnd: open.periodEnd! } : null);
-      // Several months can't run past the contract. One month at a time still can,
-      // so a tenant waiting for a new contract isn't removed for being unable to pay.
-      const until = contractedUntil(lease.contracts);
-      if (until && pay.months > 1 && daysUntil(newEnd, until) > 0) {
-        throw new UserError(
-          `This goes past the contract, which covers up to ${formatPHDate(addDays(until, -1))}. Make the new contract first, or record 1 month at a time.`,
-        );
-      }
-      const moved = await tx.lease.updateMany({
-        where: { id: lease.id, status: "ACTIVE", endDate: lease.endDate },
-        data: { endDate: newEnd, noticesSent: [] },
-      });
-      if (!moved.count) throw new UserError("Someone just updated this lease. Reload and try again.");
-      await tx.auditLog.create({
-        data: audit({
-          area: "LEASES",
-          action: "CHANGED",
-          targetId: lease.id,
-          summary: `Renewed the lease of ${lease.tenant.shopName || "New shop"}, Unit ${lease.unitId}`,
-          changes: [
-            ...auditChanges([["Paid through", formatPHDate(lease.endDate), formatPHDate(newEnd)]]),
-            ...auditFacts("after", [["Amount received", peso(pay.amount)]]),
-          ],
-        }),
-      });
-      if (open) {
-        const settled = await tx.invoice.updateMany({
-          where: { id: open.id, status: open.status },
-          data: { status: "PAID", paidAt: pay.paidAt, paymentMethod: pay.method, referenceNo: pay.referenceNo },
-        });
-        if (!settled.count) throw new UserError("The open bill just changed. Reload and try again.");
-        await logPayment(tx, {
-          invoiceId: open.id,
-          invoiceNumber: open.invoiceNumber,
-          tenantId: lease.tenantId,
-          action: "RECORDED",
-          amount: open.amount,
-          method: pay.method,
-          referenceNo: pay.referenceNo,
-          paidOn: pay.paidAt,
-          by,
-        });
-        if (!rest) return { lease, newEnd, invoice: { id: open.id, invoiceNumber: open.invoiceNumber, amount: open.amount }, received: pay.amount };
-      }
-      const invoice = await createPaidInvoice(tx, {
-        ...pay,
-        months: open ? rest : pay.months,
-        amount: open ? restAmount : pay.amount,
-        tenantId: lease.tenantId,
-        leaseId: lease.id,
-        unitId: lease.unitId,
-        monthlyRent: lease.monthlyRent,
-        periodStart: open ? open.periodEnd! : lease.endDate,
-        kind: "Renewal",
-      }, by);
-      return { lease, newEnd, invoice, received: pay.amount };
-    });
-    after(async () => {
-      await notify("PAYMENT_CONFIRMED", {
-        recipients: [out.lease.tenant.userId],
-        unitId: out.lease.unitId,
-        title: `Lease renewed: Unit ${out.lease.unitId}`,
-        message: `Thank you. Unit ${out.lease.unitId} is now paid through ${formatPHDate(out.newEnd)} (${peso(out.received)}).`,
-        link: "/tenantdashboard/rent-a-space",
-        email: false,
-      });
-      await sendInvoiceNotice(out.lease.tenant.userId, out.invoice, out.lease.unitId);
-    });
+    const out = await prisma.$transaction((tx) => renewLease(tx, leaseId, pay, by, audit));
+    after(() => sendRenewalNotices(out));
     revalidateLeasing();
     return { success: true as const, invoiceId: out.invoice.id, paidThrough: out.newEnd.toISOString() };
   } catch (e) {
@@ -1037,7 +1075,7 @@ export async function endLeaseAction(leaseId: string, reason: string) {
       notify("EXPIRING_CONTRACTS", {
         recipients: [lease.tenant.userId],
         title: `Lease ended: Unit ${lease.unitId}`,
-        message: `Your lease for Unit ${lease.unitId} was ended by the management office. Reason: ${why}`,
+        message: `Your lease for Unit ${lease.unitId} was ended by the management office. Reason: ${why} Your shop is not deleted. Contact the office if you want it back.`,
         link: "/tenantdashboard/rent-a-space",
       }),
     );
@@ -1045,6 +1083,274 @@ export async function endLeaseAction(leaseId: string, reason: string) {
     return { success: true as const };
   } catch (e) {
     return errorOf(e, "Couldn't end the lease.");
+  }
+}
+
+/**
+ * A tenant without a lease (verified, no space) leaves the mall: same result as
+ * ending the last lease. Any unit still held under the account is freed.
+ */
+export async function moveToHistoryAction(tenantId: string, reason: string) {
+  try {
+    const staff = await requireStaff("leasing");
+    const why = String(reason ?? "").trim().slice(0, 500);
+    if (why.length < 3) return fail("Write the reason.");
+    const tenant = await prisma.tenant.findUnique({
+      where: { id: String(tenantId) },
+      select: { id: true, userId: true, shopName: true, status: true, leases: { where: { status: "ACTIVE" }, select: { id: true } } },
+    });
+    if (!tenant || ["PAST", "PENDING", "REJECTED"].includes(tenant.status)) return fail("This account is not a current tenant.");
+    if (tenant.leases.length) return fail("This tenant still has a lease. End the lease instead.");
+    const entry = await auditEntry(staff.id, {
+      area: "TENANTS",
+      action: "ENDED",
+      targetId: tenant.id,
+      summary: `Moved ${tenant.shopName || "New shop"} to Tenant History`,
+      changes: auditChanges([["Status", tenant.status, "PAST"]]),
+      reason: why,
+    });
+    await prisma.$transaction(async (tx) => {
+      const moved = await tx.tenant.updateMany({
+        where: { id: tenant.id, status: tenant.status, leases: { none: { status: "ACTIVE" } } },
+        data: { status: "PAST", unitId: "PENDING_ASSIGNMENT", isOpen: false },
+      });
+      if (!moved.count) throw new UserError("This tenant just changed. Reload and try again.");
+      await tx.areaSlot.updateMany({
+        where: { status: "OCCUPIED", tenant_id: { in: [tenant.id, tenant.userId] } },
+        data: { status: "AVAILABLE", tenant_id: null },
+      });
+      await tx.auditLog.create({ data: entry });
+    });
+    await recordTenantExit(tenant.id, "MARKED_PAST", { endedById: staff.id, note: why });
+    after(() =>
+      notify("EXPIRING_CONTRACTS", {
+        recipients: [tenant.userId],
+        title: "Your shop is closed",
+        message: `The management office closed ${tenant.shopName || "your shop"}. Reason: ${why} Nothing was deleted. Contact the office to open it again.`,
+        link: "/tenantdashboard/rent-a-space",
+      }),
+    );
+    revalidateLeasing();
+    return { success: true as const };
+  } catch (e) {
+    return errorOf(e, "Couldn't move this tenant.");
+  }
+}
+
+export type RecoveryInfo = {
+  shopName: string;
+  /** Already a current tenant: only the unit comes back. */
+  shopActive: boolean;
+  unpaid: number;
+  /** Units that ended together with this one and are still free: recovered one by one on Renewals. */
+  otherUnits: string[];
+  /** The lease that ended, when there is one. */
+  lease: {
+    id: string;
+    unitId: string;
+    /** Nobody else has the unit. */
+    free: boolean;
+    paidThrough: string;
+    monthlyRent: number;
+    /** Past the grace period: it needs a payment to come back. */
+    overdue: boolean;
+    /** The fewest months that bring it back inside the grace period. */
+    monthsNeeded: number;
+    openBill: { invoiceNumber: string; amount: number; months: number; checking: boolean } | null;
+  } | null;
+};
+
+/** What Recover can bring back for a shop that left, or for one ended lease. */
+export async function getRecoveryAction(tenantId: string, leaseId?: string): Promise<{ success: true; data: RecoveryInfo } | Fail> {
+  try {
+    await requireStaff("leasing");
+    const [tenant, settings] = await Promise.all([
+      prisma.tenant.findUnique({
+        where: { id: String(tenantId) },
+        select: {
+          shopName: true,
+          status: true,
+          leases: {
+            where: { status: "ENDED", ...(leaseId && { id: String(leaseId) }) },
+            orderBy: { endedAt: "desc" },
+            take: 20,
+            include: {
+              invoices: {
+                orderBy: { createdAt: "desc" },
+                select: { id: true, invoiceNumber: true, amount: true, status: true, periodStart: true, periodEnd: true },
+              },
+            },
+          },
+        },
+      }),
+      getLeaseSettings(),
+    ]);
+    if (!tenant) return fail("This shop was deleted, so it can't be recovered.");
+    const lease = tenant.leases[0];
+    const dayBefore = (lease?.endedAt?.getTime() ?? 0) - 86_400_000;
+    const others = tenant.leases.slice(1).filter((l) => l.unitId !== lease.unitId && (l.endedAt?.getTime() ?? 0) >= dayBefore);
+    const [slots, owed] = await Promise.all([
+      prisma.areaSlot.findMany({
+        where: { unit_id: { in: [lease, ...others].flatMap((l) => (l ? [l.unitId] : [])) }, status: "AVAILABLE" },
+        select: { unit_id: true },
+      }),
+      prisma.invoice.aggregate({
+        where: { tenantId: String(tenantId), status: { notIn: ["PAID", "PAST", "REJECTED", "VOID"] } },
+        _sum: { amount: true },
+      }),
+    ]);
+    const free = new Set(slots.map((s) => s.unit_id));
+    const open = lease ? openBillOf(lease) : null;
+    const overdue = !!lease && renewalStage(lease.endDate, settings) === "OVERDUE";
+    let monthsNeeded = open?.months ?? 1;
+    if (lease && overdue) {
+      while (
+        monthsNeeded < MAX_MONTHS &&
+        renewalStage(paidThroughAfter(lease.endDate, monthsNeeded, open), settings) === "OVERDUE"
+      ) {
+        monthsNeeded++;
+      }
+    }
+    return {
+      success: true,
+      data: {
+        shopName: tenant.shopName,
+        shopActive: tenant.status !== "PAST",
+        unpaid: owed._sum.amount ?? 0,
+        otherUnits: [...new Set(others.map((l) => l.unitId))].filter((u) => free.has(u)),
+        lease: lease
+          ? {
+              id: lease.id,
+              unitId: lease.unitId,
+              free: free.has(lease.unitId),
+              paidThrough: lease.endDate.toISOString(),
+              monthlyRent: lease.monthlyRent,
+              overdue,
+              monthsNeeded,
+              openBill: open && { invoiceNumber: open.invoiceNumber, amount: open.amount, months: open.months, checking: open.checking },
+            }
+          : null,
+      },
+    };
+  } catch (e) {
+    return errorOf(e, "Couldn't check this shop.");
+  }
+}
+
+/**
+ * Bring back a shop from Tenant History: the account is a verified tenant again,
+ * with its shop, products, reviews and bills. With `leaseId` the ended lease
+ * continues in the same unit; past the grace period that needs a payment.
+ */
+export async function recoverShopAction(input: { tenantId: string; leaseId?: string | null; payment?: PaymentForm | null }) {
+  try {
+    const staff = await requireStaff("leasing");
+    const tenantId = String(input?.tenantId ?? "");
+    const leaseId = input?.leaseId ? String(input.leaseId) : null;
+    const pay = leaseId && input?.payment ? checkPayment(input.payment) : null;
+    const [by, audit, settings] = await Promise.all([staffActor(staff.id), auditor(staff.id), getLeaseSettings()]);
+
+    const out = await prisma.$transaction(async (tx) => {
+      const tenant = await tx.tenant.findUnique({
+        where: { id: tenantId },
+        select: { id: true, userId: true, shopName: true, status: true, user: { select: { role: true, isBlacklisted: true } } },
+      });
+      if (!tenant) throw new UserError("This shop was deleted, so it can't be recovered.");
+      const wasPast = tenant.status === "PAST";
+      if (!wasPast && (!leaseId || tenant.status !== "ACTIVE")) throw new UserError("This shop is not in Tenant History any more. Reload the page.");
+      const fromCustomer = CUSTOMER_ROLES.includes(tenant.user.role);
+      if (!fromCustomer && tenant.user.role !== "TENANT") throw new UserError("This account is a staff account now, so its shop can't be recovered.");
+      if (tenant.user.isBlacklisted) throw new UserError("This account is suspended. Unblock it in User Management first.");
+
+      if (wasPast) {
+        const back = await tx.tenant.updateMany({
+          where: { id: tenant.id, status: "PAST" },
+          data: { status: "ACTIVE", unitId: "PENDING_ASSIGNMENT", isOpen: true },
+        });
+        if (!back.count) throw new UserError("Someone just recovered this shop. Reload the page.");
+        if (fromCustomer) await tx.user.update({ where: { id: tenant.userId }, data: { role: "TENANT" } });
+      }
+
+      let unitId: string | null = null;
+      let renewed: Awaited<ReturnType<typeof renewLease>> | null = null;
+      let others: string[] = [];
+      if (leaseId) {
+        const lease = await tx.lease.findUnique({ where: { id: leaseId }, select: { tenantId: true, unitId: true, status: true, endDate: true } });
+        if (!lease || lease.tenantId !== tenant.id || lease.status !== "ENDED") throw new UserError("This lease can't be recovered. Reload the page.");
+        unitId = lease.unitId;
+        const claimed = await tx.areaSlot.updateMany({
+          where: { unit_id: unitId, status: "AVAILABLE" },
+          data: { status: "OCCUPIED", tenant_id: tenant.userId },
+        });
+        if (!claimed.count) throw new UserError(`Unit ${unitId} is not available any more. Recover the shop without the unit instead.`);
+        const reopened = await tx.lease.updateMany({
+          where: { id: leaseId, status: "ENDED" },
+          data: { status: "ACTIVE", endedAt: null, endReason: null, noticesSent: [] },
+        });
+        if (!reopened.count) throw new UserError("Someone just recovered this lease. Reload the page.");
+        if (pay) renewed = await renewLease(tx, leaseId, pay, by, audit);
+        // Otherwise the daily job would end it again tonight.
+        if (renewalStage(renewed?.newEnd ?? lease.endDate, settings) === "OVERDUE") {
+          throw new UserError(
+            pay
+              ? `This payment covers up to ${formatPHDate(renewed!.newEnd)}, which is still past the grace period. Add more months.`
+              : "The rent is past the grace period. Record a payment to bring the unit back.",
+          );
+        }
+        // Anyone else waiting on this space hears it's gone.
+        const waiting = await tx.rentRequest.findMany({
+          where: { unitId, status: "PENDING" },
+          select: { id: true, tenant: { select: { userId: true } } },
+        });
+        await tx.rentRequest.updateMany({
+          where: { id: { in: waiting.map((w) => w.id) } },
+          data: { status: "REJECTED", adminComment: "This space was rented to another tenant.", decidedById: staff.id, decidedAt: systemNow() },
+        });
+        others = waiting.map((w) => w.tenant.userId).filter((id) => id !== tenant.userId);
+        await syncTenantUnit(tx, tenant.id);
+        await tx.tenant.update({ where: { id: tenant.id }, data: { isOpen: true } });
+      }
+      const name = tenant.shopName || "New shop";
+      await tx.auditLog.create({
+        data: audit({
+          area: leaseId ? "LEASES" : "TENANTS",
+          action: "RECOVERED",
+          targetId: leaseId ?? tenant.id,
+          summary: wasPast ? `Recovered the shop ${name}${unitId ? ` with Unit ${unitId}` : ""}` : `Recovered the lease of ${name}, Unit ${unitId}`,
+          changes: wasPast ? auditChanges([["Status", "PAST", "ACTIVE"]]) : [],
+        }),
+      });
+      return { tenant, wasPast, fromCustomer, unitId, renewed, others };
+    });
+
+    if (out.fromCustomer) await cancelInvitations(out.tenant.userId);
+    forgetAccount(out.tenant.userId);
+    after(async () => {
+      await notify("MERCHANT_APPLICATION_UPDATE", {
+        recipients: [out.tenant.userId],
+        ...(out.unitId && { unitId: out.unitId }),
+        title: out.wasPast ? "Your shop is back" : `Unit ${out.unitId} is yours again`,
+        message: out.unitId
+          ? `The mall office recovered ${out.wasPast ? `${out.tenant.shopName || "your shop"} and ` : ""}your lease for Unit ${out.unitId}.${out.fromCustomer ? " Sign in again as a tenant." : ""}`
+          : `The mall office recovered ${out.tenant.shopName || "your shop"}. Your account is verified, so you can request a space.${out.fromCustomer ? " Sign in again as a tenant." : ""}`,
+        link: "/tenantdashboard/rent-a-space",
+      });
+      if (out.renewed) await sendRenewalNotices(out.renewed);
+      if (out.others.length) {
+        await notify("MERCHANT_APPLICATION_UPDATE", {
+          recipients: out.others,
+          title: `Rent request closed: Unit ${out.unitId}`,
+          message: `Unit ${out.unitId} was rented to another tenant. You can request a different space.`,
+          link: "/tenantdashboard/rent-a-space",
+          email: false,
+        });
+      }
+    });
+    revalidateLeasing();
+    return { success: true as const, unitId: out.unitId };
+  } catch (e) {
+    if ((e as { code?: string })?.code === "P2002") return fail("This space already has an active lease.");
+    return errorOf(e, "Couldn't recover this shop.");
   }
 }
 

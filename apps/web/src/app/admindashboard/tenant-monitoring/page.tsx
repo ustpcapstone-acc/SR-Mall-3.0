@@ -30,6 +30,8 @@ import { RegisterTenantModal } from "@/components/admin/register-tenant-modal";
 import { RecordCashPaymentModal } from "@/components/admin/record-cash-payment-modal";
 import { RecordPaymentGuide } from "@/components/admin/record-payment-guide";
 import { PaymentHistory } from "@/components/admin/payment-history";
+import { TenantHistory } from "@/components/admin/tenant-history";
+import { EndLeaseDialog, type EndTarget } from "@/components/leasing/end-lease-dialog";
 import { ContractsList } from "@/components/leasing/contracts-list";
 import { PeriodReportPanel } from "@/components/admin/period-report";
 import { TermsAgreedList } from "@/components/admin/terms-agreed";
@@ -64,6 +66,7 @@ import {
 } from "@/app/actions/finance";
 import { BillReasonDialog } from "@/components/admin/bill-controls";
 import { TenantDocuments } from "@/components/admin/tenant-documents";
+import type { AssignedDocumentFile } from "@/components/admin/assigned-document-row";
 import { VerifiedBadge } from "@/components/verified-badge";
 import { documentCheck, permitText } from "@/lib/tenant-onboarding";
 import { toPHDateInput } from "@/lib/ph-date";
@@ -111,6 +114,8 @@ interface Tenant {
   leaseEnding?: { unitId: string; lastDay: string; days: number } | null;
   /** Business documents on file (no links; those are made when opened). */
   documents?: { type: string; name: string; uploadedAt: string | null; expiresOn: string | null; returned?: { reason: string; at: string } | null }[];
+  /** What the admin requires from this tenant (Admin > Documents). */
+  assignedDocuments?: AssignedDocumentFile[];
   /** Missing required documents and the business permit's state. */
   docCheck?: ReturnType<typeof documentCheck>;
   rentCost?: number;
@@ -192,7 +197,7 @@ function leaseEndingOf(leases: { unitId: string; contracts?: { endDate: string |
 /** A moment's calendar day in the Philippines, as YYYY-MM-DD. */
 const toPHDay = (d: Date) => new Date(d.getTime() + 8 * 3600000).toISOString().slice(0, 10);
 
-/** Missing documents or a business permit running out, for tenants still at the mall. */
+/** Files to check, missing documents or a business permit running out, for tenants still at the mall. */
 function docsNeedAction(t: Tenant) {
   return !!t.docCheck?.needsAction && t.status !== "PAST" && t.status !== "REJECTED";
 }
@@ -202,6 +207,7 @@ function DocsNote({ tenant, inline }: { tenant: Tenant; inline?: boolean }) {
   if (!docsNeedAction(tenant)) return null;
   const c = tenant.docCheck!;
   const parts = [
+    c.toCheck.length ? `${c.toCheck.length} document${c.toCheck.length === 1 ? "" : "s"} to check` : null,
     c.missing.length ? `Missing ${c.missing.length === 1 ? c.missing[0] : `${c.missing.length} documents`}` : null,
     c.returned.length ? `Sent back: ${c.returned.join(", ")}` : null,
     permitText(c.permitState, c.permitDays, c.expiresOn, (d) => formatPHDate(`${d}T00:00:00+08:00`)),
@@ -273,7 +279,7 @@ const getTimeframeDetails = (tf: Timeframe) => {
   }
 };
 
-const VIEWS = [{ key: "tenants" }, { key: "history" }, { key: "contracts" }] as const;
+const VIEWS = [{ key: "tenants" }, { key: "history" }, { key: "contracts" }, { key: "past" }] as const;
 
 export default function TenantMonitoring() {
   const [view, setView] = useState<(typeof VIEWS)[number]["key"]>("tenants");
@@ -304,6 +310,7 @@ export default function TenantMonitoring() {
       : selectedTenant?.hasSlipToVerify
         ? "payments"
         : "details";
+  const [endTarget, setEndTarget] = useState<EndTarget | null>(null);
   const [isRegisterOpen, setIsRegisterOpen] = useState(false);
   const [toast, setToast] = useState<{
     msg: string;
@@ -333,7 +340,7 @@ export default function TenantMonitoring() {
   const [paymentFilter, setPaymentFilter] = useState<string>("all");
   /** Only tenants with a lease ending soon. */
   const [endingOnly, setEndingOnly] = useState(false);
-  // Only tenants with missing documents or a business permit running out.
+  // Only tenants with files to check, missing documents or a business permit running out.
   const [docsOnly, setDocsOnly] = useState(false);
   // The dashboard's "Deposit slips to verify" shortcut opens the filtered list.
   useEffect(() => {
@@ -473,7 +480,7 @@ export default function TenantMonitoring() {
               contractStart: rent.startDate ? formatPHDate(rent.startDate) : undefined,
               contractEnd: rent.paidThrough ? formatPHDate(rent.paidThrough) : undefined,
               leaseEnding: leaseEndingOf(item.leases ?? []),
-              docCheck: documentCheck((item.documents ?? []) as any, toPHDateInput(systemNow())),
+              docCheck: documentCheck((item.documents ?? []) as any, toPHDateInput(systemNow()), item.assignedDocuments),
               description: item.description || "No store description provided.",
               rentCost: rent.monthlyRent,
               paymentStatus,
@@ -489,24 +496,26 @@ export default function TenantMonitoring() {
         );
 
         setTenants(enhancedTenants);
+        // The opened tenant shows the fresh details too.
+        setSelectedTenant((t) => (t && enhancedTenants.find((x: Tenant) => x.id === t.id)) || t);
         setAllInvoices(invoicesResult);
 
+        // Past tenants are in Tenant History; refused applications never were tenants.
+        const current = enhancedTenants.filter((t: Tenant) => t.status !== "PAST" && t.status !== "REJECTED");
         setStats({
-          total: enhancedTenants.length,
+          total: current.length,
           active: enhancedTenants.filter(
             (tenant: Tenant) => tenant.status === "ACTIVE",
           ).length,
           pending: enhancedTenants.filter(
             (tenant: Tenant) => tenant.status === "PENDING",
           ).length,
-          overdue: enhancedTenants.filter(
+          overdue: current.filter(
             (tenant: Tenant) => tenant.paymentStatus === "🔴 Overdue",
           ).length,
           // Same tenants the Cleared filter shows.
-          paidTenants: enhancedTenants.filter(
-            (tenant: Tenant) => tenant.paymentStatus === CLEARED && tenant.status !== "PAST" && tenant.status !== "REJECTED",
-          ).length,
-          totalRevenue: enhancedTenants.reduce(
+          paidTenants: current.filter((tenant: Tenant) => tenant.paymentStatus === CLEARED).length,
+          totalRevenue: current.reduce(
             (sum: number, tenant: Tenant) => sum + (tenant.rentCost || 0),
             0,
           ),
@@ -958,7 +967,7 @@ export default function TenantMonitoring() {
   const tenantBills = selectedTenant ? allInvoices.filter((i: any) => i.tenantId === selectedTenant.id) : [];
   const monthItems = Object.fromEntries(MONTH_NAMES.map((m, i) => [String(i), m]));
   const subDialogOpen =
-    isBillModalOpen || isDocumentsModalOpen || !!tenantToDelete || !!billTask || isEditModalOpen || ledgerOpen;
+    isBillModalOpen || isDocumentsModalOpen || !!tenantToDelete || !!endTarget || !!billTask || isEditModalOpen || ledgerOpen;
 
   // Payment history of the open tenant's bills; reloaded when the bills change.
   const [paymentLog, setPaymentLog] = useState<PaymentLogEntry[]>([]);
@@ -999,6 +1008,7 @@ export default function TenantMonitoring() {
   const access: StaffAccess | null = useMyStaffAccess() ?? null;
   const holdsAny = (...keys: string[]) => !!access && (access.isSuperuser || access.permissions.some((p) => keys.includes(p)));
   const canManage = holdsAny("tenant_monitoring");
+  const canLease = holdsAny("leasing");
   const canMessage = holdsAny("tenant_monitoring", "messages");
 
   return (
@@ -1265,12 +1275,15 @@ export default function TenantMonitoring() {
             { value: "tenants", label: "Tenants" },
             { value: "history", label: "Payment history" },
             { value: "contracts", label: "Contracts" },
+            { value: "past", label: "Tenant History" },
           ]}
         />
 
         {view === "history" && <PaymentHistory />}
 
         {view === "contracts" && <ContractsList />}
+
+        {view === "past" && <TenantHistory canLease={canLease} canDelete={canManage} onChanged={loadTenants} />}
 
         {view === "tenants" && (
           <>
@@ -1370,7 +1383,7 @@ export default function TenantMonitoring() {
                 <p className="text-sm font-medium text-kumo-warning">Showing leases ending within {LEASE_SOON_DAYS} days, soonest first</p>
               )}
               {docsOnly ? (
-                <p className="text-sm font-medium text-kumo-warning">Showing tenants with missing documents or a business permit running out</p>
+                <p className="text-sm font-medium text-kumo-warning">Showing tenants with files to check, missing documents or a business permit running out</p>
               ) : (
                 docsCount > 0 && (
                   <Button size="sm" variant="secondary" icon={<FileText />} onClick={() => { showOnly("all", "all"); setDocsOnly(true); }}>
@@ -1651,7 +1664,17 @@ export default function TenantMonitoring() {
               <Button variant="secondary" icon={<FileText />} onClick={handleViewDocuments}>
                 Documents
               </Button>
-              {canManage && (
+              {canLease && !["PENDING", "REJECTED", "PAST"].includes(selectedTenant.status) && (
+                <Button
+                  variant="secondary-destructive"
+                  className="ml-auto"
+                  onClick={() => setEndTarget({ tenantId: selectedTenant.id, shopName: selectedTenant.shopName, leases: selectedTenant.leases })}
+                >
+                  {selectedTenant.leases.length ? "End lease" : "Move to history"}
+                </Button>
+              )}
+              {/* Only an application that was refused: a tenant's shop is deleted from Tenant History. */}
+              {canManage && selectedTenant.status === "REJECTED" && (
                 <Button variant="secondary-destructive" icon={<Trash />} className="ml-auto" onClick={() => setTenantToDelete(selectedTenant)}>
                   Delete
                 </Button>
@@ -1670,7 +1693,9 @@ export default function TenantMonitoring() {
                   <p className={cn("mt-1 text-sm font-medium", selectedTenant.docCheck?.ready ? "text-kumo-default" : "text-kumo-warning")}>
                     {selectedTenant.docCheck?.ready
                       ? "All required documents are in."
-                      : `${selectedTenant.docCheck?.requiredDone ?? 0} of ${selectedTenant.docCheck?.requiredCount ?? 3} required documents ready. You can verify once they are all in.`}{" "}
+                      : !selectedTenant.docCheck?.requiredCount
+                        ? "No required documents yet. Add them on the Documents page first."
+                        : `${selectedTenant.docCheck.requiredDone} of ${selectedTenant.docCheck.requiredCount} required documents ready. You can verify once they are all in.`}{" "}
                     <button type="button" onClick={handleViewDocuments} className="cursor-pointer font-normal text-kumo-link hover:underline">
                       See documents
                     </button>
@@ -1887,14 +1912,20 @@ export default function TenantMonitoring() {
             <TenantDocuments
               tenantId={selectedTenant.id}
               documents={selectedTenant.documents ?? []}
+              assigned={selectedTenant.assignedDocuments ?? []}
               check={selectedTenant.docCheck}
               canReturn={canManage}
+              onChanged={async () => {
+                // A load that began before the change would show the old status.
+                while (loadInFlightRef.current) await new Promise((r) => setTimeout(r, 100));
+                await loadTenants();
+              }}
               onReturned={(type, reason) => {
                 // Show it at once; the list reloads behind it.
                 setSelectedTenant((t) => {
                   if (!t) return t;
                   const documents = (t.documents ?? []).map((d) => (d.type === type ? { ...d, returned: { reason, at: systemNow().toISOString() } } : d));
-                  return { ...t, documents, docCheck: documentCheck(documents as any, toPHDateInput(systemNow())) };
+                  return { ...t, documents, docCheck: documentCheck(documents as any, toPHDateInput(systemNow()), t.assignedDocuments) };
                 });
                 loadTenants();
               }}
@@ -1992,6 +2023,16 @@ export default function TenantMonitoring() {
         )}
       </AdminDialog>
 
+      <EndLeaseDialog
+        target={endTarget}
+        onClose={() => setEndTarget(null)}
+        onDone={() => {
+          setEndTarget(null);
+          setSelectedTenant(null);
+          loadTenants();
+        }}
+      />
+
       {/* Delete confirmation */}
       <AdminDialog
         open={!!tenantToDelete}
@@ -2017,9 +2058,8 @@ export default function TenantMonitoring() {
             </p>
             <ul className="list-disc space-y-1 pl-5 text-kumo-subtle">
               <li>The tenant profile and its invoices are permanently deleted.</li>
-              <li>A summary (unit, lease dates, payments) is kept in User Management, Tenant History.</li>
-              <li>{unitsText(tenantToDelete)} is released and becomes available.</li>
-              <li>The merchant account goes back to a customer account.</li>
+              <li>{unitsText(tenantToDelete) === "No unit yet" ? "Any unit this account holds" : unitsText(tenantToDelete)} becomes available again.</li>
+              <li>The person keeps a customer account.</li>
             </ul>
           </div>
         )}

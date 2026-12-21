@@ -5,7 +5,6 @@ import { Banner, Button, Dialog, Input, InputArea, Loader, Table, Tabs } from "@
 import { toast } from "sonner";
 import {
   editLeaseAction,
-  endLeaseAction,
   listRenewalsAction,
   recordRenewalAction,
   saveLeaseSettingsAction,
@@ -24,6 +23,8 @@ import {
   initialPayment,
   toPaymentForm,
 } from "@/components/leasing/shared";
+import { EndLeaseDialog } from "@/components/leasing/end-lease-dialog";
+import { RecoverDialog } from "@/components/leasing/recover-dialog";
 import { useDraft } from "@/lib/drafts/use-draft";
 import { DraftNote } from "@/components/drafts/draft-note";
 import { ContractButton, ContractStatusText } from "@/components/leasing/contract-dialog";
@@ -46,6 +47,7 @@ export default function RenewalsPage() {
   const [renewId, setRenewId] = useState<string | null>(null);
   const [endId, setEndId] = useState<string | null>(null);
   const [editId, setEditId] = useState<string | null>(null);
+  const [recoverId, setRecoverId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   // Ending leases and reminder settings need the Leasing permission.
   const myAccess = useMyStaffAccess();
@@ -65,6 +67,7 @@ export default function RenewalsPage() {
   const renewing = leases.find((l) => l.id === renewId) ?? null;
   const ending = leases.find((l) => l.id === endId) ?? null;
   const editing = leases.find((l) => l.id === editId) ?? null;
+  const recovering = leases.find((l) => l.id === recoverId) ?? null;
   const tabs: { value: Tab; label: string }[] = [
     { value: "UPCOMING", label: `Upcoming (${byTab.UPCOMING.length})` },
     { value: "DUE", label: `Due today (${byTab.DUE.length})` },
@@ -88,7 +91,7 @@ export default function RenewalsPage() {
     GRACE: `Late, but inside the ${graceDays} day grace period.`,
     OVERDUE: "Past the grace period. The daily job removes them unless something is holding it.",
     ACTIVE: `Paid for more than ${reach} days ahead.`,
-    ENDED: "Leases that ended in the last 90 days.",
+    ENDED: "Leases that ended in the last 90 days. Older ones are in Tenant Monitoring, Tenant History.",
     SETTINGS: "",
   };
 
@@ -228,6 +231,11 @@ export default function RenewalsPage() {
                     <div className="flex justify-end gap-2">
                       {l.lastInvoiceId && <InvoiceButton invoiceId={l.lastInvoiceId} label="Last invoice" />}
                       <ContractButton leaseId={l.id} onChanged={reload} />
+                      {canLease && l.recoverable && (
+                        <Button size="sm" variant="primary" onClick={() => setRecoverId(l.id)}>
+                          Recover
+                        </Button>
+                      )}
                       {l.status === "ACTIVE" && (
                         <>
                           {canLease && (
@@ -285,20 +293,29 @@ export default function RenewalsPage() {
         </Dialog>
       </Dialog.Root>
 
-      <Dialog.Root open={!!ending} onOpenChange={(o) => !o && setEndId(null)}>
-        <Dialog size="base" className="w-[calc(100vw-1.5rem)] max-w-md p-5 sm:p-7">
-          {ending && (
-            <EndForm
-              key={ending.id}
-              lease={ending}
-              onDone={() => {
-                setEndId(null);
-                reload();
-              }}
-            />
-          )}
-        </Dialog>
-      </Dialog.Root>
+      <EndLeaseDialog
+        target={
+          ending && {
+            tenantId: ending.tenantId,
+            shopName: ending.shopName,
+            leases: [ending],
+            activeCount: leases.filter((l) => l.tenantId === ending.tenantId && l.status === "ACTIVE").length,
+          }
+        }
+        onClose={() => setEndId(null)}
+        onDone={() => {
+          setEndId(null);
+          reload();
+        }}
+      />
+      <RecoverDialog
+        target={recovering && { tenantId: recovering.tenantId, shopName: recovering.shopName, leaseId: recovering.id }}
+        onClose={() => setRecoverId(null)}
+        onDone={() => {
+          setRecoverId(null);
+          reload();
+        }}
+      />
     </div>
   );
 }
@@ -429,49 +446,6 @@ function EditForm({ lease, settings, onDone }: { lease: RenewalRow; settings: Le
           <Dialog.Close render={(props) => <Button {...props} variant="secondary">Cancel</Button>} />
           <Button type="submit" variant="primary" loading={saving}>
             Save changes
-          </Button>
-        </div>
-      </form>
-    </>
-  );
-}
-
-function EndForm({ lease, onDone }: { lease: RenewalRow; onDone: () => void }) {
-  const [reason, setReason] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const draft = useDraft({
-    form: "admin.end-lease",
-    scope: [lease.id],
-    value: { reason },
-    initial: { reason: "" },
-    onRestore: (saved) => setReason(saved.reason),
-  });
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
-    setError(null);
-    const res = await draft.send(() => endLeaseAction(lease.id, reason));
-    setSaving(false);
-    if (!res) return;
-    if (!res.success) return setError(res.error);
-    draft.clear();
-    toast.success(`Lease ended. Unit ${lease.unitId} is available again.`);
-    onDone();
-  };
-
-  return (
-    <>
-      <DialogHeader title={`End lease for Unit ${lease.unitId}?`} description={`${lease.shopName} loses the space and it becomes available.`} />
-      <form onSubmit={submit} className="space-y-4">
-        {error && <Banner variant="error" description={error} />}
-        <InputArea label="Reason" description="The tenant will see this." value={reason} onValueChange={setReason} maxLength={500} required />
-        <DraftNote draft={draft} />
-        <div className="flex justify-end gap-2">
-          <Dialog.Close render={(props) => <Button {...props} variant="secondary">Cancel</Button>} />
-          <Button type="submit" variant="destructive" loading={saving}>
-            End lease
           </Button>
         </div>
       </form>

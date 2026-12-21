@@ -9,11 +9,10 @@ import { DownloadSimple } from "@phosphor-icons/react";
 import { FixUserRolesBanner } from "@/components/admin/fix-user-roles-banner";
 import { ReviewsModeration } from "@/components/admin/reviews-moderation";
 import { useAuth } from "@/app/providers";
-import { TenantHistory } from "@/components/admin/tenant-history";
 import { useTabParam } from "@/lib/use-tab-param";
 import { useDebounced, usePageFor, useServerData } from "@/lib/use-server-page";
 
-const TABS = [{ key: "users" }, { key: "feedback" }, { key: "history" }] as const;
+const TABS = [{ key: "users" }, { key: "feedback" }] as const;
 
 const ROLE_FILTERS = [
   { value: "ALL", label: "All users" },
@@ -32,7 +31,7 @@ const fetchUsers = async (query: { page: number; search: string; filter: string 
 };
 
 export default function UserManagement() {
-  const [activeTab, setActiveTab] = useState<"users" | "feedback" | "history">("users");
+  const [activeTab, setActiveTab] = useState<"users" | "feedback">("users");
   useTabParam(TABS, setActiveTab);
   const [selectedUser, setSelectedUser] = useState<any | null>(null);
   const [blacklistTarget, setBlacklistTarget] = useState<any | null>(null);
@@ -139,11 +138,10 @@ export default function UserManagement() {
 
       <PageTabs
         value={activeTab}
-        onValueChange={(v) => setActiveTab(v as "users" | "feedback" | "history")}
+        onValueChange={(v) => setActiveTab(v as "users" | "feedback")}
         tabs={[
           { value: "users", label: `Users (${countOf("ALL")})` },
           { value: "feedback", label: reviewAttention > 0 ? `Feedback & Reviews (${reviewAttention})` : "Feedback & Reviews" },
-          { value: "history", label: "Tenant History" },
         ]}
       />
 
@@ -292,7 +290,6 @@ export default function UserManagement() {
         <ReviewsModeration adminId={currentUser?.id} onAttentionCount={setReviewAttention} />
       )}
 
-      {activeTab === "history" && <TenantHistory />}
 
       <AdminDialog
         open={!!blacklistTarget}

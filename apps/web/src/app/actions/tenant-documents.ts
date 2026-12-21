@@ -1,12 +1,10 @@
 "use server";
 
 /**
- * A tenant's business documents (DTI or SEC, BIR 2303, ID, business permit).
- *
- * Uploaded after signing up: from the tenant dashboard Home, or, for a customer
- * whose application is waiting, from the Become a Tenant page. The mall office
- * checks them, can send one back with a reason, and verifies the account
- * (approveTenantAction) once everything required is in.
+ * Files a tenant sent before the admin managed the required documents (DTI or
+ * SEC, BIR 2303, ID, business permit). They can still be opened, replaced and
+ * sent back, and the business permit keeps its reminders. What a tenant must
+ * submit now is in actions/required-documents.
  */
 import { after } from "next/server";
 import { revalidatePath } from "next/cache";
@@ -62,8 +60,6 @@ async function documentOwner() {
 export type MyDocument = {
   type: TenantDocType;
   label: string;
-  help: string;
-  required: boolean;
   file: {
     name: string;
     size: number;
@@ -71,40 +67,49 @@ export type MyDocument = {
     expiresOn: string | null;
     /** Why the mall office sent it back, when it did. */
     returnedReason: string | null;
-  } | null;
+  };
 };
 
-/** The owner's documents, one row per kind we ask for, and whether the account is verified. */
+/** The files the owner sent earlier, what still needs doing, and whether the account is verified. */
 export async function getMyDocumentsAction() {
   try {
     const owner = await documentOwner();
-    const row = await prisma.tenant.findUnique({ where: { id: owner.id }, select: { documents: true, status: true } });
-    const docs = docsOf(row?.documents);
-    const list: MyDocument[] = TENANT_DOCUMENTS.map((t) => {
-      const d = docs.find((x) => x.type === t.type);
-      return {
-        type: t.type,
-        label: t.label,
-        help: t.help,
-        required: t.required,
-        file: d
-          ? {
-              name: d.name,
-              size: d.size,
-              uploadedAt: d.uploadedAt ?? null,
-              expiresOn: d.expiresOn ?? null,
-              returnedReason: d.returned?.reason ?? null,
-            }
-          : null,
-      };
+    const row = await prisma.tenant.findUnique({
+      where: { id: owner.id },
+      select: { documents: true, status: true, requiredDocuments: { select: { status: true, document: { select: { title: true } } } } },
     });
+    const docs = docsOf(row?.documents);
+    const list = TENANT_DOCUMENTS.flatMap<MyDocument>((t) => {
+      const d = docs.find((x) => x.type === t.type);
+      if (!d) return [];
+      return [
+        {
+          type: t.type,
+          label: t.label,
+          file: {
+            name: d.name,
+            size: d.size,
+            uploadedAt: d.uploadedAt ?? null,
+            expiresOn: d.expiresOn ?? null,
+            returnedReason: d.returned?.reason ?? null,
+          },
+        },
+      ];
+    });
+    const today = toPHDateInput(systemNow());
+    const assigned = (row?.requiredDocuments ?? []).map((a) => ({ title: a.document.title, status: a.status }));
     return {
       success: true as const,
       data: {
         list,
-        check: documentCheck(docs, toPHDateInput(systemNow())),
+        /** Everything, with what the admin requires. */
+        check: documentCheck(docs, today, assigned),
+        /** Only the files sent earlier. */
+        filesCheck: documentCheck(docs, today),
         /** ACTIVE: the mall office verified the account. */
         verified: row?.status === "ACTIVE",
+        /** The last lease ended: the shop is closed. */
+        ended: row?.status === "PAST",
       },
     };
   } catch (e) {
@@ -148,34 +153,28 @@ export async function saveMyDocumentAction(input: TenantDocument) {
       doc.expiresOn = expiresOn;
     }
 
-    const row = await prisma.tenant.findUnique({ where: { id: owner.id }, select: { documents: true, status: true } });
+    const row = await prisma.tenant.findUnique({ where: { id: owner.id }, select: { documents: true } });
     const docs = docsOf(row?.documents);
     const old = docs.find((d) => d.type === kind.type);
     const next = [...docs.filter((d) => d.type !== kind.type), doc];
     await prisma.tenant.update({ where: { id: owner.id }, data: { documents: next } });
-    // Waiting for verification, and this upload completed the list.
-    const nowReady = row?.status === "PENDING" && documentCheck(next, toPHDateInput(systemNow())).ready;
 
     after(async () => {
       // The old file is no longer needed once the new one is saved.
       if (old?.key && old.key !== doc.key) await destroyFile(old.key, [TENANT_DOC_FOLDER]).catch(() => false);
       await notify("NEW_TENANT_APPLICATION", {
         roles: ["ADMIN"],
-        title: nowReady
-          ? `Ready to verify: ${owner.shopName || "Tenant"}`
-          : `${old ? "Document updated" : "Document added"}: ${owner.shopName || "Tenant"}`,
-        message: nowReady
-          ? `${owner.shopName || "A tenant"} uploaded every required document. Check them and verify the account in Tenant Monitoring.`
-          : `${owner.shopName || "A tenant"} ${old ? "replaced" : "uploaded"} their ${kind.label}${
-              doc.expiresOn ? `, valid until ${formatPHDate(`${doc.expiresOn}T00:00:00+08:00`)}` : ""
-            }.`,
+        title: `${old ? "Document updated" : "Document added"}: ${owner.shopName || "Tenant"}`,
+        message: `${owner.shopName || "A tenant"} ${old ? "replaced" : "uploaded"} their ${kind.label}${
+          doc.expiresOn ? `, valid until ${formatPHDate(`${doc.expiresOn}T00:00:00+08:00`)}` : ""
+        }.`,
         link: "/admindashboard/tenant-monitoring",
       });
     });
     revalidatePath("/tenantdashboard/documents");
     revalidatePath("/tenantdashboard/home");
     revalidatePath("/admindashboard/tenant-monitoring");
-    return { success: true as const, ready: nowReady };
+    return { success: true as const };
   } catch (e) {
     return errorOf(e, "Couldn't save the document. Please try again.");
   }

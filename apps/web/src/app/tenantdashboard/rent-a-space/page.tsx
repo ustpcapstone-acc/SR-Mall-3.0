@@ -1,6 +1,7 @@
 "use client";
 
 import { confirmAction } from "@/components/confirm-dialog";
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Banner, Button, Dialog, InputArea, Loader, Select, Table } from "@cloudflare/kumo";
 import { toast } from "sonner";
@@ -100,7 +101,16 @@ export default function RentASpacePage() {
       {!data.verified && (
         <Banner
           variant="default"
-          description="Your account isn't verified yet. Upload your business documents on Home; once the mall office verifies them you can send a rent request."
+          description={data.ended ? (
+            "Your lease has ended and your shop is closed. Nothing was deleted. Contact the mall office to recover your shop."
+          ) : (
+            <>
+              You can look at the spaces now, but you can&apos;t request one until the mall office verifies your account.{" "}
+              <Link href="/tenantdashboard/home" className="font-medium text-kumo-link hover:underline">
+                Upload your documents on Home
+              </Link>
+            </>
+          )}
         />
       )}
 
@@ -109,7 +119,9 @@ export default function RentASpacePage() {
         <h2 className="text-lg font-semibold text-kumo-default">Your spaces</h2>
         {active.length === 0 ? (
           <p className="rounded-xl border border-kumo-line bg-kumo-base p-6 text-sm text-kumo-subtle">
-            You don&apos;t rent a space yet. Choose one below and send a request.
+            {data.verified
+              ? "You don't rent a space yet. Choose one below and send a request."
+              : "You don't rent a space yet. See what is available below."}
           </p>
         ) : (
           <ul className="grid gap-4 md:grid-cols-2">
@@ -260,10 +272,14 @@ export default function RentASpacePage() {
                     <Button
                       className="w-full"
                       variant={pendingUnits.has(s.unitId) ? "secondary" : "primary"}
-                      disabled={pendingUnits.has(s.unitId)}
+                      disabled={!data.verified || pendingUnits.has(s.unitId)}
                       onClick={() => setRequesting(s)}
                     >
-                      {pendingUnits.has(s.unitId) ? "Request sent" : "Request this space"}
+                      {pendingUnits.has(s.unitId)
+                        ? "Request sent"
+                        : data.verified
+                          ? "Request this space"
+                          : data.ended ? "Contact the mall office" : "Verify your account first"}
                     </Button>
                   </div>
                 </div>

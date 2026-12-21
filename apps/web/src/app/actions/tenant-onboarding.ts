@@ -217,7 +217,7 @@ export async function registerTenantAction(input: TenantApplication, acceptedTer
         title: customer ? "New tenant application" : "New tenant registration",
         message: customer
           ? `${a.shopName} (${a.companyName}) applied from the customer account ${a.email}. Accept it on Rent Requests; they upload their documents next.`
-          : `${a.shopName} (${a.companyName}) registered as a tenant. Their documents come next; verify the account once they are in.`,
+          : `${a.shopName} (${a.companyName}) registered as a tenant. Verify the account once their required documents are in.`,
         link: customer ? "/admindashboard/rent-requests" : "/admindashboard/tenant-monitoring",
       });
     });

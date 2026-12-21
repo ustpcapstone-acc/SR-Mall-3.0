@@ -54,6 +54,8 @@ export async function getWorkspacesAction(): Promise<
         staffRole: string | null;
         /** The mall office verified the account (ACTIVE). Until then most pages are locked. */
         verified: boolean;
+        /** The last lease ended: the shop is closed. */
+        ended: boolean;
       };
     }
   | Fail
@@ -81,6 +83,7 @@ export async function getWorkspacesAction(): Promise<
         staffPermissions: tenant.staff?.permissions ?? null,
         staffRole: tenant.staff?.roleName ?? null,
         verified: tenant.status === "ACTIVE",
+        ended: tenant.status === "PAST",
         spaces: spaces.map((s) => ({
           id: s.id,
           unitId: s.unitId,

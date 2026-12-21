@@ -24,6 +24,7 @@ import {
   type LeaseSettingsData,
 } from "@/lib/leasing";
 import { releaseEndedStaff } from "@/lib/account-roles-server";
+import { recordTenantExit } from "@/lib/tenant-history";
 import { systemNow } from "@/lib/clock";
 
 type Tx = Prisma.TransactionClient;
@@ -137,7 +138,9 @@ export async function sendInvoiceNotice(userId: string, inv: { invoiceNumber: st
 
 /**
  * Point Tenant.unitId at one of the tenant's active spaces (older screens still
- * read it), or back to PENDING_ASSIGNMENT when they have none.
+ * read it), or back to PENDING_ASSIGNMENT when they have none. A shop without
+ * any space left becomes a past tenant (Tenant History): it keeps everything and
+ * can be recovered. Returns true when that happened now.
  */
 export async function syncTenantUnit(tx: Tx, tenantId: string) {
   const lease = await tx.lease.findFirst({
@@ -148,12 +151,14 @@ export async function syncTenantUnit(tx: Tx, tenantId: string) {
   // Leave suspended / past tenants' status alone.
   const tenant = await tx.tenant.findUnique({ where: { id: tenantId }, select: { status: true } });
   const managed = tenant?.status === "ACTIVE" || tenant?.status === "PENDING";
+  const leaves = !lease && !!tenant && !["PAST", "REJECTED", "REMOVED"].includes(tenant.status);
   await tx.tenant.update({
     where: { id: tenantId },
     data: lease
       ? { unitId: lease.unitId, ...(managed && { status: "ACTIVE" }) }
-      : { unitId: "PENDING_ASSIGNMENT", isOpen: false, ...(managed && { status: "PENDING" }) },
+      : { unitId: "PENDING_ASSIGNMENT", isOpen: false, ...(leaves && { status: "PAST" }) },
   });
+  return leaves;
 }
 
 /**
@@ -192,7 +197,10 @@ export async function reconcileLeases() {
 
 const RELEASED_OUTSIDE = "Space released outside Leasing";
 
-/** End a lease and free its space. Returns false if it was already ended. */
+/**
+ * End a lease and free its space. With their last space gone the shop goes to
+ * Tenant History. Returns false if it was already ended.
+ */
 export async function endLease(
   leaseId: string,
   reason: string,
@@ -204,19 +212,26 @@ export async function endLease(
       where: { id: leaseId, status: "ACTIVE" },
       data: { status: "ENDED", endedAt: systemNow(), endReason: reason },
     });
-    if (!ended.count) return false;
-    const lease = await tx.lease.findUniqueOrThrow({ where: { id: leaseId }, select: { tenantId: true, unitId: true } });
+    if (!ended.count) return null;
+    const lease = await tx.lease.findUniqueOrThrow({ where: { id: leaseId }, select: { tenantId: true, unitId: true, startDate: true } });
     await tx.areaSlot.updateMany({
       where: { unit_id: lease.unitId, status: "OCCUPIED" },
       data: { status: "AVAILABLE", tenant_id: null },
     });
-    await syncTenantUnit(tx, lease.tenantId);
+    const left = await syncTenantUnit(tx, lease.tenantId);
     if (audit) await tx.auditLog.create({ data: audit });
-    return true;
+    return { lease, left };
   });
+  if (done?.left) {
+    await recordTenantExit(done.lease.tenantId, reason === NON_PAYMENT_END ? "NOT_PAID" : "LEASE_ENDED", {
+      endedById: audit?.actorId,
+      note: reason === NON_PAYMENT_END ? null : reason,
+      lease: done.lease,
+    });
+  }
   // Staff of that space who use their own account become customers again.
   if (done) await releaseEndedStaff();
-  return done;
+  return !!done;
 }
 
 /**

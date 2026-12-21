@@ -11,32 +11,20 @@ export const DOC_TYPES = PERMIT_TYPES;
 
 export type TenantDocType = "DTI_SEC" | "BIR_2303" | "VALID_ID" | "BUSINESS_PERMIT";
 
-export const TENANT_DOCUMENTS: { type: TenantDocType; label: string; help: string; required: boolean }[] = [
-  {
-    type: "DTI_SEC",
-    label: "DTI or SEC registration",
-    help: "DTI certificate for sole proprietors, SEC registration for partnerships and corporations.",
-    required: true,
-  },
-  {
-    type: "BIR_2303",
-    label: "BIR Certificate of Registration (Form 2303)",
-    help: "Shows your TIN and registered business address.",
-    required: true,
-  },
-  {
-    type: "VALID_ID",
-    label: "Valid government ID",
-    help: "Of the owner or authorized representative.",
-    required: true,
-  },
-  {
-    type: "BUSINESS_PERMIT",
-    label: "Mayor's or business permit",
-    help: "Optional for now. Upload it if you already have one.",
-    required: false,
-  },
+/**
+ * Names for files tenants sent before the mall office managed its own list.
+ * Not a list of requirements: those are added by the admin (Admin > Documents,
+ * lib/required-documents).
+ */
+export const TENANT_DOCUMENTS: { type: TenantDocType; label: string }[] = [
+  { type: "DTI_SEC", label: "DTI or SEC registration" },
+  { type: "BIR_2303", label: "BIR Certificate of Registration (Form 2303)" },
+  { type: "VALID_ID", label: "Valid government ID" },
+  { type: "BUSINESS_PERMIT", label: "Mayor's or business permit" },
 ];
+
+/** A document on the admin's list for incoming tenants, and where it stands. */
+export type AssignedDocument = { title: string; status: string };
 
 export type TenantDocument = {
   type: TenantDocType;
@@ -61,13 +49,26 @@ export const PERMIT_SOON_DAYS = 30;
 
 export type PermitState = "EXPIRED" | "SOON" | "OK" | "NO_DATE" | "NONE";
 
-/** What's missing or running out in a tenant's documents. `today` is YYYY-MM-DD, Manila. */
-export function documentCheck(docs: Pick<TenantDocument, "type" | "expiresOn" | "returned">[], today: string) {
-  const missing = TENANT_DOCUMENTS.filter((t) => t.required && !docs.some((d) => d.type === t.type)).map((t) => t.label);
+/**
+ * What's missing or running out in a tenant's documents. `docs` are the files
+ * sent earlier, `assigned` what the admin requires from this tenant now.
+ * `today` is YYYY-MM-DD, Manila.
+ */
+export function documentCheck(
+  docs: Pick<TenantDocument, "type" | "expiresOn" | "returned">[],
+  today: string,
+  assigned: AssignedDocument[] = [],
+) {
+  const missing = assigned.filter((a) => a.status === "WAITING").map((a) => a.title);
   // Sent back by the mall office and not uploaded again yet.
-  const returned = TENANT_DOCUMENTS.filter((t) => docs.some((d) => d.type === t.type && d.returned)).map((t) => t.label);
-  const requiredCount = TENANT_DOCUMENTS.filter((t) => t.required).length;
-  const requiredDone = TENANT_DOCUMENTS.filter((t) => t.required && docs.some((d) => d.type === t.type && !d.returned)).length;
+  const returned = [
+    ...TENANT_DOCUMENTS.filter((t) => docs.some((d) => d.type === t.type && d.returned)).map((t) => t.label),
+    ...assigned.filter((a) => a.status === "RETURNED").map((a) => a.title),
+  ];
+  // Uploaded, and the mall office has not accepted it yet.
+  const toCheck = assigned.filter((a) => a.status === "SUBMITTED").map((a) => a.title);
+  const requiredCount = assigned.length;
+  const requiredDone = assigned.filter((a) => a.status === "SUBMITTED" || a.status === "ACCEPTED").length;
   const permit = docs.find((d) => d.type === "BUSINESS_PERMIT");
   const expiresOn = permit?.expiresOn ?? null;
   let permitDays: number | null = null;
@@ -84,14 +85,16 @@ export function documentCheck(docs: Pick<TenantDocument, "type" | "expiresOn" | 
   return {
     missing,
     returned,
+    toCheck,
     requiredCount,
     requiredDone,
-    /** Everything required is in and nothing was sent back: the account can be verified. */
-    ready: missing.length === 0 && returned.length === 0,
+    /** Everything on the admin's list is in and nothing was sent back: the account can be verified. */
+    ready: requiredCount > 0 && missing.length === 0 && returned.length === 0,
     permitState,
     expiresOn,
     permitDays,
-    needsAction: missing.length > 0 || returned.length > 0 || permitState === "EXPIRED" || permitState === "SOON",
+    /** For the mall office. */
+    needsAction: toCheck.length > 0 || missing.length > 0 || returned.length > 0 || permitState === "EXPIRED" || permitState === "SOON",
   };
 }
 
@@ -162,14 +165,4 @@ export function isValidDocument(d: TenantDocument | undefined): boolean {
     Number(d.size) <= DOC_MAX_BYTES &&
     (!d.key || DOC_KEY_RE.test(d.key))
   );
-}
-
-export function checkDocuments(docs: TenantDocument[]): StepErrors {
-  const e: StepErrors = {};
-  for (const t of TENANT_DOCUMENTS) {
-    const doc = docs.find((d) => d.type === t.type);
-    if (doc && !isValidDocument(doc)) e[t.type] = "This file can't be used. Upload it again.";
-    else if (!doc && t.required) e[t.type] = "Required.";
-  }
-  return e;
 }
