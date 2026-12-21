@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Banner, Button, Loader, Select, Table } from "@cloudflare/kumo";
 import { DownloadSimple } from "@phosphor-icons/react";
 import { toast } from "sonner";
-import { generatePaymentHistoryPDF } from "@/utils/report-generator";
+import { generatePaymentHistoryPDF, generateTenantReceiptPDF } from "@/utils/report-generator";
 import { getSpacePaymentsAction, type PaymentStatusFilter } from "@/app/actions/workspace";
 import { STAGE_LABEL, peso } from "@/lib/leasing";
 import { formatPHDate } from "@/lib/ph-date";
@@ -39,6 +39,23 @@ export default function PaymentsPage() {
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
+  const [receiptFor, setReceiptFor] = useState<string | null>(null);
+
+  /** The official receipt of one paid bill, the same PDF the mall office downloads. */
+  const downloadReceipt = async (r: Data["rows"][number]) => {
+    setReceiptFor(r.id);
+    try {
+      await generateTenantReceiptPDF(
+        { id: r.id, invoiceNumber: r.invoiceNumber, referenceNo: r.referenceNo, month: r.month, dueDate: r.date, amount: r.amount, paidAt: r.paidAt, method: r.method, unitId: r.unitId },
+        { shopName: result?.data?.shopName, unitId: result?.data?.space?.unitId },
+      );
+    } catch (e) {
+      console.error("Receipt download error:", e);
+      toast.error("Couldn't create the receipt PDF.");
+    } finally {
+      setReceiptFor(null);
+    }
+  };
 
   /** Every invoice of this space as a PDF, whatever the filters on screen. */
   const downloadReport = async () => {
@@ -250,6 +267,17 @@ export default function PaymentsPage() {
                   <ViewInvoiceButton invoiceId={r.id} className="h-10 flex-1 justify-center" />
                   <InvoiceButton invoiceId={r.id} label="Download PDF" className="h-10 flex-1 justify-center" />
                 </div>
+                {r.status === "PAID" && (
+                  <Button
+                    variant="secondary"
+                    icon={<DownloadSimple />}
+                    loading={receiptFor === r.id}
+                    onClick={() => downloadReceipt(r)}
+                    className="h-10 w-full justify-center"
+                  >
+                    Official Receipt
+                  </Button>
+                )}
               </li>
             ))
           )}
@@ -296,6 +324,17 @@ export default function PaymentsPage() {
                       <div className="flex justify-end gap-2">
                         <ViewInvoiceButton invoiceId={r.id} />
                         <InvoiceButton invoiceId={r.id} />
+                        {r.status === "PAID" && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            icon={<DownloadSimple />}
+                            loading={receiptFor === r.id}
+                            onClick={() => downloadReceipt(r)}
+                          >
+                            Receipt
+                          </Button>
+                        )}
                       </div>
                     </Table.Cell>
                   </Table.Row>

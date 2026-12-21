@@ -31,23 +31,17 @@ const getBase64ImageFromURL = (url: string): Promise<string> => {
 const LOGO_URL = "/images/srmall-logo/sr_logo2.jpg";
 
 /**
- * The official receipt of one paid bill. Takes an invoice row (Tenant
- * Monitoring, Payment History or the tenant's Payments page) and its shop.
+ * The official receipt of one paid bill, drawn as a cheque with a tear-off
+ * stub. Takes an invoice row (Tenant Monitoring, Payment History or the
+ * tenant's Payments page) and its shop.
  */
 export const generateTenantReceiptPDF = async (receiptData: any, tenantData: any) => {
   if (typeof window === "undefined") return;
 
   const { jsPDF } = await import("jspdf");
   const { default: autoTable } = await import("jspdf-autotable");
+  const [{ drawCheque, loadChequeLogo }, { amountInWords }] = await Promise.all([import("@/lib/cheque-pdf"), import("@/lib/amount-words")]);
   const doc = new jsPDF();
-
-  try {
-    const logoBase64 = await getBase64ImageFromURL(LOGO_URL);
-    doc.addImage(logoBase64, "JPEG", 14, 10, 15, 15);
-  } catch {
-    doc.setFillColor(190, 30, 45);
-    doc.rect(14, 10, 15, 15, "F");
-  }
 
   const text = (v: unknown) => (v == null ? "" : String(v).trim());
   const date = (v: unknown) => (v && !Number.isNaN(new Date(v as string).getTime()) ? formatPHDate(v as string) : "");
@@ -58,7 +52,8 @@ export const generateTenantReceiptPDF = async (receiptData: any, tenantData: any
   const recordNo = text(receiptData.id).replace(/[^a-z0-9]/gi, "").slice(-8).toUpperCase();
   const orNumber = `OR-${billNo || recordNo || "MANUAL"}`;
   // The bill's own unit and shop first: a tenant with several spaces has several.
-  const shopName = text(receiptData.lease?.shop?.shopName) || text(receiptData.shopName) || text(tenantData?.shopName ?? tenantData?.shop_name);
+  const shopName =
+    text(receiptData.lease?.shop?.shopName) || text(receiptData.shopName) || text(tenantData?.shopName ?? tenantData?.shop_name) || "SR Mall tenant";
   const unit = [receiptData.unitId, receiptData.lease?.unitId, tenantData?.unitId, tenantData?.unit_id]
     .map(text)
     .find((u) => u && !["UNASSIGNED", "PENDING", "PENDING_ASSIGNMENT", "N/A"].includes(u));
@@ -66,52 +61,42 @@ export const generateTenantReceiptPDF = async (receiptData: any, tenantData: any
   const paidOn = date(receiptData.paidAt ?? receiptData.paidOn) || date(receiptData.updatedAt);
   const method = text(receiptData.paymentMethod ?? receiptData.method);
   const reference = text(receiptData.referenceNo);
-  const description = text(receiptData.description) || (text(receiptData.month) ? `Rent, ${text(receiptData.month)}` : `Bill ${text(receiptData.invoiceNumber)}`);
+  const month = text(receiptData.month);
+  const description = text(receiptData.description) || (month ? `Rent, ${month}` : `Bill ${text(receiptData.invoiceNumber)}`.trim());
+  const amount = money(receiptData.amount);
 
-  doc.setTextColor(190, 30, 45);
-  doc.setFontSize(20).setFont("helvetica", "bold");
-  doc.text("SR-MANAGE", 32, 22);
-  doc.setTextColor(40, 40, 40);
-  doc.setFontSize(22);
-  doc.text("OFFICIAL RECEIPT", 14, 40);
-
-  // Only what is known: no "N/A" lines.
-  const rows = (pairs: [string, string][]) => pairs.filter(([, v]) => v);
-  let y = 48;
-  doc.setFontSize(10).setFont("helvetica", "normal");
-  for (const [label, value] of rows([
-    ["Receipt no.", orNumber],
-    ["Date paid", paidOn],
-    ["Paid by", method],
-    ["Reference no.", reference],
-  ])) {
-    doc.text(`${label}:  ${value}`, 14, y);
-    y += 5;
-  }
-
-  doc.setLineWidth(0.5).setDrawColor(220, 220, 220);
-  doc.line(14, y + 2, 196, y + 2);
-  y += 12;
-  doc.setFontSize(12).setFont("helvetica", "bold");
-  doc.text("Received from", 14, y);
-  y += 8;
-  doc.setFontSize(10).setFont("helvetica", "normal");
-  for (const [label, value] of rows([
-    ["Shop", shopName],
-    ["Unit", unit ?? ""],
-    ["Bill no.", text(receiptData.invoiceNumber)],
-    ["Billed month", text(receiptData.month)],
-    ["Due date", date(receiptData.dueDate)],
-  ])) {
-    doc.text(`${label}:  ${value}`, 14, y);
-    y += 6;
-  }
+  // Only what is known: no "N/A" rows.
+  const known = (pairs: [string, string][]) => pairs.filter(([, v]) => v);
+  const chequeBottom = drawCheque(doc, {
+    top: 14,
+    logo: await loadChequeLogo(LOGO_URL),
+    brand: "SR-MANAGE",
+    brandNote: "SR Mall management office",
+    title: "OFFICIAL RECEIPT",
+    titleLines: [`Receipt no. ${orNumber}`, ...(reference ? [`Reference no. ${reference}`] : [])],
+    dateBox: paidOn ? `Date paid: ${paidOn}` : `Printed: ${formatPHDate(systemNow())}`,
+    stub: known([
+      ["Receipt no.", orNumber],
+      ["Shop", shopName],
+      ["Unit", unit ?? ""],
+      ["Billed month", month],
+      ["Due date", date(receiptData.dueDate)],
+      ["Paid by", method],
+    ]),
+    stubTotal: ["TOTAL PAID", amount],
+    receivedFrom: unit ? `${shopName} (Unit ${unit})` : shopName,
+    amount,
+    words: amountInWords(Number(receiptData.amount) || 0),
+    forText: description,
+    receivedBy: "SR Mall office",
+    code: [orNumber, method.toUpperCase(), reference ? `REF ${reference}` : ""].filter(Boolean).join("   "),
+  });
 
   autoTable(doc, {
-    startY: y + 2,
+    startY: chequeBottom + 10,
     head: [["Description", "Amount"]],
-    body: [[description, money(receiptData.amount)]],
-    foot: [["TOTAL PAID", money(receiptData.amount)]],
+    body: [[description, amount]],
+    foot: [["TOTAL PAID", amount]],
     theme: "grid",
     columnStyles: { 1: { halign: "right", cellWidth: 50 } },
     headStyles: { fillColor: [190, 30, 45], textColor: 255, fontStyle: "bold" },
