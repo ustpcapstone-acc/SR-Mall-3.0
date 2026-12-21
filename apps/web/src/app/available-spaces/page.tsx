@@ -14,6 +14,7 @@ import { useFloors } from "@/lib/use-floors";
 import { useAuth } from "@/app/providers";
 import { AreaSlot } from "@srmall/database";
 import SpaceDetailModal from "@/components/space-detail-modal";
+import { ApprovedUnitPanel } from "@/components/approved-unit";
 import { ReservationStepper } from "@/components/reservation-stepper";
 import { mergeSlotPatch, slotAccess, useLiveSlots } from "@/lib/slot-live";
 import { toast } from "sonner";
@@ -96,7 +97,9 @@ export default function AvailableSpacesPage() {
       : toast.info(
         slot.status === "RESERVED"
           ? `Unit ${slot.unit_id} is pending: another customer reserved it first. It's released automatically if it isn't confirmed within 2 days.`
-          : `Unit ${slot.unit_id} is already occupied.`,
+          : user?.id && slot.tenant_id === user.id && user.role !== "TENANT"
+            ? `Unit ${slot.unit_id} is approved for you. The next step is at the top of this page.`
+            : `Unit ${slot.unit_id} is already occupied.`,
       );
 
   return (
@@ -110,6 +113,7 @@ export default function AvailableSpacesPage() {
       {/* Reservation process */}
       <section className="pt-8">
         <div className="mx-auto max-w-7xl px-4 sm:px-6">
+          <ApprovedUnitPanel className="mb-6" />
           <div className="rounded-2xl border border-kumo-line bg-kumo-base p-5 sm:p-6">
             {isAuthenticated && user?.role === "TENANT" && (
               <div className="mb-4 flex items-start gap-3 rounded-xl bg-kumo-warning-tint p-4 text-left">

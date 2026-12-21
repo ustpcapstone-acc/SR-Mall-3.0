@@ -63,6 +63,8 @@ export default function SpaceDetailModal({
   // This person's own reservation, waiting for the admin's review
   const isMyReservation =
     status === "RESERVED" && !!user?.id && ((slot as any).tenant_id === user.id || submitted);
+  // Approved by the office: theirs, waiting for them to become a tenant.
+  const isMyApproved = status === "OCCUPIED" && !!user?.id && (slot as any).tenant_id === user.id && user.role !== "TENANT";
   // Why this account can't reserve (one unit per account); undefined while checking.
   const [reserveBlock, setReserveBlock] = useState<string | null | undefined>(undefined);
   const viewerId = user?.id;
@@ -297,10 +299,17 @@ export default function SpaceDetailModal({
                 <p className="rounded-lg bg-kumo-recessed p-3 text-sm text-kumo-default">
                   {isMyReservation
                     ? `Business permit submitted. The admin is reviewing your documents (up to ${RESERVATION_HOLD_LABEL}).`
-                    : status === "OCCUPIED"
-                      ? "This unit is already rented."
-                      : "Someone reserved this unit. The mall office is reviewing the request."}
+                    : isMyApproved
+                      ? `Unit ${slot.unit_id} is approved for you. Open your account to make it your shop.`
+                      : status === "OCCUPIED"
+                        ? "This unit is already rented."
+                        : "Someone reserved this unit. The mall office is reviewing the request."}
                 </p>
+                {isMyApproved && (
+                  <Button variant="primary" size="lg" className="w-full justify-center" onClick={() => router.push("/account")}>
+                    See my next step
+                  </Button>
+                )}
               </div>
             )}
             {!preview && <p className="text-center text-sm text-kumo-subtle">Every reservation needs approval from the mall office.</p>}

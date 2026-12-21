@@ -97,8 +97,10 @@ export function RegisterTenantModal({ isOpen, onClose, onSuccess }: Props) {
   const [confirmEmail, setConfirm] = useState("");
   const [tempPass, setTempPass] = useState("WelcomeSR2026");
   /** The customer account that becomes the tenant account, for the checked email. */
-  const [reuse, setReuse] = useState<{ email: string; name: string } | null>(null);
+  const [reuse, setReuse] = useState<{ email: string; name: string; unit: AvailableSlot | null } | null>(null);
   const reusing = reuse?.email === email.trim().toLowerCase() ? reuse : null;
+  /** The unit from their approved reservation is the only one they can get. */
+  const approvedUnit = reusing?.unit ?? null;
 
   const [shopName, setShopName] = useState("");
   const [category, setCategory] = useState("");
@@ -166,11 +168,12 @@ export function RegisterTenantModal({ isOpen, onClose, onSuccess }: Props) {
     setSlotsLoading(false);
   };
 
-  const selectedSlot = availableSlots.find((s) => s.unit_id === slotId);
+  const slotChoices = approvedUnit ? [approvedUnit] : availableSlots;
+  const selectedSlot = slotChoices.find((s) => s.unit_id === slotId);
 
   const handleSlotChange = (id: string) => {
     setSlotId(id);
-    const s = availableSlots.find((x) => x.unit_id === id);
+    const s = slotChoices.find((x) => x.unit_id === id);
     if (s) setRentCost(s.base_rent);
   };
 
@@ -586,9 +589,16 @@ export function RegisterTenantModal({ isOpen, onClose, onSuccess }: Props) {
                   }
                   setReuse(
                     result.success && result.customer
-                      ? { email: email.trim().toLowerCase(), name: result.customer.name }
+                      ? { email: email.trim().toLowerCase(), name: result.customer.name, unit: result.unit }
                       : null,
                   );
+                  const held = result.success ? result.unit : null;
+                  if (held) {
+                    setSlotId(held.unit_id);
+                    setRentCost(held.base_rent);
+                  } else if (!availableSlots.some((s) => s.unit_id === slotId)) {
+                    setSlotId("");
+                  }
                   setIsCheckingEmail(false);
                   setStep(2);
                 }}
@@ -772,13 +782,19 @@ export function RegisterTenantModal({ isOpen, onClose, onSuccess }: Props) {
                   <option value="">
                     {slotsLoading ? "Loading slots..." : "Choose unit..."}
                   </option>
-                  {availableSlots.map((s) => (
+                  {slotChoices.map((s) => (
                     <option key={s.id} value={s.unit_id}>
                       {s.unit_id}, ₱{s.base_rent.toLocaleString()}
                     </option>
                   ))}
                 </select>
-                {availableSlots.length === 0 && !slotsLoading && (
+                {approvedUnit && (
+                  <p className="mt-2 text-xs text-zinc-300">
+                    Unit {approvedUnit.unit_id} is held for this customer by their approved reservation. After you add the
+                    account, record the first payment on Rent Requests to start the lease.
+                  </p>
+                )}
+                {slotChoices.length === 0 && !slotsLoading && (
                   <p className="text-xs text-amber-500 mt-2">
                     No available slots. Create slots in Space Manager first.
                   </p>

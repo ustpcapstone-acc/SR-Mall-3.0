@@ -28,6 +28,7 @@ import {
   type TenantApplication,
 } from "@/lib/tenant-onboarding";
 import { useDraft } from "@/lib/drafts/use-draft";
+import { useApprovedUnit } from "@/components/approved-unit";
 import { DraftNote } from "@/components/drafts/draft-note";
 import { EditableSelect } from "@/components/editable-select";
 
@@ -91,6 +92,7 @@ function ReviewRow({ label, value }: { label: string; value: string }) {
 export default function BecomeATenantPage() {
   const router = useRouter();
   const { user, authReady, login } = useAuth();
+  const approved = useApprovedUnit();
   const [step, setStep] = useState(0);
   const [form, setForm] = useState<TenantApplication>(EMPTY);
   const [errors, setErrors] = useState<StepErrors>({});
@@ -239,9 +241,15 @@ export default function BecomeATenantPage() {
           <header className="mb-8">
             <h1 className="font-display text-3xl sm:text-4xl lg:text-5xl font-semibold tracking-tight text-kumo-default">Become a tenant</h1>
             <p className="mt-2 text-kumo-subtle">
-              Register your business with SR Mall. Once you are a tenant, you can choose a space to rent from your tenant
-              dashboard.
+              Register your business with SR Mall.{" "}
+              {!approved && "Once you are a tenant, you can choose a space to rent from your tenant dashboard."}
             </p>
+            {approved && (
+              <Banner
+                className="mt-4"
+                description={`Unit ${approved.unitId} is approved for you and becomes your shop's unit. You don't need to choose a space again.`}
+              />
+            )}
           </header>
 
           {!authReady || (user && applicant === undefined) ? (
@@ -393,6 +401,11 @@ export default function BecomeATenantPage() {
                       <ReviewRow label="Address" value={form.businessAddress} />
                     </dl>
                   </div>
+                  {approved && (
+                    <dl>
+                      <ReviewRow label="Unit" value={`Unit ${approved.unitId}, from your approved reservation`} />
+                    </dl>
+                  )}
                   <p className="rounded-lg border border-kumo-line bg-kumo-recessed p-3 text-sm text-kumo-subtle">
                     Next, upload your business documents on your tenant Home{applicant ? ", once the mall office accepts your application" : ""}.
                     The mall office checks them and verifies your account.

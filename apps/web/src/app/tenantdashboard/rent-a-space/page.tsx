@@ -78,8 +78,8 @@ export default function RentASpacePage() {
   const pages = Math.max(1, Math.ceil(data.invoices.length / INVOICES_PER_PAGE));
   const invoices = data.invoices.slice(page * INVOICES_PER_PAGE, (page + 1) * INVOICES_PER_PAGE);
 
-  const cancel = async (id: string) => {
-    if (!(await confirmAction({ title: "Cancel this request?", description: "The mall office will no longer review it. You can send a new one later.", confirmLabel: "Cancel request", cancelLabel: "Keep request" }))) return;
+  const cancel = async (id: string, held: boolean) => {
+    if (!(await confirmAction({ title: "Cancel this request?", description: held ? "This unit is held for you from your approved reservation. If you cancel, it becomes available to others." : "The mall office will no longer review it. You can send a new one later.", confirmLabel: "Cancel request", cancelLabel: "Keep request" }))) return;
     setBusyId(id);
     const res = await cancelRentRequestAction(id);
     setBusyId(null);
@@ -209,11 +209,16 @@ export default function RentASpacePage() {
                     <Table.Cell className="text-sm text-kumo-default">{formatPHDate(r.createdAt)}</Table.Cell>
                     <Table.Cell>
                       <StatusText status={r.status} label={r.status === "PENDING" ? "Waiting for payment" : undefined} />
+                      {r.held && (
+                        <p className="max-w-xs text-xs text-kumo-subtle">
+                          Held for you from your approved reservation. Pay the first rent at the mall office to start your lease.
+                        </p>
+                      )}
                       {r.adminComment && <p className="max-w-xs text-xs text-kumo-subtle">{r.adminComment}</p>}
                     </Table.Cell>
                     <Table.Cell className="text-right">
                       {r.status === "PENDING" && (
-                        <Button size="sm" variant="secondary" loading={busyId === r.id} onClick={() => cancel(r.id)}>
+                        <Button size="sm" variant="secondary" loading={busyId === r.id} onClick={() => cancel(r.id, r.held)}>
                           Cancel
                         </Button>
                       )}

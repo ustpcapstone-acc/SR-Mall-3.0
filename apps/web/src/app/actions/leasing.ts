@@ -49,6 +49,7 @@ import { logPayment, staffActor } from "@/lib/payments-server";
 import { OPEN_BILL, checkLeaseEdit, monthsCovered, sameDay, paidThroughAfter, type LeaseEdit } from "@/lib/rent-bills";
 import { removalHold } from "@/lib/rent-bills-server";
 import { requireStaffAny } from "@/lib/action-guard";
+import { approvedUnitOf, approvedUnits, releaseApprovedUnit } from "@/lib/approved-unit-server";
 import { requireTenantOwner } from "@/lib/workspace-server";
 import { privateFileUrl } from "@/lib/upload-server";
 import { checkContract, contractStatus, contractedUntil, periodText, type ContractStatus } from "@/lib/contracts";
@@ -94,6 +95,8 @@ export type MyRequest = {
   adminComment: string | null;
   createdAt: string;
   decidedAt: string | null;
+  /** Open request for the unit an approved reservation holds for this tenant. */
+  held: boolean;
 };
 
 export type InvoiceRow = {
@@ -185,6 +188,7 @@ export async function getRentASpaceAction() {
       orderBy: { createdAt: "asc" },
       select: { id: true, shopName: true },
     });
+    const approved = await approvedUnitOf(tenant.userId);
     const shopName = await shopNames(tenant.id);
     const floors = new Map(
       (
@@ -230,6 +234,7 @@ export async function getRentASpaceAction() {
           adminComment: r.adminComment,
           createdAt: r.createdAt.toISOString(),
           decidedAt: r.decidedAt?.toISOString() ?? null,
+          held: r.status === "PENDING" && r.unitId === approved,
         })),
         leases: leases.map<MyLease>((l) => ({
           id: l.id,
@@ -298,9 +303,12 @@ export async function createRentRequestAction(input: { unitId: string; months: n
 export async function cancelRentRequestAction(id: string) {
   try {
     const tenant = await myTenant();
-    const done = await prisma.rentRequest.updateMany({
-      where: { id: String(id), tenantId: tenant.id, status: "PENDING" },
-      data: { status: "CANCELLED", decidedAt: systemNow() },
+    const where = { id: String(id), tenantId: tenant.id, status: "PENDING" };
+    const done = await prisma.$transaction(async (tx) => {
+      const req = await tx.rentRequest.findFirst({ where, select: { unitId: true } });
+      const changed = await tx.rentRequest.updateMany({ where, data: { status: "CANCELLED", decidedAt: systemNow() } });
+      if (req && changed.count) await releaseApprovedUnit(tx, tenant.id, tenant.userId, req.unitId);
+      return changed;
     });
     if (!done.count) return fail("This request was already decided.");
     revalidatePath("/admindashboard/rent-requests");
@@ -432,6 +440,7 @@ export async function listRentRequestsAction(): Promise<{ success: true; data: R
             phone: true,
             businessAddress: true,
             status: true,
+            userId: true,
             documents: true,
             requiredDocuments: { select: { id: true, file: true, document: { select: { title: true } } } },
             user: { select: { name: true, email: true } },
@@ -448,6 +457,7 @@ export async function listRentRequestsAction(): Promise<{ success: true; data: R
         })
       ).map((s) => [s.unit_id, s]),
     );
+    const approved = await approvedUnits([...new Set(rows.filter((r) => r.status === "PENDING").map((r) => r.tenant.userId))]);
     const label = (type: string) => TENANT_DOCUMENTS.find((d) => d.type === type)?.label ?? type;
 
     const data = rows.map<RentRequestRow>((r) => {
@@ -462,6 +472,7 @@ export async function listRentRequestsAction(): Promise<{ success: true; data: R
         adminComment: r.adminComment,
         createdAt: r.createdAt.toISOString(),
         decidedAt: r.decidedAt?.toISOString() ?? null,
+        held: r.status === "PENDING" && approved.get(r.tenant.userId) === r.unitId,
         tenant: {
           id: r.tenant.id,
           shopName: r.tenant.shopName,
@@ -590,7 +601,8 @@ export async function approveRentRequestAction(
       }
 
       const claimed = await tx.areaSlot.updateMany({
-        where: { unit_id: req.unitId, status: "AVAILABLE" },
+        // Free, or already held for this tenant by an approved reservation.
+        where: { unit_id: req.unitId, OR: [{ status: "AVAILABLE" }, { status: "OCCUPIED", tenant_id: req.tenant.userId }] },
         data: { status: "OCCUPIED", tenant_id: req.tenant.userId },
       });
       if (!claimed.count) throw new UserError(`Unit ${req.unitId} is not available any more. Reject this request instead.`);
@@ -685,7 +697,7 @@ export async function rejectRentRequestAction(requestId: string, reason: string)
     if (why.length < 3) return fail("Write the reason. The tenant will see it.");
     const req = await prisma.rentRequest.findUnique({
       where: { id: String(requestId) },
-      select: { status: true, unitId: true, tenant: { select: { userId: true, shopName: true } } },
+      select: { status: true, unitId: true, tenantId: true, tenant: { select: { userId: true, shopName: true } } },
     });
     const done = await auditedIfChanged(
       staff.id,
@@ -696,11 +708,14 @@ export async function rejectRentRequestAction(requestId: string, reason: string)
         summary: `Rejected the rent request of ${req?.tenant.shopName || "New shop"} for Unit ${req?.unitId ?? "-"}`,
         reason: why,
       },
-      (tx) =>
-        tx.rentRequest.updateMany({
+      async (tx) => {
+        const changed = await tx.rentRequest.updateMany({
           where: { id: String(requestId), status: "PENDING" },
           data: { status: "REJECTED", adminComment: why, decidedById: staff.id, decidedAt: systemNow() },
-        }),
+        });
+        if (req && changed.count) await releaseApprovedUnit(tx, req.tenantId, req.tenant.userId, req.unitId);
+        return changed;
+      },
     );
     if (!done.count || !req) return fail("This request was already decided.");
     after(() =>

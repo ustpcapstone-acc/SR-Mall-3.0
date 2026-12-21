@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Banner, Button } from "@cloudflare/kumo";
+import { ApprovedUnitPanel } from "@/components/approved-unit";
 import { AdminPage, EmptyNote, Panel } from "@/components/admin/page-kit";
 import { WithAccount, useAccountData } from "@/components/account/account-data";
 import { MyOrders } from "@/components/account/my-orders";
@@ -41,6 +42,8 @@ export default function AccountOverviewPage() {
                 router.replace(joined.redirectTo);
               }}
             />
+
+            <ApprovedUnitPanel />
 
             {data.application && (
               <Banner

@@ -84,6 +84,9 @@ export function TenantApplications() {
                 {[r.ownerName, r.ownerEmail, r.phone].filter(Boolean).join(", ")}
               </p>
               {r.businessAddress && <p className="text-sm text-kumo-subtle">{r.businessAddress}</p>}
+              {r.approvedUnit && (
+                <p className="text-sm text-kumo-default">Unit {r.approvedUnit} is held for them (approved reservation)</p>
+              )}
               <p className="text-xs text-kumo-subtle">Sent {formatPHDate(r.sentAt)}</p>
             </div>
             <div className="flex shrink-0 gap-2">

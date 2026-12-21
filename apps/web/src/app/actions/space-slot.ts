@@ -542,9 +542,9 @@ export async function approveReservationAction(unit_id: string, comment?: string
         recipients: [slot.tenant_id],
         title: `Reservation approved ✅ · Unit ${unit_id}`,
         message: note
-          ? `Your reservation for Unit ${unit_id} was approved. Admin note: ${note}`
-          : `Your reservation for Unit ${unit_id} was approved. The leasing team will contact you within 24 hours to arrange a site visit.`,
-        link: "/available-spaces",
+          ? `Unit ${unit_id} is held for you. Become a tenant online, or bring your documents to the mall office, to open your shop there. Admin note: ${note}`
+          : `Unit ${unit_id} is held for you. Become a tenant online, or bring your documents to the mall office, to open your shop there.`,
+        link: "/account",
         email: false,
       });
 
@@ -559,11 +559,11 @@ export async function approveReservationAction(unit_id: string, comment?: string
           await sendMallEmail(user.email, `Your reservation for Unit ${unit_id} was approved`, {
             eyebrow: "Space reservation",
             title: "Your reservation was approved",
-            message: `Hello ${user.name || "there"}, the leasing team will contact you within 24 hours to arrange a site visit and the contract.`,
+            message: `Hello ${user.name || "there"}, the unit is held for you. To open your shop there, make your account a tenant account: apply online, or bring your documents to the mall office. Open your account to choose and to see what to bring.`,
             details: [["Unit", unit_id]],
             note: { label: "Note from the mall office", text: note },
             link: "/account",
-            ctaLabel: "Open my account",
+            ctaLabel: "See my next step",
           });
         } catch (err) {
           console.error("Failed to send space approval email:", err);

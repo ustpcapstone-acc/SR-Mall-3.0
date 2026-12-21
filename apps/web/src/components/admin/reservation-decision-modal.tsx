@@ -267,8 +267,8 @@ export function ReservationDecisionModal({
           <p className="text-sm text-kumo-default">
             {approve ? (
               <>
-                Unit {r.unit_id} becomes <strong>Occupied</strong> and {name} gets an approval email and notification. The
-                leasing team should then schedule the site visit and contract.
+                Unit {r.unit_id} becomes <strong>Occupied</strong> and {name} gets an approval email and notification. They
+                can then become a tenant online or at the mall office, and this unit goes with them.
               </>
             ) : (
               <>

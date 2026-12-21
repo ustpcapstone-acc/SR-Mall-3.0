@@ -27,6 +27,7 @@ import { resolveWorkspace } from "@/lib/workspace-server";
 import { AccessDenied, forgetAccount, type Account } from "@/lib/auth-server";
 import { documentCheck, type TenantDocument } from "@/lib/tenant-onboarding";
 import { askIncomingTenants } from "@/lib/incoming-documents-server";
+import { approvedUnitOf, approvedUnits, requestApprovedUnit } from "@/lib/approved-unit-server";
 import { toPHDateInput } from "@/lib/ph-date";
 import { systemNow } from "@/lib/clock";
 
@@ -538,6 +539,8 @@ export async function getAllTenantsAction() {
       },
     });
 
+    // Units from an approved reservation, for the applications still open.
+    const approved = await approvedUnits(tenants.filter((t: any) => t.status === "PENDING").map((t: any) => t.userId));
     return {
       success: true,
       data: tenants.map((t: any) => {
@@ -577,6 +580,7 @@ export async function getAllTenantsAction() {
             }))
             .sort((a: any, b: any) => a.title.localeCompare(b.title)),
           customerAccount: CUSTOMER_ROLES.includes(t.user?.role),
+          approvedUnit: approved.get(t.userId) ?? null,
           description: t.description,
           logoUrl: t.logoUrl,
           galleryUrls: t.galleryUrls,
@@ -634,12 +638,20 @@ export async function checkEmailExists(email: string) {
     await requireStaffAny("tenant_monitoring");
     const found = await findAccountByEmail(cleanEmail(email));
     const problem = found ? officeRegisterProblem(found) : null;
+    const unitId = found && !problem ? await approvedUnitOf(found.id) : null;
     return {
       success: true as const,
       exists: !!found,
       problem,
       /** The customer account that would be reused. */
       customer: found && !problem ? { name: found.name || found.email } : null,
+      /** The unit their approved reservation holds for them. */
+      unit: unitId
+        ? await prisma.areaSlot.findUnique({
+            where: { unit_id: unitId },
+            select: { id: true, unit_id: true, status: true, sqm_size: true, base_rent: true },
+          })
+        : null,
     };
   } catch (error: any) {
     console.error("[CHECK_EMAIL_ERROR]:", error);
@@ -672,6 +684,12 @@ export async function registerTenantAction(data: {
     const problem = found && officeRegisterProblem(found);
     if (problem) return { success: false, error: problem };
 
+    // Their approved reservation is the unit they get.
+    const approvedUnit = found ? await approvedUnitOf(found.id) : null;
+    if (approvedUnit && approvedUnit !== data.unitId) {
+      return { success: false, error: `Unit ${approvedUnit} is already approved for this customer. Choose Unit ${approvedUnit}, or free it in Floor Spaces and Map first.` };
+    }
+
     // 2. A new account needs a temporary password; an existing one keeps its own.
     if (!found && String(data.password || "").length < 6) {
       return { success: false, error: "Use a temporary password of at least 6 characters." };
@@ -701,6 +719,8 @@ export async function registerTenantAction(data: {
         const tenant = reused.count
           ? await tx.tenant.findUnique({ where: { userId: found.id } })
           : await tx.tenant.create({ data: { userId: found.id, ...store, galleryUrls: [], products: [] } });
+        // The lease still starts with the first payment, on Rent Requests.
+        await requestApprovedUnit(tx, tenant.id, found.id);
         return { user: { id: found.id }, tenant };
       }
       const newUser = await tx.user.create({
@@ -753,7 +773,7 @@ export async function registerTenantAction(data: {
   }
 }
 
-export async function approveTenantAction(tenantId: string, unitId?: string) {
+export async function approveTenantAction(tenantId: string, chosenUnit?: string) {
   try {
     const staff = await requireStaffAny("bookings", "tenant_monitoring");
     await askIncomingTenants(String(tenantId));
@@ -770,6 +790,9 @@ export async function approveTenantAction(tenantId: string, unitId?: string) {
       return { success: false, error: "This application was already decided." };
     }
     const applicantRole = tenant.user?.role ?? "";
+    // An approved reservation is the shop's unit; without one, the unit staff chose (if any).
+    const approvedUnit = await approvedUnitOf(tenant.userId);
+    const unitId = approvedUnit ?? chosenUnit;
     const fromCustomer = CUSTOMER_ROLES.includes(applicantRole);
     // Only a customer (or the tenant account made by the form) can be approved.
     if (!fromCustomer && applicantRole !== "TENANT") {
@@ -810,6 +833,7 @@ export async function approveTenantAction(tenantId: string, unitId?: string) {
         data: { role: "TENANT" },
       });
       if (!decided.count || !account.count) throw new Error("This application changed just now. Reload and try again.");
+      await requestApprovedUnit(tx, tenantId, tenant.userId);
       await tx.auditLog.create({ data: entry });
     });
     await cancelInvitations(tenant.userId);
@@ -828,12 +852,15 @@ export async function approveTenantAction(tenantId: string, unitId?: string) {
     await notify("MERCHANT_APPLICATION_UPDATE", {
       recipients: [tenant.userId],
       title: `Your account is verified · ${tenant.shopName}`,
-      message: `The mall office checked your documents and verified your account${unitId && unitId !== "PENDING_ASSIGNMENT" ? `. Unit ${unitId} is yours` : ""}. ${fromCustomer ? "Sign in again as a tenant, with the same email and password." : "Your whole tenant dashboard is open now."} You can rent a space and set up your storefront.`,
+      message: `The mall office checked your documents and verified your account${unitId && unitId !== "PENDING_ASSIGNMENT" ? `. Unit ${unitId} is yours` : ""}. ${fromCustomer ? "Sign in again as a tenant, with the same email and password." : "Your whole tenant dashboard is open now."} ${approvedUnit ? `Pay the first rent for Unit ${approvedUnit} at the mall office to start your lease.` : "You can rent a space and set up your storefront."}`,
       link: fromCustomer ? "/login?role=tenant" : "/tenantdashboard",
       email: false,
     });
 
     // Gmail Notification to User
+    const nextStep = approvedUnit
+      ? `pay the first rent for Unit ${approvedUnit} at the mall office to start your lease`
+      : "rent a space and set up your storefront";
     if (tenant.user && tenant.user.email) {
       try {
         const { sendMallEmail } = await import("@/lib/mall-email");
@@ -841,8 +868,8 @@ export async function approveTenantAction(tenantId: string, unitId?: string) {
           eyebrow: "Tenant account",
           title: "Your account is verified",
           message: fromCustomer
-            ? `Hello ${tenant.user.name || "there"}, the mall office checked your documents and your account is now a verified tenant account. Sign in as a tenant with the same email and password, then rent a space and set up your storefront.`
-            : `Hello ${tenant.user.name || "there"}, the mall office checked your documents and verified your account. Your whole tenant dashboard is open: rent a space and set up your storefront.`,
+            ? `Hello ${tenant.user.name || "there"}, the mall office checked your documents and your account is now a verified tenant account. Sign in as a tenant with the same email and password, then ${nextStep}.`
+            : `Hello ${tenant.user.name || "there"}, the mall office checked your documents and verified your account. Your whole tenant dashboard is open: ${nextStep}.`,
           details: [
             ["Shop", tenant.shopName],
             ["Unit", unitId && unitId !== "PENDING_ASSIGNMENT" ? unitId : null],
@@ -1521,10 +1548,12 @@ export type TenantApplicationRow = {
   ownerName: string | null;
   ownerEmail: string | null;
   sentAt: string;
+  /** Unit held for them by an approved reservation. */
+  approvedUnit: string | null;
 };
 
 /**
- * Rent Requests: customers who filled in Become a Tenant (Account, Business,
+ * Tenant Applications: customers who filled in Become a Tenant (Account, Business,
  * Review) and wait to be accepted. Accepting makes the account a tenant
  * account that isn't verified yet; it uploads its documents next.
  */
@@ -1542,9 +1571,11 @@ export async function listTenantApplicationsAction(): Promise<{ success: true; d
         phone: true,
         businessAddress: true,
         createdAt: true,
+        userId: true,
         user: { select: { name: true, email: true } },
       },
     });
+    const approved = await approvedUnits(rows.map((t) => t.userId));
     return {
       success: true,
       data: rows.map((t) => ({
@@ -1557,6 +1588,7 @@ export async function listTenantApplicationsAction(): Promise<{ success: true; d
         ownerName: t.user?.name ?? null,
         ownerEmail: t.user?.email ?? null,
         sentAt: t.createdAt.toISOString(),
+        approvedUnit: approved.get(t.userId) ?? null,
       })),
     };
   } catch (error) {

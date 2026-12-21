@@ -32,6 +32,7 @@ import {
 import { cancelInvitations, findAccountByEmail } from "@/lib/account-roles-server";
 import { guardEmailCheck } from "@/lib/login-guard";
 import { recordSiteTerms, siteTermsProblem } from "@/lib/site-terms-server";
+import { requestApprovedUnit } from "@/lib/approved-unit-server";
 
 type Result =
   | { success: true; redirectTo: string; user: { id: string; name: string; email: string; role: string } | null }
@@ -172,6 +173,7 @@ export async function registerTenantAction(input: TenantApplication, acceptedTer
       isOpen: false,
     };
 
+    let approvedUnit: string | null = null;
     const user = customer
       ? await prisma.$transaction(async (tx) => {
           // Still a customer? (Nothing about the account itself is changed.)
@@ -186,6 +188,9 @@ export async function registerTenantAction(input: TenantApplication, acceptedTer
             data: store,
           });
           if (!reused.count) await tx.tenant.create({ data: { userId: customer.id, ...store } });
+          // An approved reservation comes along: that unit becomes the shop's.
+          const mine = await tx.tenant.findUniqueOrThrow({ where: { userId: customer.id }, select: { id: true } });
+          approvedUnit = await requestApprovedUnit(tx, mine.id, customer.id);
           await tx.termsAcceptance.create({ data: { ...agreement, userId: customer.id } });
           return { id: customer.id, name: a.name, email: customer.email, role: customer.role };
         })
@@ -216,9 +221,9 @@ export async function registerTenantAction(input: TenantApplication, acceptedTer
         roles: ["ADMIN"],
         title: customer ? "New tenant application" : "New tenant registration",
         message: customer
-          ? `${a.shopName} (${a.companyName}) applied from the customer account ${a.email}. Accept it on Rent Requests; they upload their documents next.`
+          ? `${a.shopName} (${a.companyName}) applied from the customer account ${a.email}. ${approvedUnit ? `Unit ${approvedUnit} is already approved for them. ` : ""}Accept it on Tenant Applications; they upload their documents next.`
           : `${a.shopName} (${a.companyName}) registered as a tenant. Verify the account once their required documents are in.`,
-        link: customer ? "/admindashboard/rent-requests" : "/admindashboard/tenant-monitoring",
+        link: customer ? "/admindashboard/tenant-applications" : "/admindashboard/tenant-monitoring",
       });
     });
 

@@ -19,7 +19,8 @@ export function ReservationStepper({
   compact = false,
   className,
 }: {
-  current: 1 | 2 | 3;
+  /** 4: every step is done. */
+  current: 1 | 2 | 3 | 4;
   compact?: boolean;
   className?: string;
 }) {

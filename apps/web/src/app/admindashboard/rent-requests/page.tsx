@@ -286,7 +286,12 @@ function ReviewRequest({ request: r, onDone }: { request: RentRequestRow; onDone
               {r.note}
             </p>
           )}
-          {r.status === "PENDING" && r.space && r.space.status !== "AVAILABLE" && (
+          {r.held && (
+            <p className="mt-3 text-sm text-kumo-default">
+              Held for this tenant by their approved reservation. Approve once they paid the first rent.
+            </p>
+          )}
+          {r.status === "PENDING" && r.space && r.space.status !== "AVAILABLE" && !r.held && (
             <div className="mt-3">
               <Banner variant="error" description={`Unit ${r.unitId} is ${r.space.status.toLowerCase()} right now, so it can't be approved.`} />
             </div>
@@ -310,7 +315,7 @@ function ReviewRequest({ request: r, onDone }: { request: RentRequestRow; onDone
             <Button variant="secondary-destructive" onClick={() => setMode("reject")}>
               Reject
             </Button>
-            <Button variant="primary" onClick={() => setMode("approve")} disabled={!r.space || r.space.status !== "AVAILABLE"}>
+            <Button variant="primary" onClick={() => setMode("approve")} disabled={!r.space || (r.space.status !== "AVAILABLE" && !r.held)}>
               Approve after payment
             </Button>
           </div>
@@ -324,7 +329,8 @@ function ApproveForm({ request: r, onCancel, onDone }: { request: RentRequestRow
   const listed = r.space?.monthlyRent ?? 0;
   const [startOn, setStartOn] = useState(todayPH());
   const [rent, setRent] = useState(String(listed));
-  const [payment, setPayment] = useState(() => initialPayment(r.months, listed));
+  // An approved reservation starts with the first month; other requests with the term they asked for.
+  const [payment, setPayment] = useState(() => initialPayment(r.held ? 1 : r.months, listed));
   // The contract length starts at the term the tenant asked for.
   const [contractMonths, setContractMonths] = useState(String(r.months));
   // The deposit follows one month of rent until staff type their own.
@@ -469,7 +475,7 @@ function RejectForm({ request: r, onCancel, onDone }: { request: RentRequestRow;
       {error && <Banner variant="error" description={error} />}
       <InputArea
         label="Reason"
-        description="The tenant will see this."
+        description={r.held ? `The tenant will see this. Unit ${r.unitId} is no longer held for them and becomes available again.` : "The tenant will see this."}
         value={reason}
         onValueChange={setReason}
         maxLength={1000}

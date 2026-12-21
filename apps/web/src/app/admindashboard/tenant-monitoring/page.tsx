@@ -102,6 +102,8 @@ interface Tenant {
   businessAddress?: string | null;
   /** The application is on a customer account, which changes role only on approval. */
   customerAccount?: boolean;
+  /** Unit held for this applicant by an approved reservation. */
+  approvedUnit?: string | null;
   category?: string;
   /** Active leases, oldest first, and what they add up to (see lib/tenant-rent). */
   leases: RentLease[];
@@ -1687,7 +1689,7 @@ export default function TenantMonitoring() {
                   <h3 className="text-sm font-semibold text-kumo-default">Verify account</h3>
                   <p className="text-sm text-kumo-subtle">
                     {selectedTenant.customerAccount
-                      ? "Applied with a customer account. Accept it on Rent Requests first: it becomes a tenant account and uploads its documents. Rejecting keeps it a customer account."
+                      ? "Applied with a customer account. Accept it on Tenant Applications first: it becomes a tenant account and uploads its documents. Rejecting keeps it a customer account."
                       : "Check the documents, then verify the account. Rejecting turns the new account into a customer account."}
                   </p>
                   <p className={cn("mt-1 text-sm font-medium", selectedTenant.docCheck?.ready ? "text-kumo-default" : "text-kumo-warning")}>
@@ -1702,6 +1704,11 @@ export default function TenantMonitoring() {
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  {selectedTenant.approvedUnit ? (
+                    <p className="w-full text-sm text-kumo-default">
+                      Unit {selectedTenant.approvedUnit} is assigned when you verify. It comes from their approved reservation.
+                    </p>
+                  ) : (
                   <Choice
                     label="Unit to assign (optional)"
                     value={selectedUnitForApproval || "none"}
@@ -1712,6 +1719,7 @@ export default function TenantMonitoring() {
                     onChange={(v) => setSelectedUnitForApproval(v === "none" ? "" : v)}
                     className="w-60"
                   />
+                  )}
                   <Button
                     variant="primary"
                     loading={isApproving === selectedTenant.id}
