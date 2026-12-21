@@ -524,17 +524,25 @@ export async function getMyReviewAction(userId: string, tenantId?: string) {
 }
 
 /** The last review already listed; the next page starts right after it. */
-export type ReviewCursor = { id: string; createdAt: string };
+export type ReviewCursor = { id: string; createdAt: string; rating: number };
+
+export type PublicReviewSort = "newest" | "highest" | "lowest";
 
 /**
- * Public-facing: returns only non-spam, approved reviews, newest first. The
- * cursor keeps pages exact when reviews are added or removed in between. The
- * summary comes with the first page only.
+ * Public-facing: returns only non-spam, approved reviews, newest first unless
+ * sorted by stars, and only one star rating when `stars` is given. The cursor
+ * keeps pages exact when reviews are added or removed in between. The summary
+ * comes with the first page only and always counts every star rating.
  */
-export async function getApprovedReviewsAction(tenantId?: string, page?: { after?: ReviewCursor | null; take: number }) {
+export async function getApprovedReviewsAction(
+  tenantId?: string,
+  page?: { after?: ReviewCursor | null; take: number; sort?: PublicReviewSort; stars?: number | null },
+) {
   try {
     const lastAt = page?.after ? new Date(String(page.after.createdAt)) : null;
-    const last = lastAt && !Number.isNaN(lastAt.getTime()) ? { id: String(page!.after!.id), at: lastAt } : null;
+    const last = lastAt && !Number.isNaN(lastAt.getTime()) ? { id: String(page!.after!.id), at: lastAt, rating: Math.trunc(Number(page!.after!.rating)) || 0 } : null;
+    const byStars = page?.sort === "highest" ? "desc" : page?.sort === "lowest" ? "asc" : null;
+    const stars = [1, 2, 3, 4, 5].find((n) => n === page?.stars);
     const take = Math.min(50, Math.max(1, Math.trunc(Number(page?.take)) || 50));
     // Reviews belong to one shop: split the public id into account and shop.
     const ref = tenantId ? await shopRef(tenantId) : null;
@@ -546,15 +554,23 @@ export async function getApprovedReviewsAction(tenantId?: string, page?: { after
       tenantId: tenantId || null,
       shopId,
     };
+    const listed = stars ? { ...where, rating: stars } : where;
+    // Newer reviews come first inside each star rating too.
+    const older = last && [{ createdAt: { lt: last.at } }, { createdAt: last.at, id: { lt: last.id } }];
+    const rest =
+      last && older && byStars
+        ? [{ rating: byStars === "desc" ? { lt: last.rating } : { gt: last.rating } }, ...older.map((o) => ({ ...o, rating: last.rating }))]
+        : older;
     const [found, byRating] = await Promise.all([
       (prisma as any).review.findMany({
-        where: last ? { ...where, OR: [{ createdAt: { lt: last.at } }, { createdAt: last.at, id: { lt: last.id } }] } : where,
+        // AND keeps the picked star rating next to the cursor's own rating.
+        where: rest ? { AND: [listed, { OR: rest }] } : listed,
         include: {
           user: {
             select: { name: true, role: true },
           },
         },
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        orderBy: [...(byStars ? [{ rating: byStars }] : []), { createdAt: "desc" }, { id: "desc" }],
         // One extra tells whether there is another page.
         take: take + 1,
       }),
@@ -563,7 +579,7 @@ export async function getApprovedReviewsAction(tenantId?: string, page?: { after
     ]);
     const reviews = found.slice(0, take);
     const end = reviews[reviews.length - 1];
-    const next: ReviewCursor | null = found.length > take ? { id: end.id, createdAt: new Date(end.createdAt).toISOString() } : null;
+    const next: ReviewCursor | null = found.length > take ? { id: end.id, createdAt: new Date(end.createdAt).toISOString(), rating: end.rating } : null;
     /** How many gave 1, 2, 3, 4 and 5 stars. */
     const counts = [1, 2, 3, 4, 5].map(
       (stars) => (byRating?.find((row: any) => row.rating === stars)?._count._all as number) ?? 0,
@@ -927,8 +943,8 @@ export type TenantReviewSort = "newest" | "oldest" | "highest" | "lowest";
 const TENANT_REVIEW_ORDER: Record<TenantReviewSort, string> = {
   newest: `r."createdAt" DESC, r."id" DESC`,
   oldest: `r."createdAt" ASC, r."id" ASC`,
-  highest: `r."rating" DESC, r."createdAt" DESC`,
-  lowest: `r."rating" ASC, r."createdAt" DESC`,
+  highest: `r."rating" DESC, r."createdAt" DESC, r."id" DESC`,
+  lowest: `r."rating" ASC, r."createdAt" DESC, r."id" DESC`,
 };
 
 /**

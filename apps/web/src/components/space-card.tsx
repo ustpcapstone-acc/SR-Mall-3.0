@@ -7,6 +7,7 @@ import { cn } from "@cloudflare/kumo";
 import type { AreaSlot } from "@srmall/database";
 import { optimizedImage } from "@/lib/media";
 import { useFloors } from "@/lib/use-floors";
+import { pesoShort, rentPerSqm } from "@/lib/leasing";
 import { slotAccess } from "@/lib/slot-live";
 
 const CARD =
@@ -62,6 +63,18 @@ export function SpaceCard({
         <span className="font-display text-lg font-semibold leading-tight text-kumo-default sm:text-xl">Unit {slot.unit_id}</span>
         <span className="text-sm text-kumo-subtle">
           {[floorLabel(slot.floor), `${slot.sqm_size} sqm`].filter(Boolean).join(", ")}
+        </span>
+        <span className="mb-3 mt-1 flex flex-wrap items-baseline justify-between gap-x-3">
+          {slot.base_rent > 0 ? (
+            <>
+              <span className="text-lg font-semibold text-kumo-default">
+                {pesoShort(slot.base_rent)} <span className="text-sm font-normal text-kumo-subtle">a month</span>
+              </span>
+              <span className="text-sm text-kumo-subtle">{rentPerSqm(slot.base_rent, slot.sqm_size)}</span>
+            </>
+          ) : (
+            <span className="text-sm text-kumo-subtle">Ask us for the rent</span>
+          )}
         </span>
         <span className="mt-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-kumo-line pt-3 text-sm">
           <span className={cn("font-semibold", available ? "text-kumo-success" : "text-kumo-warning")}>

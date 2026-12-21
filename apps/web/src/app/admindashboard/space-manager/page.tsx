@@ -807,7 +807,7 @@ export default function SpaceManagerPage() {
                   ? "The current lease keeps its own rent. This is the listed price after it."
                   : hold.assignedTo
                     ? "No lease is recorded, so this also shows as this tenant's rent."
-                    : "Tenants see this in Rent a Space. Hidden from the public."
+                    : "Everyone sees this on the public site while the unit is available or reserved."
               }
             />
           </div>

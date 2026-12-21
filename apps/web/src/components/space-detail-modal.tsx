@@ -11,6 +11,7 @@ import { reserveSlotAction } from "@/app/actions/space-slot";
 import { toast } from "sonner";
 import { announceSlotChange } from "@/lib/slot-live";
 import { ReservationStepper } from "@/components/reservation-stepper";
+import { pesoShort, rentPerSqm } from "@/lib/leasing";
 import { RentalTerms } from "@/components/rental-terms";
 import {
   PERMIT_FOLDER,
@@ -240,10 +241,18 @@ export default function SpaceDetailModal({
               <dt className="text-sm text-kumo-subtle">Size</dt>
               <dd className="text-sm font-semibold text-kumo-default">{slot.sqm_size} sqm</dd>
             </div>
-            {/* Rent is private, quoted by the leasing team, never shown publicly. */}
             <div className="flex items-baseline justify-between gap-4 py-3">
-              <dt className="text-sm text-kumo-subtle">Rent</dt>
-              <dd className="text-right text-sm font-semibold text-kumo-default">Ask the leasing team</dd>
+              <dt className="text-sm text-kumo-subtle">Monthly rent</dt>
+              <dd className="text-right text-sm font-semibold text-kumo-default">
+                {slot.base_rent > 0 ? (
+                  <>
+                    <span className="text-lg">{pesoShort(slot.base_rent)}</span>
+                    <span className="block font-normal text-kumo-subtle">{rentPerSqm(slot.base_rent, slot.sqm_size)}</span>
+                  </>
+                ) : (
+                  "Ask the leasing team"
+                )}
+              </dd>
             </div>
           </dl>
 
@@ -343,7 +352,7 @@ export default function SpaceDetailModal({
                     ["Unit", slot.unit_id],
                     ["Floor", floorLabel(slot.floor) || "Not set"],
                     ["Size", `${slot.sqm_size} sqm`],
-                    ["Rent", "Ask the leasing team"],
+                    ["Monthly rent", slot.base_rent > 0 ? pesoShort(slot.base_rent) : "Ask the leasing team"],
                   ].map(([label, value]) => (
                     <div key={label}>
                       <dt className="text-kumo-subtle">{label}</dt>

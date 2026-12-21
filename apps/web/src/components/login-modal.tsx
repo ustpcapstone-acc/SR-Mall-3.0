@@ -52,6 +52,8 @@ const isInside = (path: string, area: string) => path === area || path.startsWit
 
 interface LoginModalProps {
   isOpen: boolean;
+  /** On /login the mall photo behind stays clear, already darkened there. */
+  onPhoto?: boolean;
   onClose: () => void;
   /** Where to go after signing in. Without it a customer stays on the current page. */
   nextPath?: string | null;
@@ -71,7 +73,7 @@ function GoogleIcon({ size = 18 }: { size?: number }) {
   );
 }
 
-export const LoginModal = ({ isOpen, onClose, nextPath, initialRole = "CUSTOMER" }: LoginModalProps) => {
+export const LoginModal = ({ isOpen, onPhoto = false, onClose, nextPath, initialRole = "CUSTOMER" }: LoginModalProps) => {
   const { login } = useAuth();
   const [role, setRole] = useState<LoginRole>(initialRole);
   const [isLoading, setIsLoading] = useState(false);
@@ -269,7 +271,7 @@ export const LoginModal = ({ isOpen, onClose, nextPath, initialRole = "CUSTOMER"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-black/60 backdrop-blur-sm"
+            className={onPhoto ? "fixed inset-0" : "fixed inset-0 bg-black/60 backdrop-blur-sm"}
             onClick={onClose}
           />
           {/* min-h-full + items-center centres short cards and lets tall ones scroll from the top */}

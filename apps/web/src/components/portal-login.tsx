@@ -8,6 +8,7 @@ import { loginAction, requestPasswordResetAction } from "@/app/actions/auth";
 import { useAuth } from "@/app/providers";
 import { supabase } from "@/utils/supabase";
 import { rememberGooglePortal, rememberGoogleTerms } from "@/lib/google-portal";
+import { MallPhotoBackground } from "@/components/mall-photo-background";
 import { AGREE_ERROR, AgreeToTerms } from "@/components/agree-to-terms";
 import { TERMS_VERSION } from "@/lib/legal";
 import { Recaptcha, captchaOn } from "@/components/recaptcha";
@@ -131,12 +132,13 @@ function PortalLoginForm() {
   };
 
   return (
-    <main className="flex min-h-svh items-center justify-center bg-kumo-recessed px-4 py-12">
-      <div className="w-full max-w-sm">
-        <Link href="/" className="mb-8 block text-center font-display text-2xl font-semibold text-kumo-default">
+    <main className="relative flex min-h-svh items-center justify-center px-4 py-12">
+      <MallPhotoBackground />
+      <div className="relative w-full max-w-sm">
+        <Link href="/" className="mb-8 block text-center font-display text-2xl font-semibold text-white drop-shadow-md">
           SR Mall
         </Link>
-        <div className="rounded-xl border border-kumo-line bg-kumo-base p-6 shadow-sm sm:p-8">
+        <div className="rounded-xl border border-kumo-line bg-kumo-base p-6 shadow-2xl sm:p-8">
           <h1 className="font-display text-2xl font-semibold tracking-tight text-kumo-default">Sign in to SR Mall staff</h1>
           <p className="mt-1 text-sm text-kumo-subtle">For mall management and staff accounts.</p>
 
@@ -203,8 +205,8 @@ function PortalLoginForm() {
           </Button>
         </div>
 
-        <p className="mt-6 text-center text-sm text-kumo-subtle">
-          <Link href="/" className="text-kumo-link hover:underline">
+        <p className="mt-6 text-center text-sm">
+          <Link href="/" className="font-medium text-white drop-shadow-md hover:underline">
             Back to SR Mall
           </Link>
         </p>

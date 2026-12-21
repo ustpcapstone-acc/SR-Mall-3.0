@@ -8,7 +8,6 @@ import {
   CalendarClock,
   CheckCircle2,
   ImagePlus,
-  Loader2,
   Megaphone,
   Mic2,
   Ticket,
@@ -16,12 +15,15 @@ import {
   X,
 } from "lucide-react";
 import clsx from "clsx";
+import Link from "next/link";
+import { Button, Dialog } from "@cloudflare/kumo";
 import { submitInquiryAction } from "@/app/actions/inquiry";
 import { LoginModal } from "./login-modal";
 import { useDraft } from "@/lib/drafts/use-draft";
 import { DraftNote } from "@/components/drafts/draft-note";
 import { isOffline } from "@/lib/drafts/online";
 import { CATEGORY_MAX } from "@/lib/shop-categories";
+import { formatPHDate } from "@/lib/ph-date";
 
 const FEATURES = [
   { icon: Wifi, label: "Connectivity" },
@@ -35,6 +37,30 @@ const FIELD =
 
 const FIELD_LABEL =
   "mb-2 block text-sm font-medium text-kumo-subtle";
+
+const DIALOG = "max-h-[90svh] w-[calc(100vw-1.5rem)] max-w-lg overflow-y-auto p-5 sm:p-6";
+
+/** "14:30" as "2:30 PM". */
+function timeText(time: string) {
+  const [h, m] = time.split(":").map(Number);
+  if (Number.isNaN(h) || Number.isNaN(m)) return time;
+  return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+}
+
+function ErrorNote({ message, className }: { message: string; className?: string }) {
+  return (
+    <div
+      role="alert"
+      className={clsx(
+        "flex items-start gap-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-red-700 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-300",
+        className,
+      )}
+    >
+      <AlertCircle size={18} className="mt-0.5 shrink-0" aria-hidden />
+      <p className="text-sm font-medium leading-relaxed">{message}</p>
+    </div>
+  );
+}
 
 /** Turns *wrapped words* into the red italic accent used by the venue heading. */
 function renderEmphasis(text: string) {
@@ -79,10 +105,10 @@ export const EventInquiryForm = ({
   const [message, setMessage] = useState("");
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [submitMessage, setSubmitMessage] = useState<{
-    type: "success" | "error";
-    message: string;
-  } | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  /** The step after "Send inquiry": agree first, then the sent message. */
+  const [agreeOpen, setAgreeOpen] = useState(false);
+  const [sentOpen, setSentOpen] = useState(false);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -139,26 +165,33 @@ export const EventInquiryForm = ({
     },
   });
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  /** "Send inquiry" only checks the form. Nothing is sent until "I agree". */
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAuthenticated || !user) {
-      setSubmitMessage({
-        type: "error",
-        message: "You must be logged in to submit an inquiry.",
-      });
+      setSubmitError("You must be logged in to submit an inquiry.");
       return;
     }
 
     if (!eventDate || !eventTime) {
-      setSubmitMessage({
-        type: "error",
-        message: "Please select both date and time.",
-      });
+      setSubmitError("Please select both date and time.");
       return;
     }
 
+    setSubmitError(null);
+    setAgreeOpen(true);
+  };
+
+  const closeAgreement = () => {
+    if (isSubmitting) return;
+    setAgreeOpen(false);
+    setSubmitError(null);
+  };
+
+  const sendInquiry = async () => {
+    if (isSubmitting || !user) return;
     setIsSubmitting(true);
-    setSubmitMessage(null);
+    setSubmitError(null);
 
     const result = await draft.send(async () => {
       let imageUrl = "";
@@ -189,27 +222,25 @@ export const EventInquiryForm = ({
     });
 
     if (!result) {
+      // No connection: the note above the button says what happens to the draft.
       setIsSubmitting(false);
+      setAgreeOpen(false);
       return;
     }
 
     if (result.success) {
       draft.clear();
-      setSubmitMessage({
-        type: "success",
-        message: "Inquiry submitted! Please check your messages for updates.",
-      });
+      setAgreeOpen(false);
+      setSentOpen(true);
       setEventDate("");
       setEventTime("");
       setMessage("");
-      setImageFile(null);
+      clearImage();
       setTypingOwn(false);
       setEventType(eventTypes[0]);
     } else {
-      setSubmitMessage({
-        type: "error",
-        message: result.error || "Failed to submit inquiry.",
-      });
+      // The agreement stays open so they can try again.
+      setSubmitError(result.error || "Failed to submit inquiry.");
     }
 
     setIsSubmitting(false);
@@ -263,26 +294,7 @@ export const EventInquiryForm = ({
 
         {/* ── Right: reservation form card ──────────────────────────────── */}
         <div className="rounded-2xl border border-kumo-line bg-kumo-base p-5 shadow-[0_30px_70px_-42px_rgba(33,25,27,0.45)] sm:p-7">
-          {submitMessage && (
-            <div
-              role="status"
-              className={clsx(
-                "mb-5 flex items-start gap-3 rounded-2xl border px-4 py-3 animate-fade-in",
-                submitMessage.type === "success"
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-300"
-                  : "border-red-200 bg-red-50 text-red-700 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-300",
-              )}
-            >
-              {submitMessage.type === "success" ? (
-                <CheckCircle2 size={18} className="mt-0.5 shrink-0" />
-              ) : (
-                <AlertCircle size={18} className="mt-0.5 shrink-0" />
-              )}
-              <p className="text-sm font-medium leading-relaxed">
-                {submitMessage.message}
-              </p>
-            </div>
-          )}
+          {submitError && !agreeOpen && <ErrorNote message={submitError} className="mb-5" />}
 
           {!isAuthenticated ? (
             <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-kumo-line bg-kumo-recessed px-6 py-16 text-center">
@@ -502,20 +514,88 @@ export const EventInquiryForm = ({
                   disabled={isSubmitting}
                   className="flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-6 py-3.5 text-sm font-semibold text-white shadow-lg shadow-primary/25 transition-all hover:bg-primary-hover hover:shadow-xl active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 sm:py-4"
                 >
-                  {isSubmitting ? (
-                    <>
-                      <Loader2 size={16} className="animate-spin" />
-                      <span>Sending...</span>
-                    </>
-                  ) : (
-                    <span>Send inquiry</span>
-                  )}
+                  Send inquiry
                 </button>
               </div>
             </form>
           )}
         </div>
       </div>
+
+      {/* Step 1: agree before anything is sent */}
+      <Dialog.Root open={agreeOpen} onOpenChange={(open) => !open && closeAgreement()}>
+        <Dialog className={DIALOG}>
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              <Dialog.Title className="text-lg font-semibold text-kumo-default">Before you send your inquiry</Dialog.Title>
+              <Dialog.Description className="mt-1 text-sm text-kumo-subtle">
+                Please check the details and agree to continue.
+              </Dialog.Description>
+            </div>
+            <Button
+              variant="secondary"
+              shape="square"
+              icon={<X size={16} />}
+              aria-label="Close"
+              disabled={isSubmitting}
+              onClick={closeAgreement}
+            />
+          </div>
+
+          <dl className="mt-5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-2 rounded-xl border border-kumo-line bg-kumo-recessed p-4 text-sm">
+            <dt className="text-kumo-subtle">Event</dt>
+            <dd className="break-words font-medium text-kumo-default">{eventType}</dd>
+            <dt className="text-kumo-subtle">Date</dt>
+            <dd className="font-medium text-kumo-default">{eventDate && formatPHDate(eventDate)}</dd>
+            <dt className="text-kumo-subtle">Time</dt>
+            <dd className="font-medium text-kumo-default">{timeText(eventTime)}</dd>
+          </dl>
+
+          <ul className="mt-5 list-disc space-y-2 pl-5 text-sm leading-relaxed text-kumo-default">
+            <li>The details I gave are correct.</li>
+            <li>This is only an inquiry. My date is not booked until the events team confirms it.</li>
+            <li>The events team can contact me through my SR Mall account and email about this event.</li>
+            <li>
+              I agree to the{" "}
+              <Link href="/terms" target="_blank" className="font-medium text-primary underline underline-offset-2">
+                Terms of Use
+              </Link>{" "}
+              and{" "}
+              <Link href="/privacy" target="_blank" className="font-medium text-primary underline underline-offset-2">
+                Privacy Policy
+              </Link>
+              .
+            </li>
+          </ul>
+
+          {submitError && <ErrorNote message={submitError} className="mt-5" />}
+
+          <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button variant="secondary" className="w-full justify-center sm:w-auto" disabled={isSubmitting} onClick={closeAgreement}>
+              Cancel
+            </Button>
+            <Button variant="primary" className="w-full justify-center sm:w-auto" loading={isSubmitting} disabled={isSubmitting} onClick={sendInquiry}>
+              {isSubmitting ? "Sending..." : "I agree"}
+            </Button>
+          </div>
+        </Dialog>
+      </Dialog.Root>
+
+      {/* Step 2: it was sent */}
+      <Dialog.Root open={sentOpen} onOpenChange={setSentOpen}>
+        <Dialog className={DIALOG}>
+          <div className="flex flex-col items-center text-center">
+            <CheckCircle2 size={44} strokeWidth={1.6} className="text-emerald-600 dark:text-emerald-400" aria-hidden />
+            <Dialog.Title className="mt-4 text-lg font-semibold text-kumo-default">Inquiry sent</Dialog.Title>
+            <Dialog.Description className="mt-2 max-w-sm text-sm leading-relaxed text-kumo-subtle">
+              Your inquiry was sent successfully. The events team replies within 12 to 24 hours. Please check your messages for updates.
+            </Dialog.Description>
+            <Button variant="primary" className="mt-6 w-full justify-center" onClick={() => setSentOpen(false)}>
+              Close
+            </Button>
+          </div>
+        </Dialog>
+      </Dialog.Root>
 
       <LoginModal
         isOpen={isLoginModalOpen}

@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Button, InputArea, Loader, Select, cn } from "@cloudflare/kumo";
-import { Flag, Star } from "@phosphor-icons/react";
+import { ArrowUp, Flag, Star } from "@phosphor-icons/react";
 import { AdminDialog, AdminPage, EmptyNote, Panel, Stat, StatRow } from "@/components/admin/page-kit";
 import { toast } from "sonner";
 import { useAuth } from "@/app/providers";
@@ -69,6 +69,14 @@ export default function FeedbackReviews() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [moreFailed, setMoreFailed] = useState(false);
+  /** The server had nothing new to add, whatever its count says. */
+  const [ended, setEnded] = useState(false);
+  /** The first reviews are out of sight. */
+  const [scrolled, setScrolled] = useState(false);
+  const listBox = useRef<HTMLDivElement>(null);
+  const listStart = useRef<HTMLDivElement>(null);
+  const listEnd = useRef<HTMLDivElement>(null);
 
   const [rating, setRating] = useState<number | null>(null);
   const [withComment, setWithComment] = useState(false);
@@ -78,6 +86,8 @@ export default function FeedbackReviews() {
   const [reportTarget, setReportTarget] = useState<ReviewItem | null>(null);
   const requestId = useRef(0);
   const running = useRef(0);
+  /** Counts changes to which reviews are listed: an answer to an older list is dropped. */
+  const listVersion = useRef(0);
 
   const filters = { rating, withComment, needsReply, sort };
   const filterKey = JSON.stringify(filters);
@@ -89,6 +99,7 @@ export default function FeedbackReviews() {
       if (!user?.id || (quiet && running.current > 0)) return;
       const id = ++requestId.current;
       running.current++;
+      const version = listVersion.current;
       if (!quiet) setLoading(true);
       try {
         const res = await getTenantReviewsAction(user.id, {
@@ -100,8 +111,16 @@ export default function FeedbackReviews() {
         if (res.success) {
           setData(res.data);
           // One answer holds at most 50: a longer list is left as it is.
-          if (!quiet || keepCount <= MAX_PER_ANSWER) setReviews(res.data.reviews);
+          if (!quiet || (keepCount <= MAX_PER_ANSWER && version === listVersion.current)) {
+            listVersion.current++;
+            setReviews(res.data.reviews);
+          }
           setError(null);
+          setEnded(false);
+          if (!quiet) {
+            setMoreFailed(false);
+            listBox.current?.scrollTo({ top: 0, behavior: "instant" });
+          }
         } else if (!quiet) {
           setError(res.error);
         }
@@ -121,33 +140,78 @@ export default function FeedbackReviews() {
 
   const loadMore = async () => {
     if (!user?.id || loadingMore) return;
+    const version = listVersion.current;
     setLoadingMore(true);
+    setMoreFailed(false);
     try {
       const res = await getTenantReviewsAction(user.id, {
         ...filters,
         offset: reviews.length,
         limit: PAGE_SIZE,
       });
+      // The list changed meanwhile, maybe to other filters: this page no longer fits.
+      if (version !== listVersion.current) return;
       if (res.success) {
-        setReviews((prev) => {
-          const seen = new Set(prev.map((r) => r.id));
-          return [...prev, ...res.data.reviews.filter((r) => !seen.has(r.id))];
-        });
+        const seen = new Set(reviews.map((r) => r.id));
+        const added = res.data.reviews.filter((r) => !seen.has(r.id));
+        if (!added.length) setEnded(true);
+        listVersion.current++;
+        setReviews((prev) => [...prev, ...added]);
         setData((prev) => (prev ? { ...prev, matching: res.data.matching } : res.data));
       } else {
-        toast.error(res.error);
+        setMoreFailed(true);
       }
+    } catch {
+      if (version === listVersion.current) setMoreFailed(true);
     } finally {
       setLoadingMore(false);
     }
   };
 
-  const refreshKeepingPosition = () => load(reviews.length);
-
   useAutoRefresh(() => load(reviews.length, true), !loadingMore);
 
   const updateReview = (id: string, patch: Partial<ReviewItem>) =>
     setReviews((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+
+  /** Saves a reply on screen and refreshes the numbers, without moving the list. */
+  const replied = (id: string, patch: Partial<ReviewItem>) => {
+    // An answered review no longer belongs under "Needs reply".
+    if (needsReply && patch.reply) {
+      listVersion.current++;
+      setReviews((prev) => prev.filter((r) => r.id !== id));
+    } else updateReview(id, patch);
+    void load(reviews.length, true);
+  };
+
+  const hasMore = data && !error ? !ended && reviews.length < data.matching : false;
+
+  // The next reviews load just before the end of the list comes into view.
+  // After a failure it waits for "Try again" instead of asking over and over.
+  // Fast scrolling can report "out of view, in view" in one go, so every entry counts.
+  useEffect(() => {
+    const end = listEnd.current;
+    if (!end || !hasMore || loadingMore || loading || moreFailed) return;
+    const watch = new IntersectionObserver((seen) => seen.some((e) => e.isIntersecting) && loadMore());
+    watch.observe(end);
+    return () => watch.disconnect();
+  }, [hasMore, loadingMore, loading, moreFailed, reviews]);
+
+  // Capture hears both the list's own box and the page scrolling.
+  useEffect(() => {
+    const check = () => {
+      const start = listStart.current?.getBoundingClientRect().top ?? 0;
+      const top = Math.max(0, listBox.current?.scrollTop ? listBox.current.getBoundingClientRect().top : 0);
+      setScrolled(start < top - 300);
+    };
+    window.addEventListener("scroll", check, { capture: true, passive: true });
+    return () => window.removeEventListener("scroll", check, { capture: true });
+  }, []);
+
+  /** The list scrolls in its box on a computer, and with the page on a phone. */
+  const backToFirst = () => {
+    listBox.current?.scrollTo({ top: 0, behavior: "smooth" });
+    listStart.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+  };
 
   const clearFilters = () => {
     setRating(null);
@@ -184,7 +248,6 @@ export default function FeedbackReviews() {
   const replyRate =
     stats && stats.withComment > 0 ? Math.round((stats.replied / stats.withComment) * 100) : null;
   const needReplyCount = stats ? stats.withComment - stats.replied : 0;
-  const hasMore = data ? reviews.length < data.matching : false;
 
   return (
     <AdminPage
@@ -217,7 +280,7 @@ export default function FeedbackReviews() {
         />
       </StatRow>
 
-      <div className="grid items-start gap-6 lg:grid-cols-4">
+      <div className="grid items-start gap-6 xl:grid-cols-[17rem_minmax(0,1fr)]">
         {/* Score + distribution */}
         <Panel title="Ratings" description={stats ? `${stats.total} published` : "Loading..."}>
           <div className="flex items-center gap-3">
@@ -258,7 +321,7 @@ export default function FeedbackReviews() {
         </Panel>
 
         {/* Review list */}
-        <Panel className="lg:col-span-3" flush>
+        <Panel className="min-w-0 overflow-clip" flush>
           <div className="flex flex-wrap items-center gap-2 border-b border-kumo-line p-3 sm:px-5">
             <Button variant={withComment ? "primary" : "secondary"} aria-pressed={withComment} onClick={() => setWithComment((v) => !v)}>
               With comment
@@ -272,8 +335,8 @@ export default function FeedbackReviews() {
               </Button>
             )}
             <div className="ml-auto flex items-center gap-3">
-              <span className="hidden text-sm text-kumo-subtle sm:inline">
-                {data ? `${data.matching} review${data.matching === 1 ? "" : "s"}` : ""}
+              <span className="text-sm tabular-nums text-kumo-subtle">
+                {data ? `Showing ${reviews.length.toLocaleString()} of ${Math.max(data.matching, reviews.length).toLocaleString()}` : ""}
               </span>
               <Select
                 aria-label="Sort reviews"
@@ -291,6 +354,16 @@ export default function FeedbackReviews() {
             </div>
           </div>
 
+          {/* A new filter or order that didn't load: the reviews below are still the old ones. */}
+          {error && !loading && (
+            <div role="alert" className="flex flex-wrap items-center gap-3 border-b border-kumo-line p-3 sm:px-5">
+              <p className="text-sm text-kumo-danger">We couldn&apos;t load these reviews. The list below may not match your choice.</p>
+              <Button size="sm" variant="secondary" onClick={() => load()}>
+                Try again
+              </Button>
+            </div>
+          )}
+
           {loading && reviews.length === 0 ? (
             <div className="flex justify-center py-16">
               <Loader />
@@ -300,27 +373,52 @@ export default function FeedbackReviews() {
               {hasFilters ? "Try clearing a filter." : "Reviews appear here as soon as customers rate your shop."}
             </EmptyNote>
           ) : (
-            <ul className="divide-y divide-kumo-line">
-              {reviews.map((review) => (
-                <ReviewRow
-                  key={review.id}
-                  review={review}
-                  userId={user?.id || ""}
-                  onUpdated={(patch) => {
-                    updateReview(review.id, patch);
-                    void refreshKeepingPosition();
-                  }}
-                  onReport={() => setReportTarget(review)}
-                />
-              ))}
-            </ul>
-          )}
-
-          {hasMore && (
-            <div className="flex justify-center border-t border-kumo-line p-3">
-              <Button variant="secondary" loading={loadingMore} onClick={loadMore}>
-                Load more ({data!.matching - reviews.length} left)
-              </Button>
+            <div
+              ref={listBox}
+              tabIndex={0}
+              role="region"
+              aria-label="Reviews, scroll to read more"
+              className="relative [scrollbar-width:thin] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-kumo-brand lg:max-h-[min(46rem,75svh)] lg:overflow-y-auto"
+            >
+              <div className="relative">
+                <div ref={listStart} aria-hidden className="pointer-events-none absolute top-0 h-px w-px" />
+                <ul aria-busy={loading} className={cn("divide-y divide-kumo-line transition-opacity", loading && "opacity-50")}>
+                  {reviews.map((review) => (
+                    <ReviewRow
+                      key={review.id}
+                      review={review}
+                      userId={user?.id || ""}
+                      onUpdated={(patch) => replied(review.id, patch)}
+                      onReport={() => setReportTarget(review)}
+                    />
+                  ))}
+                </ul>
+                {scrolled && reviews.length > PAGE_SIZE && (
+                  <div className="pointer-events-none fixed inset-x-0 bottom-5 z-10 flex justify-center lg:sticky lg:bottom-3 lg:h-0 lg:items-end">
+                    <Button variant="secondary" icon={<ArrowUp />} onClick={backToFirst} className="pointer-events-auto shadow-lg">
+                      Back to first
+                    </Button>
+                  </div>
+                )}
+                {/* Covers the last part of the list, so loading starts before the very end. */}
+                <div ref={listEnd} aria-hidden className="pointer-events-none absolute bottom-0 h-[min(25rem,100%)] w-px" />
+              </div>
+              {hasMore && !moreFailed && (
+                <div role="status" className="flex items-center justify-center gap-2 border-t border-kumo-line p-4 text-sm text-kumo-subtle">
+                  <Loader size="sm" /> Loading more reviews
+                </div>
+              )}
+              {moreFailed && (
+                <div role="alert" className="flex flex-col items-center gap-2 border-t border-kumo-line p-4">
+                  <p className="text-sm text-kumo-danger">We couldn&apos;t load more reviews.</p>
+                  <Button variant="secondary" onClick={loadMore}>
+                    Try again
+                  </Button>
+                </div>
+              )}
+              {!hasMore && !error && reviews.length > PAGE_SIZE && (
+                <p className="border-t border-kumo-line p-4 text-center text-sm text-kumo-subtle">You&apos;ve reached the last review.</p>
+              )}
             </div>
           )}
         </Panel>

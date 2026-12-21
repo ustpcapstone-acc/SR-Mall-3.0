@@ -2,7 +2,7 @@
 
 import { auditChanges, auditFacts } from "@/lib/audit";
 import { auditEntry, auditedIfChanged, systemEntry } from "@/lib/audit-server";
-import { peso } from "@/lib/leasing";
+import { listedRent, peso } from "@/lib/leasing";
 import { requireSelf, requireStaffAny } from "@/lib/action-guard";
 import { prisma } from "@srmall/database";
 import { revalidatePath } from "next/cache";
@@ -294,11 +294,11 @@ export async function upsertAreaSlot(data: {
   }
 }
 
-/** Slots for public pages: same data, but rent stays private (quoted by the leasing team). */
+/** Slots for public pages: same data, but the rent only while a unit is open. */
 export async function getPublicAreaSlots() {
   const res = await readAreaSlots();
   if (!res.success || !res.data) return res;
-  return { success: true, data: res.data.map((s) => ({ ...s, base_rent: 0 })) };
+  return { success: true, data: res.data.map((s) => ({ ...s, base_rent: listedRent(s) })) };
 }
 
 export async function getAvailableSlots() {

@@ -109,6 +109,17 @@ export type InvoiceLine = { description: string; quantity: number; unitPrice: nu
 export const peso = (n: number) =>
   `PHP ${Number(n || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
+/** A listed rent without empty centavos: "PHP 9,000". */
+export const pesoShort = (n: number) => (Number.isInteger(n) ? `PHP ${n.toLocaleString("en-PH")}` : peso(n));
+
+/** "PHP 90 per sqm", or "" when the size or rent is missing. */
+export const rentPerSqm = (rent: number, sqm: number) =>
+  rent > 0 && sqm > 0 ? `${pesoShort(Math.round(rent / sqm))} per sqm` : "";
+
+/** The rent anyone may see: only while the unit is open. What a tenant pays stays private. */
+export const listedRent = (slot: { status: string; base_rent: number }) =>
+  slot.status === "AVAILABLE" || slot.status === "RESERVED" ? slot.base_rent : 0;
+
 /** Invoice status as shown to people: Paid, Due, Overdue or Void. */
 export type EInvoiceStatus = "PAID" | "DUE" | "OVERDUE" | "VOID";
 export function invoiceStatus(status: string, dueDate: Date | string, now: Date = systemNow()): EInvoiceStatus {

@@ -13,7 +13,7 @@ import { recordAudit } from "@/lib/audit-server";
 import { listPublicShops, type Shop } from "@/lib/shops";
 import { storeFile } from "@/lib/upload-server";
 import { saleEndsAt, saleState, formatSaleDate, type PostSaleLike } from "@/lib/post-sales";
-import { invoiceStatus } from "@/lib/leasing";
+import { invoiceStatus, listedRent } from "@/lib/leasing";
 import { OPEN_BILL } from "@/lib/rent-bills";
 import { realPicture } from "@/lib/media";
 import { systemNow } from "@/lib/clock";
@@ -124,7 +124,7 @@ async function unitsFor(unitIds: string[]): Promise<Record<string, MapUnit>> {
           unitId: s.unit_id,
           status: s.status,
           sqm: s.sqm_size,
-          rent: s.base_rent,
+          rent: listedRent(s),
           photo: s.space_images.map(realPicture).find(Boolean) ?? null,
           shop: shop ? shopCard(shop) : null,
         },

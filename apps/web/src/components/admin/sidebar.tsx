@@ -13,6 +13,7 @@ import {
   UserCog,
   Store,
   FileText,
+  FolderOpen,
   RefreshCw,
   Wallet,
   ScrollText,
@@ -55,6 +56,7 @@ const navGroups = [
       { href: "/admindashboard/mall-map", label: "Mall Map", icon: MapIcon },
       { href: "/admindashboard/tenant-monitoring", label: "Tenant Monitoring", icon: Users },
       { href: "/admindashboard/tenant-applications", label: "Tenant Applications", icon: UserPlus },
+      { href: "/admindashboard/documents", label: "Documents", icon: FolderOpen },
     ],
   },
   {

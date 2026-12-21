@@ -93,6 +93,7 @@ model Tenant {
   rentRequests    RentRequest[]
   SpaceStaff      SpaceStaff[]
   unitShops       UnitShop[]
+  requiredDocuments RequiredDocumentTenant[]
 }
 
 /// A customer's favourite shop.
@@ -987,4 +988,40 @@ model SystemClock {
   offsetMs    Float    @default(0)
   updatedAt   DateTime @updatedAt
   updatedById String?
+}
+
+/// A document the mall office asks tenants for (Admin > Documents).
+model RequiredDocument {
+  id           String                   @id @default(uuid())
+  title        String
+  description  String?
+  /// What the copy must show or include, one per line.
+  requirements String?
+  /// Last day to submit, YYYY-MM-DD in Manila. Empty: no deadline.
+  dueOn        String?
+  /// A form or copy the office attached for tenants (lib/required-documents StoredDocument).
+  file         Json?
+  createdById  String?
+  createdAt    DateTime                 @default(now())
+  updatedAt    DateTime                 @updatedAt
+  tenants      RequiredDocumentTenant[]
+}
+
+/// One tenant asked for one document, with the file they sent.
+model RequiredDocumentTenant {
+  id             String           @id @default(uuid())
+  documentId     String
+  tenantId       String
+  /// WAITING, SUBMITTED, RETURNED or ACCEPTED.
+  status         String           @default("WAITING")
+  file           Json?
+  submittedAt    DateTime?
+  returnedReason String?
+  reviewedAt     DateTime?
+  createdAt      DateTime         @default(now())
+  document       RequiredDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  tenant         Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, tenantId])
+  @@index([tenantId])
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { DocumentChecklist } from "@/components/tenant/document-checklist";
+import { RequestedDocuments } from "@/components/tenant/requested-documents";
 
 /** Home workspace: the owner's business documents, which they can replace. */
 export default function TenantDocumentsPage() {
@@ -14,6 +15,7 @@ export default function TenantDocumentsPage() {
         </p>
       </header>
       <DocumentChecklist />
+      <RequestedDocuments />
     </div>
   );
 }

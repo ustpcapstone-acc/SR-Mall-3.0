@@ -1032,7 +1032,11 @@ export default function ShopProfilePage() {
       </main>
 
       {/* Tenant-Specific Feedback Section */}
-      <FeedbackSection isAuthenticated={isAuthenticated} tenantId={shop.id} />
+      <FeedbackSection
+        isAuthenticated={isAuthenticated}
+        tenantId={shop.id}
+        description={`What visitors say about ${shop.shop_name}`}
+      />
 
       <ChatLauncher hidden={isChatOpen} />
 

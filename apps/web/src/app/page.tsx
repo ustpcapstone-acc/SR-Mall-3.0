@@ -10,6 +10,7 @@ import { useFloors } from "@/lib/use-floors";
 import { AdBanner } from "@/components/ad-banner";
 import { UpcomingEventsSlider } from "@/components/upcoming-events-slider";
 import { SalesAndPromos } from "@/components/landing/sales-and-promos";
+import { TopRatedShops } from "@/components/landing/top-rated-shops";
 import dynamic from "next/dynamic";
 import {
   Search,
@@ -122,6 +123,7 @@ export default function PublicDigitalConcierge() {
   const [config, setConfig] = useState<any>(() => spaCache.get("public_config") || null);
   const [selectedCategory, setSelectedCategory] = useState("All Categories");
   const [shops, setShops] = useState<DigitalStorefront[]>(() => spaCache.get("public_shops") || []);
+  const [topQuotes, setTopQuotes] = useState<Record<string, string>>(() => spaCache.get("public_top_quotes") || {});
   const [loadingShops, setLoadingShops] = useState(() => !spaCache.has("public_shops"));
   // Live unread chat count (same source as the bell's Messages tab).
   const unreadMessages = useChatUnread(user?.id).total;
@@ -352,6 +354,8 @@ export default function PublicDigitalConcierge() {
     void fetchSlots(true, d.slots);
     void fetchAds(true, { ads: d.ads, promos: d.promos });
     void fetchCarousel(d.carousel);
+    setTopQuotes(d.quotes);
+    spaCache.set("public_top_quotes", d.quotes);
   };
 
   const fetchConfig = async (preloaded?: Awaited<ReturnType<typeof getPublicViewConfigAction>>) => {
@@ -545,6 +549,9 @@ export default function PublicDigitalConcierge() {
 
       {/* Sales and promos running now (all of them on /sales) */}
       <SalesAndPromos shops={shops} promos={tenantPromos} />
+
+      {/* Best rated shops (hidden until enough shops have reviews) */}
+      <TopRatedShops shops={shops} quotes={topQuotes} />
 
       {/* About the mall */}
       <AboutMall
@@ -1103,7 +1110,7 @@ export default function PublicDigitalConcierge() {
                 )}
               >
                 {config?.spacesDescription ||
-                  "Units you can rent at SR Mall. Open one to see its size and ask about it."}
+                  "Units you can rent at SR Mall. See the size and monthly rent, then open one to ask about it."}
               </p>
             </div>
 
