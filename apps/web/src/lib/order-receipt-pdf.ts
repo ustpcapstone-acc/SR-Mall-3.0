@@ -2,6 +2,8 @@
 import { peso } from "@/lib/leasing";
 import { formatPHDate, formatPHDateTime } from "@/lib/ph-date";
 import { RECEIPT_NOTE, receiptStanding, type OrderReceipt } from "@/lib/order-receipt";
+import { amountInWords } from "@/lib/amount-words";
+import { drawCheque, loadChequeLogo } from "@/lib/cheque-pdf";
 
 export async function downloadOrderReceiptPdf(r: OrderReceipt) {
   const [{ jsPDF }, { default: autoTable }] = await Promise.all([import("jspdf"), import("jspdf-autotable")]);
@@ -10,20 +12,34 @@ export async function downloadOrderReceiptPdf(r: OrderReceipt) {
   const right = 196;
   const bottomOf = () => (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY;
 
-  doc.setFont("helvetica", "bold").setFontSize(18).setTextColor(30, 30, 30);
-  doc.text("SR Mall", left, 20);
-  doc.setFontSize(16).text("ORDER RECEIPT", right, 20, { align: "right" });
-  doc.setFont("helvetica", "normal").setFontSize(9).setTextColor(80, 80, 80);
-  doc.text(doc.splitTextToSize(r.shopName, 95) as string[], left, 26);
-  doc.text(r.number, right, 26, { align: "right" });
-  doc.text(receiptStanding(r), right, 31, { align: "right" });
-  doc.setDrawColor(225, 225, 225).line(left, 37, right, 37);
+  const chequeBottom = drawCheque(doc, {
+    top: 14,
+    logo: await loadChequeLogo(),
+    brand: "SR Mall",
+    brandNote: r.shopName,
+    title: "ORDER RECEIPT",
+    titleLines: [r.number, receiptStanding(r)],
+    dateBox: `Last payment: ${formatPHDateTime(r.paidAt)}`,
+    stub: [
+      ["Receipt no.", r.number],
+      ["Customer", r.customerName || "-"],
+      ["Ordered", formatPHDate(r.orderedAt)],
+      ["Order total", peso(r.total)],
+    ],
+    stubTotal: ["Paid", peso(r.paid)],
+    receivedFrom: r.customerName || "-",
+    amount: peso(r.paid),
+    words: amountInWords(r.paid),
+    forText: `${r.quantity} x ${r.productName}`,
+    receivedBy: r.shopName,
+    code: `${r.number}   NOT NEGOTIABLE`,
+  });
 
   const plain = { theme: "plain" as const, styles: { fontSize: 9, cellPadding: 3, textColor: [30, 30, 30] as [number, number, number] } };
   const head = { fillColor: [244, 244, 245] as [number, number, number], fontStyle: "bold" as const };
   autoTable(doc, {
     ...plain,
-    startY: 42,
+    startY: chequeBottom + 6,
     body: [
       ["Customer", r.customerName || "-"],
       ["Ordered", formatPHDate(r.orderedAt)],

@@ -8,6 +8,7 @@ import "server-only";
 import { sendMallEmail } from "@/lib/mall-email";
 import { addDays, peso } from "@/lib/leasing";
 import { formatPHDate } from "@/lib/ph-date";
+import { amountInWords } from "@/lib/amount-words";
 
 export type PaidBill = {
   invoiceNumber: string;
@@ -34,6 +35,22 @@ export async function sendPaymentReceipt(bill: PaidBill, paid: { method: string;
       eyebrow: "Payment receipt",
       title: "Thank you, your bill is paid",
       message: `Hello ${bill.tenant?.user?.name || "there"}, the mall office received your payment for ${bill.month}. Keep this email as your receipt.`,
+      cheque: {
+        title: "PAYMENT RECEIPT",
+        number: bill.invoiceNumber,
+        date: `Paid on ${formatPHDate(paid.paidAt)}`,
+        stub: [
+          ["Receipt for bill", bill.invoiceNumber],
+          ["Shop", bill.tenant?.shopName],
+          ["Unit", unit],
+          ["Amount paid", peso(bill.amount)],
+        ],
+        receivedFrom: [bill.tenant?.shopName, unit ? `Unit ${unit}` : null].filter(Boolean).join(", ") || bill.tenant?.user?.name || "-",
+        amount: peso(bill.amount),
+        words: amountInWords(bill.amount),
+        forText: period ? `${bill.description || bill.month}, ${period}` : bill.description || bill.month,
+        code: [bill.invoiceNumber, paid.method, paid.referenceNo ? `REF ${paid.referenceNo}` : null, "NOT NEGOTIABLE"].filter(Boolean).join("   ").toUpperCase(),
+      },
       details: [
         ["Receipt for bill", bill.invoiceNumber],
         ["Shop", bill.tenant?.shopName],

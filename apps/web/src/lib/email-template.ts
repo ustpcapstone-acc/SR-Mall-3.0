@@ -56,6 +56,8 @@ export interface NotificationEmail {
   code?: string;
   /** A quoted block, e.g. the chat message itself. */
   quote?: { author: string; text: string } | null;
+  /** A receipt drawn as a cheque (stub and body). Only receipts pass this; it changes the look, not the facts. */
+  cheque?: ChequeBlock | null;
   /** Smaller text after the button, e.g. how long a code works. */
   footnote?: string;
   /** Absolute URL for the button. */
@@ -65,6 +67,19 @@ export interface NotificationEmail {
   settingsUrl?: string;
   /** Absolute URL of the site (header and footer link). */
   siteUrl?: string;
+}
+
+export interface ChequeBlock {
+  title: string;
+  number: string;
+  date: string;
+  /** Stub rows, label then value. Empty values are left out. */
+  stub: [string, string | null | undefined][];
+  receivedFrom: string;
+  amount: string;
+  words: string;
+  forText: string;
+  code: string;
 }
 
 const lines = (value: string) => escapeHtml(value).replace(/\n/g, "<br/>");
@@ -82,6 +97,37 @@ const labelled = (label: string, text: string) =>
       `<div style="font-size:15px;line-height:1.55;color:${INK};word-break:break-word;">${lines(text)}</div>`,
   );
 
+/** The cheque-style receipt block: the stub on the left, the cheque body on the right. */
+function chequeHtml(c: ChequeBlock) {
+  const label = (t: string) => `<div style="font-size:11px;color:${MUTED};">${escapeHtml(t)}</div>`;
+  const ruled = (t: string) =>
+    `<div style="font-size:14px;color:${INK};border-bottom:1px solid #b5b5b5;padding:2px 0 3px;word-break:break-word;">${escapeHtml(t)}</div>`;
+  const stub = c.stub
+    .filter((d): d is [string, string] => Boolean(d[1]?.trim()))
+    .map(([l, v]) => `<div style="margin-top:10px;">${label(l)}<div style="font-size:13px;font-weight:600;color:${INK};word-break:break-word;">${escapeHtml(v)}</div></div>`)
+    .join("");
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #b5b5b5;border-radius:8px;border-collapse:separate;background:#fcfbf8;">
+  <tr>
+    <td valign="top" width="150" style="width:150px;padding:14px;background:#f5f4f0;border-right:2px dashed #b5b5b5;border-radius:8px 0 0 8px;">
+      <div style="font-family:${SERIF};font-size:15px;font-weight:700;color:${BRAND};">SR Mall</div>${stub}
+    </td>
+    <td valign="top" style="padding:14px 16px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+        <td valign="top" style="font-size:12px;color:${MUTED};">SR Mall management office</td>
+        <td valign="top" align="right" style="font-size:13px;font-weight:700;letter-spacing:1px;color:${INK};">${escapeHtml(c.title)}<div style="font-size:11px;font-weight:400;letter-spacing:0;color:${MUTED};">No. ${escapeHtml(c.number)}</div><div style="display:inline-block;margin-top:4px;border:1px solid #b5b5b5;border-radius:4px;padding:2px 6px;font-size:11px;font-weight:400;letter-spacing:0;color:${INK};">${escapeHtml(c.date)}</div></td>
+      </tr></table>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:12px;"><tr>
+        <td valign="bottom" style="padding-right:10px;">${label("Received from")}${ruled(c.receivedFrom)}</td>
+        <td valign="bottom" align="right" style="white-space:nowrap;"><div style="display:inline-block;border:2px solid ${INK};border-radius:4px;padding:5px 10px;font-size:16px;font-weight:700;color:${INK};">${escapeHtml(c.amount)}</div></td>
+      </tr></table>
+      <div style="margin-top:10px;">${label("The sum of")}${ruled(c.words)}</div>
+      <div style="margin-top:10px;">${label("For")}${ruled(c.forText)}</div>
+      <div style="margin-top:12px;font-family:'SF Mono',Consolas,Menlo,monospace;font-size:11px;letter-spacing:2px;color:${MUTED};word-break:break-word;">${escapeHtml(c.code)}</div>
+    </td>
+  </tr>
+</table>`;
+}
+
 export function buildNotificationEmail(e: NotificationEmail) {
   const title = escapeHtml(e.title);
   const preview = escapeHtml(e.quote ? `${e.quote.author}: ${e.quote.text}` : e.message).slice(0, 140);
@@ -92,6 +138,7 @@ export function buildNotificationEmail(e: NotificationEmail) {
     .map((p, i) => `<p style="margin:${i ? 12 : 0}px 0 0;font-size:15px;line-height:1.6;color:${TEXT};">${lines(p)}</p>`)
     .join("");
 
+  const cheque = e.cheque ? block(chequeHtml(e.cheque)) : "";
   const rows = shownDetails(e);
   const details = rows.length
     ? block(
@@ -150,7 +197,7 @@ export function buildNotificationEmail(e: NotificationEmail) {
           <h1 style="margin:0 0 12px;font-family:${SERIF};font-size:22px;line-height:1.3;font-weight:600;color:${INK};">${title}</h1>
           ${paragraphs}
         </td></tr>
-        ${code}${details}${note}${quote}${button}${footnote}
+        ${code}${cheque}${details}${note}${quote}${button}${footnote}
         <tr><td style="padding:28px 32px 0;"><div style="height:1px;background:${LINE};"></div></td></tr>
         <tr><td style="padding:16px 32px 24px;font-size:12px;line-height:1.7;color:${MUTED};">
           SR Mall Management Office. This is an automated email, replies are not read.${settings}
@@ -170,6 +217,7 @@ export function buildNotificationText(e: NotificationEmail) {
     "",
     e.message,
     e.code ? `\nCode: ${e.code}` : null,
+    e.cheque ? `\n${e.cheque.title} No. ${e.cheque.number}\nReceived from: ${e.cheque.receivedFrom}\nThe sum of: ${e.cheque.words} (${e.cheque.amount})\nFor: ${e.cheque.forText}` : null,
     shownDetails(e).length ? `\n${shownDetails(e).map(([label, value]) => `${label}: ${value}`).join("\n")}` : null,
     e.note?.text?.trim() ? `\n${e.note.label}: ${e.note.text.trim()}` : null,
     e.quote ? `\n${e.quote.author} wrote: "${e.quote.text}"` : null,

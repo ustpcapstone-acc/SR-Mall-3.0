@@ -152,6 +152,8 @@ export type PaymentRow = {
   checking: boolean;
   unitId: string | null;
   referenceNo: string | null;
+  /** The billed month, e.g. "December 2026" (shown on the receipt). */
+  month: string;
   /** The day it was paid. Older paid invoices have no paidAt, so their last update stands in. */
   paidOn: string | null;
   reportStatus: ReportStatus;
@@ -271,6 +273,7 @@ export async function getSpacePaymentsAction(query: {
       checking: r.status === "REVIEWING",
       unitId: r.unitId,
       referenceNo: r.referenceNo,
+      month: r.month,
       paidOn: r.status === "PAID" ? (r.paidAt ?? r.updatedAt).toISOString() : null,
       reportStatus: reportStatus(r.status, r.dueDate, now),
     }));
