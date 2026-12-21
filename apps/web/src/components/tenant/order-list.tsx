@@ -2,7 +2,7 @@
 
 /**
  * Shop orders as a list, each with its next buttons and the windows they open.
- * Used by the Orders page and by Find order in the top bar.
+ * Used by the Orders page.
  */
 import { useState } from "react";
 import { Banner, Button, Checkbox, Input, InputArea, Loader, cn } from "@cloudflare/kumo";

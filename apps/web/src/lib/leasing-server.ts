@@ -25,7 +25,7 @@ import {
 } from "@/lib/leasing";
 import { releaseEndedStaff } from "@/lib/account-roles-server";
 import { recordTenantExit } from "@/lib/tenant-history";
-import { systemNow } from "@/lib/clock";
+import { sqlNow, systemNow } from "@/lib/clock";
 
 type Tx = Prisma.TransactionClient;
 
@@ -169,7 +169,7 @@ export async function syncTenantUnit(tx: Tx, tenantId: string) {
 export async function reconcileLeases() {
   const count = await prisma.$transaction(async (tx) => {
     const ended = await tx.$queryRawUnsafe<{ id: string; unitId: string; shopName: string | null }[]>(`
-      UPDATE "Lease" l SET "status" = 'ENDED', "endedAt" = NOW(), "updatedAt" = NOW(),
+      UPDATE "Lease" l SET "status" = 'ENDED', "endedAt" = ${sqlNow()} AT TIME ZONE 'UTC', "updatedAt" = NOW(),
              "endReason" = '${RELEASED_OUTSIDE}'
         FROM "Tenant" t
        WHERE l."tenantId" = t."id" AND l."status" = 'ACTIVE'

@@ -16,6 +16,8 @@ import { useDraft } from "@/lib/drafts/use-draft";
 import { DraftNote } from "@/components/drafts/draft-note";
 import { ReservationDecisionModal } from "@/components/admin/reservation-decision-modal";
 import { BookingHistory } from "@/components/admin/booking-history";
+import { OfficeVisits, isOpenVisit } from "@/components/admin/office-visits";
+import type { OfficeVisitsData } from "@/app/actions/office-visits";
 import type { DecidedBooking } from "@/app/actions/booking-history";
 import { UpcomingEvents, type AdminEvent } from "@/components/admin/upcoming-events";
 import { systemNow, systemTime } from "@/lib/clock";
@@ -82,7 +84,9 @@ export default function MasterBookingsPage() {
   const [reservedSlots, setReservedSlots] = useState<any[]>([]);
   /** Reservations already decided; null when they couldn't be loaded. */
   const [decidedReservations, setDecidedReservations] = useState<DecidedBooking[] | null>(null);
-  const [reservationTab, setReservationTab] = useState<DecisionTab>("PENDING");
+  const [reservationTab, setReservationTab] = useState<DecisionTab | "VISITS">("PENDING");
+  /** Customers with an approved unit; null when they couldn't be loaded. */
+  const [visits, setVisits] = useState<OfficeVisitsData | null>(null);
   const [decidedEvents, setDecidedEvents] = useState<DecidedBooking[] | null>(null);
   const [eventTab, setEventTab] = useState<DecisionTab>("PENDING");
 
@@ -98,7 +102,7 @@ export default function MasterBookingsPage() {
 
     try {
       // One request for all tabs (see getBookingsDataAction).
-      const { slots, inquiries, reservedDetailed, events, decided, decidedEvents: pastEvents } =
+      const { slots, inquiries, reservedDetailed, events, decided, decidedEvents: pastEvents, visits: officeVisits } =
         await getBookingsDataAction();
 
       if (reservedDetailed.success && reservedDetailed.data) {
@@ -109,6 +113,7 @@ export default function MasterBookingsPage() {
         );
       }
       if (decided.success) setDecidedReservations(decided.data);
+      if (officeVisits.success) setVisits(officeVisits.data);
       if (pastEvents.success) setDecidedEvents(pastEvents.data);
       if (inquiries.success) setEventInquiries(inquiries.data || []);
       if (events.success) setApprovedEvents((events.data || []) as AdminEvent[]);
@@ -427,16 +432,19 @@ export default function MasterBookingsPage() {
       {activeTab === "reservation" && (
         <PageTabs
           value={reservationTab}
-          onValueChange={(v) => setReservationTab(v as DecisionTab)}
+          onValueChange={(v) => setReservationTab(v as DecisionTab | "VISITS")}
           tabs={[
             { value: "PENDING", label: `Pending (${reservedSlots.length})` },
             { value: "APPROVED", label: `Approved (${approvedReservations?.length ?? 0})` },
+            { value: "VISITS", label: `Office visits (${visits?.rows.filter(isOpenVisit).length ?? 0})` },
             { value: "REJECTED", label: `Rejected (${rejectedReservations?.length ?? 0})` },
           ]}
         />
       )}
 
-      {activeTab === "reservation" && reservationTab !== "PENDING" && (
+      {activeTab === "reservation" && reservationTab === "VISITS" && <OfficeVisits data={visits} onChanged={() => loadData(true)} />}
+
+      {activeTab === "reservation" && (reservationTab === "APPROVED" || reservationTab === "REJECTED") && (
         <BookingHistory
           key={reservationTab}
           of="reservations"

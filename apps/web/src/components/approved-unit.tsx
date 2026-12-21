@@ -37,6 +37,9 @@ export function ApprovedUnitPanel({ className = "" }: { className?: string }) {
   const router = useRouter();
   const [officeOpen, setOfficeOpen] = useState(false);
   if (!unit) return null;
+  const { visit } = unit;
+  const complete = !!visit?.complete;
+  const missing = visit?.items.filter((i) => !i.received) ?? [];
 
   return (
     <section
@@ -50,16 +53,28 @@ export function ApprovedUnitPanel({ className = "" }: { className?: string }) {
         <p className="mt-1 text-sm text-kumo-subtle">
           {unit.applied
             ? `Your tenant application was sent. Unit ${unit.unitId} stays held for you and becomes your shop's unit once the mall office verifies your account.`
-            : "The unit is held for you. To open your shop there, make this account a tenant account. Choose one way."}
+            : complete
+              ? `Unit ${unit.unitId} stays held for you while the mall office makes your account a tenant account. You don't need to apply online.`
+              : "The unit is held for you. To open your shop there, make this account a tenant account. Choose one way."}
         </p>
-        {!unit.applied && unit.until && (
-          <p className="mt-2 text-sm font-medium text-kumo-default">
-            Do this by {formatPHDate(unit.until)}. After that, Unit {unit.unitId} becomes available to others.
-          </p>
-        )}
       </div>
+      {!unit.applied && <TimeLimit unit={unit} what="Apply online or bring your documents" />}
+      {visit && (
+        <div className="rounded-lg border border-kumo-line bg-kumo-recessed p-4">
+          <h3 className="font-semibold text-kumo-default">
+            {complete
+              ? "The mall office has all your documents"
+              : `The mall office received ${visit.items.length - missing.length} of ${visit.items.length} documents`}
+          </h3>
+          <p className="mt-1 text-sm text-kumo-subtle">You visited on {formatPHDate(visit.visitedAt)}.</p>
+          {!complete && missing.length > 0 && (
+            <p className="mt-1 text-sm text-kumo-default">Still missing: {missing.map((i) => i.title).join(", ")}.</p>
+          )}
+          {visit.note && <p className="mt-1 whitespace-pre-line break-words text-sm text-kumo-default">Note from the office: {visit.note}</p>}
+        </div>
+      )}
       <ReservationStepper current={4} />
-      {!unit.applied && (
+      {!unit.applied && !complete && (
         <div className="grid gap-4 md:grid-cols-2">
           <div className="flex flex-col rounded-lg border border-kumo-line p-4">
             <h3 className="font-semibold text-kumo-default">Apply online</h3>
@@ -92,6 +107,31 @@ export function ApprovedUnitPanel({ className = "" }: { className?: string }) {
   );
 }
 
+const leftText = (days: number) => (days === 0 ? "Today is the last day" : `${days} day${days === 1 ? "" : "s"} left`);
+
+/** How long the unit is still held, by System time. Nothing when the office set no time limit. */
+function TimeLimit({ unit, what }: { unit: ApprovedUnit; what: string }) {
+  if (!unit.until || unit.daysLeft === null) return null;
+  if (unit.daysLeft < 0) {
+    return (
+      <div className="rounded-lg border border-kumo-line bg-kumo-recessed p-4">
+        <p className="text-sm font-semibold text-kumo-danger">The time limit ended on {formatPHDate(unit.until)}</p>
+        <p className="mt-1 text-sm text-kumo-default">
+          Unit {unit.unitId} can become available to others at any time. Contact the mall office if you still want it.
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className="rounded-lg border border-kumo-line bg-kumo-recessed p-4">
+      <p className="text-sm font-semibold text-kumo-warning">Time limit: {leftText(unit.daysLeft)}</p>
+      <p className="mt-1 text-sm text-kumo-default">
+        {what} by {formatPHDate(unit.until)}. After that, Unit {unit.unitId} becomes available to others.
+      </p>
+    </div>
+  );
+}
+
 function OfficeVisit({ unit }: { unit: ApprovedUnit }) {
   const { address, phone, email, hours } = unit.office;
   const details = [
@@ -107,10 +147,14 @@ function OfficeVisit({ unit }: { unit: ApprovedUnit }) {
         description={`To make your account a tenant account for Unit ${unit.unitId}`}
       />
       <div className="space-y-6">
+        <TimeLimit unit={unit} what="Bring these to the mall office" />
         <ul className="divide-y divide-kumo-line rounded-lg border border-kumo-line">
           {unit.documents.map((d) => (
             <li key={d.id} className="px-4 py-3">
               <p className="text-sm font-medium text-kumo-default">{d.title}</p>
+              {unit.visit?.items.some((i) => i.id === d.id && i.received) && (
+                <p className="text-sm text-kumo-success">The office already has this.</p>
+              )}
               {d.description && <p className="text-sm text-kumo-subtle">{d.description}</p>}
               {d.requirements && (
                 <ul className="mt-1 list-disc space-y-0.5 pl-5 text-sm text-kumo-subtle">
@@ -127,7 +171,7 @@ function OfficeVisit({ unit }: { unit: ApprovedUnit }) {
           <li className="px-4 py-3">
             <p className="text-sm font-medium text-kumo-default">The email of this account</p>
             <p className="text-sm text-kumo-subtle">
-              The staff use it to find your account and Unit {unit.unitId}. Your password stays the same.
+              The staff use it to find your account and Unit {unit.unitId}. If they give you a new password, it is on your voucher.
             </p>
           </li>
         </ul>

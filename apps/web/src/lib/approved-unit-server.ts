@@ -6,6 +6,7 @@
  */
 import "server-only";
 import { prisma, type Prisma } from "@srmall/database";
+import { systemNow } from "@/lib/clock";
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
@@ -40,7 +41,7 @@ export async function requestApprovedUnit(tx: Prisma.TransactionClient, tenantId
   const waiting = await tx.rentRequest.count({ where: { tenantId, unitId, status: "PENDING" } });
   if (!waiting) {
     await tx.rentRequest.create({
-      data: { tenantId, unitId, months: 12, note: "From the approved reservation. The unit is held for this tenant." },
+      data: { tenantId, unitId, months: 12, note: "From the approved reservation. The unit is held for this tenant.", createdAt: systemNow() },
     });
   }
   return unitId;

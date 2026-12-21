@@ -2,6 +2,7 @@
 
 import { getAreaSlots, getReservedSlotsWithDetailsAction } from "@/app/actions/space-slot";
 import { getAdminEventsAction, getInquiriesAction } from "@/app/actions/inquiry";
+import { getOfficeVisitsAction } from "@/app/actions/office-visits";
 import { getDecidedEventsAction, getDecidedReservationsAction } from "@/app/actions/booking-history";
 
 /**
@@ -12,13 +13,14 @@ import { getDecidedEventsAction, getDecidedReservationsAction } from "@/app/acti
  * function calls, so the queries genuinely run in parallel.
  */
 export async function getBookingsDataAction() {
-  const [slots, inquiries, reservedDetailed, events, decided, decidedEvents] = await Promise.all([
+  const [slots, inquiries, reservedDetailed, events, decided, decidedEvents, visits] = await Promise.all([
     getAreaSlots(),
     getInquiriesAction(),
     getReservedSlotsWithDetailsAction(),
     getAdminEventsAction(),
     getDecidedReservationsAction(),
     getDecidedEventsAction(),
+    getOfficeVisitsAction(),
   ]);
-  return { slots, inquiries, reservedDetailed, events, decided, decidedEvents };
+  return { slots, inquiries, reservedDetailed, events, decided, decidedEvents, visits };
 }

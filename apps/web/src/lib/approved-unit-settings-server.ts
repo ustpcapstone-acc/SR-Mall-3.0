@@ -11,6 +11,7 @@ import { approvedUnits } from "@/lib/approved-unit-server";
 import { systemEntry } from "@/lib/audit-server";
 import { systemNow } from "@/lib/clock";
 import { notify } from "@/lib/notify";
+import { getVisits } from "@/lib/office-visit-server";
 import { formatPHDate, phDayEnd, toPHDateInput } from "@/lib/ph-date";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -92,7 +93,7 @@ export async function bringList(settings: ApprovedUnitSettings): Promise<BringIt
   return list.some((d) => isPermit(d.title)) ? list : [...list, PERMIT_ITEM];
 }
 
-type Held = { userId: string; name: string; unitId: string; until: Date };
+type Held = { userId: string; reservationId: string; name: string; unitId: string; until: Date };
 
 /** Approved units a customer still has to use, each with the end of its last day. Empty without a time limit. */
 async function heldWithLimit(settings: ApprovedUnitSettings, userId?: string): Promise<Held[]> {
@@ -115,17 +116,26 @@ async function heldWithLimit(settings: ApprovedUnitSettings, userId?: string): P
   const approvals = await prisma.spaceReservation.findMany({
     where: { status: "APPROVED", decidedAt: { not: null }, userId: { in: [...units.keys()] } },
     orderBy: { decidedAt: "desc" },
-    select: { userId: true, unitId: true, decidedAt: true },
+    select: { id: true, userId: true, unitId: true, decidedAt: true },
   });
+  const visits = await getVisits(approvals.map((a) => a.id));
   return people.flatMap((p) => {
     const unitId = units.get(p.id);
     const approval = approvals.find((a) => a.userId === p.id && a.unitId === unitId);
     // Only a unit from an approved reservation is ever released.
     if (!unitId || !approval?.decidedAt) return [];
+    // Every document was handed in at the office: the staff make the account.
+    const visit = visits.get(approval.id);
+    if (visit?.completedAt) return [];
     // A refused application starts the days again, so they can send a new one.
-    const from = Math.max(approval.decidedAt.getTime(), daysSince?.getTime() ?? 0, p.tenant?.updatedAt.getTime() ?? 0);
+    const from = Math.max(
+      approval.decidedAt.getTime(),
+      daysSince?.getTime() ?? 0,
+      p.tenant?.updatedAt.getTime() ?? 0,
+      visit?.restartAt?.getTime() ?? 0,
+    );
     const until = phDayEnd(toPHDateInput(new Date(from + days * DAY_MS)));
-    return [{ userId: p.id, name: p.name || p.email, unitId, until }];
+    return [{ userId: p.id, reservationId: approval.id, name: p.name || p.email, unitId, until }];
   });
 }
 
@@ -134,11 +144,15 @@ export async function heldUntil(userId: string, settings?: ApprovedUnitSettings)
   return (await heldWithLimit(settings ?? (await getApprovedUnitSettings()), userId))[0]?.until ?? null;
 }
 
+/** The last day of every approved unit with a time limit, by customer. */
+export const heldLimits = async (settings: ApprovedUnitSettings) =>
+  new Map((await heldWithLimit(settings)).map((h) => [h.userId, h.until]));
+
 /** Runs with the reservation job: reminds, then releases units nobody used in time. */
 export async function releaseUnusedApprovedUnits() {
   const settings = await getApprovedUnitSettings();
   const now = systemNow().getTime();
-  for (const { userId, name, unitId, until } of await heldWithLimit(settings)) {
+  for (const { userId, reservationId, name, unitId, until } of await heldWithLimit(settings)) {
     const left = until.getTime() - now;
     const day = formatPHDate(until);
     if (left > 0) {
@@ -153,6 +167,8 @@ export async function releaseUnusedApprovedUnits() {
       }
       continue;
     }
+    // The office may have completed the documents since the list was read.
+    if ((await getVisits([reservationId])).get(reservationId)?.completedAt) continue;
     const released = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       // They may have applied, or paid, since the list was read.
       const applied = await tx.tenant.count({ where: { userId, status: { notIn: REAPPLY_STATUSES } } });

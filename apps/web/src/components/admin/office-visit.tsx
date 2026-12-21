@@ -85,8 +85,8 @@ export function OfficeVisitSettings({ version }: { version: unknown }) {
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-kumo-line bg-kumo-recessed px-4 py-3 sm:px-5">
               <p className="max-w-2xl text-sm text-kumo-subtle">
                 {data.own
-                  ? "This is your own list. Changes to the required documents above don't change it."
-                  : "This list follows the required documents above. Once you change it here, it becomes a separate list, and the required documents stay as they are."}
+                  ? "This is your own list. Changes in Required documents don't change it."
+                  : "This list follows your required documents, plus the business permit. Once you change it here, it becomes a separate list, and the required documents stay as they are."}
               </p>
               {data.own && (
                 <Button size="sm" variant="secondary" onClick={() => setAsking("follow")}>

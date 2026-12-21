@@ -2,7 +2,7 @@
 
 import { PaymentLedgerDialog } from "@/components/payments/payment-ledger-dialog";
 import React, { useState, useEffect, useRef } from "react";
-import { Button, Input, InputArea, Loader, Select, Table, cn } from "@cloudflare/kumo";
+import { Banner, Button, Input, InputArea, Loader, Select, Table, cn } from "@cloudflare/kumo";
 import {
   CalendarBlank,
   CaretLeft,
@@ -26,6 +26,8 @@ import { formatPHDate } from "@/lib/ph-date";
 import { paidInPeriod, sumAmounts } from "@/lib/collections";
 import { rentOf, type RentLease } from "@/lib/tenant-rent";
 import { ContractButton } from "@/components/leasing/contract-dialog";
+import { nameToType, sameShopName } from "@/lib/shop-name";
+import { getAccountEmailAction } from "@/app/actions/office-visits";
 import { RegisterTenantModal } from "@/components/admin/register-tenant-modal";
 import { RecordCashPaymentModal } from "@/components/admin/record-cash-payment-modal";
 import { RecordPaymentGuide } from "@/components/admin/record-payment-guide";
@@ -318,6 +320,21 @@ export default function TenantMonitoring() {
     msg: string;
     type: "success" | "error";
   } | null>(null);
+  // Bookings > Office visits links here to make one customer a tenant (?addAccount=id).
+  const [customerEmail, setCustomerEmail] = useState("");
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("addAccount");
+    if (!id) return;
+    // Used once: a reload must not open the window again.
+    window.history.replaceState(null, "", window.location.pathname);
+    getAccountEmailAction(id)
+      .catch(() => ({ success: false as const, error: "Couldn't find the customer." }))
+      .then((res) => {
+        if (!res.success) return setToast({ msg: res.error, type: "error" });
+        setCustomerEmail(res.email);
+        setIsRegisterOpen(true);
+      });
+  }, []);
   const [isApproving, setIsApproving] = useState<string | null>(null);
   const [allInvoices, setAllInvoices] = useState<any[]>([]);
   const [availableSlots, setAvailableSlots] = useState<any[]>([]);
@@ -408,6 +425,8 @@ export default function TenantMonitoring() {
   });
   const [isDocumentsModalOpen, setIsDocumentsModalOpen] = useState(false);
   const [tenantToDelete, setTenantToDelete] = useState<Tenant | null>(null);
+  const [deleteName, setDeleteName] = useState("");
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [isDeletingTenant, setIsDeletingTenant] = useState(false);
   const [generatingDoc, setGeneratingDoc] = useState<string | null>(null);
 
@@ -672,11 +691,18 @@ export default function TenantMonitoring() {
     }
   };
 
+  const openDelete = (tenant: Tenant) => {
+    setDeleteName("");
+    setDeleteError(null);
+    setTenantToDelete(tenant);
+  };
+
   const handleConfirmDelete = async () => {
     if (!tenantToDelete) return;
     setIsDeletingTenant(true);
+    setDeleteError(null);
     try {
-      const result = await deleteTenantAction(tenantToDelete.id, adminUser?.id);
+      const result = await deleteTenantAction(tenantToDelete.id, deleteName);
       if (result.success) {
         setToast({
           msg: `${tenantToDelete.shopName} was deleted`,
@@ -687,16 +713,10 @@ export default function TenantMonitoring() {
         loadTenants();
         loadAvailableSlots();
       } else {
-        setToast({
-          msg: result.error || "Couldn't delete the tenant.",
-          type: "error",
-        });
+        setDeleteError(result.error || "Couldn't delete the tenant.");
       }
-    } catch (error: any) {
-      setToast({
-        msg: error.message || "Couldn't delete the tenant.",
-        type: "error",
-      });
+    } catch {
+      setDeleteError("Couldn't reach the server. Check your connection.");
     } finally {
       setIsDeletingTenant(false);
     }
@@ -1011,6 +1031,9 @@ export default function TenantMonitoring() {
   const holdsAny = (...keys: string[]) => !!access && (access.isSuperuser || access.permissions.some((p) => keys.includes(p)));
   const canManage = holdsAny("tenant_monitoring");
   const canLease = holdsAny("leasing");
+  /** A shop that is still a tenant: staff type its name before it is deleted. */
+  const deletingCurrent = !!tenantToDelete && tenantToDelete.status !== "REJECTED";
+  const deleteLocked = deletingCurrent && !sameShopName(deleteName, tenantToDelete.shopName);
   const canMessage = holdsAny("tenant_monitoring", "messages");
 
   return (
@@ -1030,8 +1053,13 @@ export default function TenantMonitoring() {
       )}
 
       <RegisterTenantModal
+        key={customerEmail}
+        customerEmail={customerEmail}
         isOpen={isRegisterOpen}
-        onClose={() => setIsRegisterOpen(false)}
+        onClose={() => {
+          setIsRegisterOpen(false);
+          setCustomerEmail("");
+        }}
         onSuccess={handleRegistrationSuccess}
       />
 
@@ -1675,9 +1703,14 @@ export default function TenantMonitoring() {
                   {selectedTenant.leases.length ? "End lease" : "Move to history"}
                 </Button>
               )}
-              {/* Only an application that was refused: a tenant's shop is deleted from Tenant History. */}
-              {canManage && selectedTenant.status === "REJECTED" && (
-                <Button variant="secondary-destructive" icon={<Trash />} className="ml-auto" onClick={() => setTenantToDelete(selectedTenant)}>
+              {/* Deleting a current shop ends its lease too, so it needs both permissions. */}
+              {canManage && (selectedTenant.status === "REJECTED" || (canLease && !["PENDING", "PAST"].includes(selectedTenant.status))) && (
+                <Button
+                  variant="secondary-destructive"
+                  icon={<Trash />}
+                  className={selectedTenant.status === "REJECTED" ? "ml-auto" : undefined}
+                  onClick={() => openDelete(selectedTenant)}
+                >
                   Delete
                 </Button>
               )}
@@ -2046,29 +2079,40 @@ export default function TenantMonitoring() {
         open={!!tenantToDelete}
         onClose={() => !isDeletingTenant && setTenantToDelete(null)}
         size="sm"
-        title="Delete Tenant"
+        title={`Delete ${tenantToDelete ? nameToType(tenantToDelete.shopName) : "tenant"} for good?`}
         description="This can't be undone."
         footer={
           <>
             <Button variant="secondary" disabled={isDeletingTenant} onClick={() => setTenantToDelete(null)}>
               Cancel
             </Button>
-            <Button variant="destructive" loading={isDeletingTenant} onClick={handleConfirmDelete}>
-              Confirm Delete
+            <Button variant="destructive" loading={isDeletingTenant} disabled={deleteLocked} onClick={handleConfirmDelete}>
+              Delete permanently
             </Button>
           </>
         }
       >
         {tenantToDelete && (
           <div className="space-y-3 text-sm text-kumo-default">
-            <p>
-              Are you sure you want to delete <strong>{tenantToDelete.shopName}</strong>?
-            </p>
+            {deleteError && <Banner variant="error" description={deleteError} />}
             <ul className="list-disc space-y-1 pl-5 text-kumo-subtle">
-              <li>The tenant profile and its invoices are permanently deleted.</li>
+              <li>The shop, its products, reviews, contracts and all its bills are permanently deleted.</li>
               <li>{unitsText(tenantToDelete) === "No unit yet" ? "Any unit this account holds" : unitsText(tenantToDelete)} becomes available again.</li>
               <li>The person keeps a customer account.</li>
+              {deletingCurrent && <li>Only a short summary stays in Tenant History. It can&apos;t be recovered.</li>}
             </ul>
+            {deletingCurrent && (
+              <>
+                <p>To keep the shop&apos;s records, choose End lease instead.</p>
+                <Input
+                  label={`Type ${nameToType(tenantToDelete.shopName)} to confirm`}
+                  value={deleteName}
+                  onChange={(e) => setDeleteName(e.target.value)}
+                  autoComplete="off"
+                  className="w-full"
+                />
+              </>
+            )}
           </div>
         )}
       </AdminDialog>

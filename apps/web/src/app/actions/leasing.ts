@@ -279,7 +279,7 @@ export async function createRentRequestAction(input: { unitId: string; months: n
     if (pending >= 5) return fail("You have 5 open requests. Wait for a decision or cancel one first.");
 
     try {
-      await prisma.rentRequest.create({ data: { tenantId: tenant.id, unitId, months, note } });
+      await prisma.rentRequest.create({ data: { tenantId: tenant.id, unitId, months, note, createdAt: systemNow() } });
     } catch (e) {
       if ((e as { code?: string })?.code === "P2002") return fail(`You already have an open request for Unit ${unitId}.`);
       throw e;

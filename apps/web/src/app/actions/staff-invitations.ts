@@ -6,6 +6,7 @@
  * other point of the invitation.
  */
 import { logStoreSignIn } from "@/lib/space-log-server";
+import { sqlNow } from "@/lib/clock";
 import { after } from "next/server";
 import { prisma } from "@srmall/database";
 import { currentAccount, forgetAccount, startSession } from "@/lib/auth-server";
@@ -77,8 +78,8 @@ export async function acceptStaffInvitationAction(id: string) {
     await prisma.$transaction(async (tx) => {
       // Claimed first, so one invitation can't be accepted twice.
       const claimed = await tx.$executeRawUnsafe(
-        `UPDATE "StaffInvitation" SET "status" = 'ACCEPTED', "decidedAt" = (now() AT TIME ZONE 'UTC')
-          WHERE "id" = $1 AND "userId" = $2 AND "status" = 'PENDING' AND "expiresAt" > (now() AT TIME ZONE 'UTC')`,
+        `UPDATE "StaffInvitation" SET "status" = 'ACCEPTED', "decidedAt" = (${sqlNow()} AT TIME ZONE 'UTC')
+          WHERE "id" = $1 AND "userId" = $2 AND "status" = 'PENDING' AND "expiresAt" > (${sqlNow()} AT TIME ZONE 'UTC')`,
         invite.id,
         userId,
       );

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { systemNow } from "@/lib/clock";
 import Link from "next/link";
 import { Button, Loader, Select, Table, cn } from "@cloudflare/kumo";
 import { AdminDialog, AdminPage, EmptyNote, Pager, Panel, Person, SearchField, Stat, PageTabs } from "@/components/admin/page-kit";
@@ -113,7 +114,7 @@ export default function UserManagement() {
       ].map((row) => row.map(cell).join(","));
       const link = document.createElement("a");
       link.href = URL.createObjectURL(new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" }));
-      link.download = `SR-Mall-users-${new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Manila" })}.csv`;
+      link.download = `SR-Mall-users-${systemNow().toLocaleDateString("en-CA", { timeZone: "Asia/Manila" })}.csv`;
       link.click();
       URL.revokeObjectURL(link.href);
       toast.success(`${res.data.length} user${res.data.length === 1 ? "" : "s"} downloaded`);

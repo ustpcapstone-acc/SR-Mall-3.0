@@ -7,12 +7,14 @@
  * job ends instead of losing the account.
  */
 import { randomUUID } from "crypto";
+import { sqlNow } from "@/lib/clock";
 import { prisma } from "@srmall/database";
 import { INVITE_DAYS, kindOfRole, type AccountFacts } from "@/lib/account-roles";
 
 type Db = Pick<typeof prisma, "$queryRawUnsafe" | "$executeRawUnsafe">;
 
-const NOW = `(now() AT TIME ZONE 'UTC')`;
+/** System time for SQL, so invitations end on the system's date. */
+const nowSql = () => `(${sqlNow()} AT TIME ZONE 'UTC')`;
 
 /** The invitation table isn't there yet (its migration hasn't been run). */
 export function isMissingTable(e: unknown) {
@@ -96,7 +98,7 @@ export async function pendingInvitations(
        JOIN "Tenant" t ON t."id" = i."tenantId"
        JOIN "SpaceRole" r ON r."id" = i."roleId" AND r."leaseId" = i."leaseId"
        LEFT JOIN "UnitShop" shop ON shop."id" = l."shopId"
-      WHERE i."status" = 'PENDING' AND i."expiresAt" > ${NOW}
+      WHERE i."status" = 'PENDING' AND i."expiresAt" > ${nowSql()}
         AND ${used.map((key, n) => `${columns[key]} = $${n + 1}`).join(" AND ")}
       ORDER BY i."createdAt" DESC`,
     ...used.map((key) => filter[key]),
@@ -107,9 +109,9 @@ export async function pendingInvitations(
 export async function createInvitation(input: { userId: string; tenantId: string; leaseId: string; roleId: string }) {
   // An old one that ran out no longer blocks a new one.
   await prisma.$executeRawUnsafe(
-    `UPDATE "StaffInvitation" SET "status" = 'CANCELLED', "decidedAt" = ${NOW}
+    `UPDATE "StaffInvitation" SET "status" = 'CANCELLED', "decidedAt" = ${nowSql()}
       WHERE "userId" = $1 AND "tenantId" = $2 AND "status" = 'PENDING'
-        AND ("expiresAt" <= ${NOW}
+        AND ("expiresAt" <= ${nowSql()}
              OR NOT EXISTS (SELECT 1 FROM "Lease" l WHERE l."id" = "StaffInvitation"."leaseId" AND l."status" = 'ACTIVE'))`,
     input.userId,
     input.tenantId,
@@ -117,7 +119,7 @@ export async function createInvitation(input: { userId: string; tenantId: string
   // The unique index on waiting invitations settles two sent at the same time.
   const added = await prisma.$executeRawUnsafe(
     `INSERT INTO "StaffInvitation" ("id", "userId", "tenantId", "leaseId", "roleId", "expiresAt")
-     VALUES ($1, $2, $3, $4, $5, ${NOW} + interval '${INVITE_DAYS} days')
+     VALUES ($1, $2, $3, $4, $5, ${nowSql()} + interval '${INVITE_DAYS} days')
      ON CONFLICT DO NOTHING`,
     randomUUID(),
     input.userId,
@@ -137,7 +139,7 @@ export async function closeInvitation(
   const [column, value] = owner.userId ? [`"userId"`, owner.userId] : [`"leaseId"`, owner.leaseId];
   if (!id || !value) return false;
   const changed = await prisma.$executeRawUnsafe(
-    `UPDATE "StaffInvitation" SET "status" = $3, "decidedAt" = ${NOW}
+    `UPDATE "StaffInvitation" SET "status" = $3, "decidedAt" = ${nowSql()}
       WHERE "id" = $1 AND ${column} = $2 AND "status" = 'PENDING'`,
     id,
     value,
@@ -153,7 +155,7 @@ export async function closeInvitation(
 export async function cancelInvitations(userId: string) {
   try {
     await prisma.$executeRawUnsafe(
-      `UPDATE "StaffInvitation" SET "status" = 'CANCELLED', "decidedAt" = ${NOW}
+      `UPDATE "StaffInvitation" SET "status" = 'CANCELLED', "decidedAt" = ${nowSql()}
         WHERE "userId" = $1 AND "status" = 'PENDING'`,
       userId,
     );
@@ -189,7 +191,7 @@ export async function releaseEndedStaff(userId?: string): Promise<string[]> {
   try {
     const rows = await prisma.$queryRawUnsafe<{ id: string }[]>(
       `WITH ended AS (
-         UPDATE "StaffInvitation" i SET "status" = 'ENDED', "decidedAt" = ${NOW}
+         UPDATE "StaffInvitation" i SET "status" = 'ENDED', "decidedAt" = ${nowSql()}
           WHERE i."status" = 'ACCEPTED' AND ($1::text IS NULL OR i."userId" = $1)
             AND NOT EXISTS (
               SELECT 1 FROM "SpaceStaff" s JOIN "Lease" l ON l."id" = s."leaseId"
@@ -198,7 +200,7 @@ export async function releaseEndedStaff(userId?: string): Promise<string[]> {
        ), removed AS (
          DELETE FROM "SpaceStaff" WHERE "userId" IN (SELECT "userId" FROM ended)
        )
-       UPDATE "User" SET "role" = 'CUSTOMER', "updatedAt" = ${NOW}
+       UPDATE "User" SET "role" = 'CUSTOMER', "updatedAt" = ${nowSql()}
         WHERE "id" IN (SELECT "userId" FROM ended) AND "role" = 'TENANT_STAFF'
        RETURNING "id"`,
       userId ?? null,
@@ -215,7 +217,7 @@ export async function endCustomerStaff(userId: string) {
   await prisma.$transaction(async (tx) => {
     await tx.spaceStaff.deleteMany({ where: { userId } });
     await tx.$executeRawUnsafe(
-      `UPDATE "StaffInvitation" SET "status" = 'ENDED', "decidedAt" = ${NOW}
+      `UPDATE "StaffInvitation" SET "status" = 'ENDED', "decidedAt" = ${nowSql()}
         WHERE "userId" = $1 AND "status" = 'ACCEPTED'`,
       userId,
     );

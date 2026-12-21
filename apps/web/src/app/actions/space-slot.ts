@@ -24,11 +24,13 @@ import {
   RESERVATION_WARNING_MS,
 } from "@/lib/reservation-window";
 import { cleanCategory } from "@/lib/shop-categories";
-import { systemTime } from "@/lib/clock";
+import { systemNow, systemTime } from "@/lib/clock";
 import { syncClock } from "@/lib/clock-server";
 
 /** Text from the admin / applicant going into an HTML email. */
 /** Close the open (PENDING) reservation request for a unit with the admin's decision. */
+const utcText = (d: Date) => d.toISOString().slice(0, 23);
+
 async function closeReservationRequest(
   unitId: string,
   userId: string | null | undefined,
@@ -39,13 +41,15 @@ async function closeReservationRequest(
   if (!userId) return;
   await prisma
     .$executeRawUnsafe(
-      `UPDATE "SpaceReservation" SET "status" = $3, "adminComment" = $4, "decidedById" = $5, "decidedAt" = NOW()
+      `UPDATE "SpaceReservation" SET "status" = $3, "adminComment" = $4, "decidedById" = $5, "decidedAt" = $6::timestamp(3)
         WHERE "unitId" = $1 AND "userId" = $2 AND "status" = 'PENDING'`,
       unitId,
       userId,
       status,
       comment?.trim() || null,
       decidedById ?? null,
+      // System time: the days to use an approved unit count from here.
+      utcText(systemNow()),
     )
     .catch((e) => console.error("[reservation] close request failed:", e));
 }
@@ -438,6 +442,7 @@ export async function reserveSlotAction(
       data: {
         status: "RESERVED",
         tenant_id: userId, // Store the reserving user's ID
+        updatedAt: systemNow(), // The review window counts from here.
       },
     });
     if (claimed.count === 0) {
@@ -457,7 +462,7 @@ export async function reserveSlotAction(
     await prisma.$transaction([
       prisma.$executeRawUnsafe(
         `INSERT INTO "SpaceReservation" ("id","unitId","userId","permitUrl","permitName","permitType","permitSize","permitKey","status","createdAt")
-         VALUES (gen_random_uuid()::text, $1, $2, $3, $4, $5, $6, $7, 'PENDING', NOW())`,
+         VALUES (gen_random_uuid()::text, $1, $2, $3, $4, $5, $6, $7, 'PENDING', $8::timestamp(3))`,
         unit_id,
         userId,
         permit!.url,
@@ -465,6 +470,7 @@ export async function reserveSlotAction(
         permit!.type,
         Math.round(Number(permit!.size)),
         permit!.key || null,
+        utcText(systemNow()),
       ),
       prisma.termsAcceptance.create({ data: { ...agreement, userId } }),
     ]);

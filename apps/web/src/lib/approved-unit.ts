@@ -12,6 +12,13 @@ export type BringItem = {
   requirements: string;
 };
 
+/** One thing on the list, and whether the office has it. */
+export type VisitItem = { id: string; title: string; received: boolean };
+
+/** Bookings > Office visits. */
+export type VisitStatus = "NOT_VISITED" | "INCOMPLETE" | "COMPLETE" | "APPLIED" | "TENANT" | "RELEASED";
+export const VISIT_NOTE_MAX = 300;
+
 export const MAX_BRING = 30;
 export const MAX_APPROVED_DAYS = 90;
 /** The customer is reminded this many days before the unit is released. */

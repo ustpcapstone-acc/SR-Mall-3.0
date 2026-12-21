@@ -7,7 +7,6 @@ import { useAuth } from "@/app/providers";
 import { useRouter } from "next/navigation";
 import { DashboardThemeToggle } from "../theme-toggle";
 import NotificationDropdown from "../notification-dropdown";
-import { FindOrderButton } from "./find-order";
 import { VerifiedBadge } from "@/components/verified-badge";
 import { loadWorkspaces } from "@/lib/use-workspaces";
 import { Bell, ChevronDown, House, LogOut, User, Menu } from "lucide-react";
@@ -77,7 +76,6 @@ export const TenantNavbar = ({ onMenuClick }: TenantNavbarProps) => {
 
         {/* Right: Actions & Profile */}
         <div className="flex items-center gap-1 sm:gap-3">
-          <FindOrderButton />
           <DashboardThemeToggle />
 
           {/* Notification Bell */}

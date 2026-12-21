@@ -1,29 +1,13 @@
 "use client";
 
-import React, { useState, useCallback, useEffect } from "react";
-import {
-  X,
-  ChevronRight,
-  ChevronLeft,
-  Lock,
-  Store,
-  MapPin,
-  CheckCircle,
-  AlertTriangle,
-  Mail,
-  Phone,
-  RefreshCw,
-  Eye,
-  EyeOff,
-  Building2,
-  Copy,
-  FileDown,
-} from "lucide-react";
+import { useState, useCallback, useEffect } from "react";
+import { Banner, Button, Checkbox, Input, Select } from "@cloudflare/kumo";
+import { ArrowsClockwise, CaretLeft, CaretRight, Eye, EyeSlash, FileArrowDown } from "@phosphor-icons/react";
+import { AdminDialog } from "@/components/admin/page-kit";
 import { registerTenantAction, checkEmailExists } from "@/app/actions/tenant";
 import { getAvailableSlots } from "@/app/actions/space-slot";
 import { useDraft } from "@/lib/drafts/use-draft";
 import { DraftNote } from "@/components/drafts/draft-note";
-import clsx from "clsx";
 import { EditableSelect } from "@/components/editable-select";
 
 // ── PDF Voucher Generator (browser-native, zero-dependency) ──────────────────
@@ -59,6 +43,9 @@ const CATEGORIES = [
   "Other",
 ];
 
+/** Filled in for a new account. Never given to an account someone already uses. */
+const STARTER_PASSWORD = "WelcomeSR2026";
+
 function generatePassword(): string {
   const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
   const lower = "abcdefghjkmnpqrstuvwxyz";
@@ -74,28 +61,27 @@ interface Props {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: (tenantName: string, slotId: string) => void;
+  /** Opened for this customer. Give the window a new `key` when it changes. */
+  customerEmail?: string;
 }
 
-const STEPS = [
-  { key: 1, label: "Credentials", sub: "Login Access", icon: Lock },
-  { key: 2, label: "Store Info", sub: "Business Profile", icon: Store },
-  { key: 3, label: "Slot & Rent", sub: "Revenue Link", icon: MapPin },
-] as const;
+const STEPS = { 1: "Account", 2: "Shop details", 3: "Unit and rent" } as const;
 
-export function RegisterTenantModal({ isOpen, onClose, onSuccess }: Props) {
+export function RegisterTenantModal({ isOpen, onClose, onSuccess, customerEmail = "" }: Props) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [isLoading, setIsLoading] = useState(false);
   const [isCheckingEmail, setIsCheckingEmail] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
   const [showPass, setShowPass] = useState(false);
   const [availableSlots, setAvailableSlots] = useState<AvailableSlot[]>([]);
   const [slotsLoading, setSlotsLoading] = useState(false);
 
-  const [email, setEmail] = useState("");
-  const [confirmEmail, setConfirm] = useState("");
-  const [tempPass, setTempPass] = useState("WelcomeSR2026");
+  const [email, setEmail] = useState(customerEmail);
+  const [confirmEmail, setConfirm] = useState(customerEmail);
+  const [tempPass, setTempPass] = useState(STARTER_PASSWORD);
+  /** An existing customer account gets the password above, so the voucher can show it. */
+  const [replacePassword, setReplacePassword] = useState(true);
   /** The customer account that becomes the tenant account, for the checked email. */
   const [reuse, setReuse] = useState<{ email: string; name: string; unit: AvailableSlot | null } | null>(null);
   const reusing = reuse?.email === email.trim().toLowerCase() ? reuse : null;
@@ -114,11 +100,12 @@ export function RegisterTenantModal({ isOpen, onClose, onSuccess }: Props) {
   // The temporary password is never kept on this device.
   const draft = useDraft({
     form: "admin.register-tenant",
+    scope: customerEmail ? [customerEmail] : [],
     enabled: isOpen && !successMsg,
     value: { email, confirmEmail, shopName, category, phone, slotId, rentCost, startDate, endDate },
     initial: {
-      email: "",
-      confirmEmail: "",
+      email: customerEmail,
+      confirmEmail: customerEmail,
       shopName: "",
       category: "",
       phone: "",
@@ -183,17 +170,12 @@ export function RegisterTenantModal({ isOpen, onClose, onSuccess }: Props) {
     setShowPass(true);
   };
 
-  const copyPass = () => {
-    navigator.clipboard.writeText(tempPass).catch(() => {});
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
   const reset = useCallback(() => {
     setStep(1);
     setEmail("");
     setConfirm("");
-    setTempPass("WelcomeSR2026");
+    setTempPass(STARTER_PASSWORD);
+    setReplacePassword(true);
     setReuse(null);
     setShopName("");
     setCategory("");
@@ -221,6 +203,7 @@ export function RegisterTenantModal({ isOpen, onClose, onSuccess }: Props) {
           category,
           unitId: slotId,
           rentCost: Number(rentCost),
+          replacePassword: !!reusing && replacePassword,
         }),
       );
       if (!res) {
@@ -243,7 +226,7 @@ export function RegisterTenantModal({ isOpen, onClose, onSuccess }: Props) {
           shopName,
           category,
           email,
-          tempPass: res.data?.reusedAccount ? "Their current password" : tempPass,
+          tempPass: res.data?.passwordSet ? tempPass : "Their current password",
           slotId,
           rentCost: Number(rentCost),
           startDate,
@@ -284,760 +267,226 @@ export function RegisterTenantModal({ isOpen, onClose, onSuccess }: Props) {
     startDate !== "" &&
     endDate !== "";
 
-  if (!isOpen) return null;
+  const missing = [!slotId && "Unit", !rentCost && "Monthly rent", !startDate && "Lease start", !endDate && "Lease end"].filter(Boolean);
+  const busy = isLoading || isCheckingEmail || !!successMsg;
+
+  const close = () => {
+    if (busy) return;
+    reset();
+    onClose();
+  };
+
+  const checkEmail = async () => {
+    setIsCheckingEmail(true);
+    setErrorMsg(null);
+    const result = await draft.send(() => checkEmailExists(email));
+    setIsCheckingEmail(false);
+    if (!result) return;
+    const refused = result.success ? result.problem : result.error;
+    if (refused) return setErrorMsg(refused);
+    const held = result.success ? result.unit : null;
+    setReuse(
+      result.success && result.customer ? { email: email.trim().toLowerCase(), name: result.customer.name, unit: held } : null,
+    );
+    if (result.success && result.customer && tempPass === STARTER_PASSWORD) setTempPass(generatePassword());
+    if (held) {
+      setSlotId(held.unit_id);
+      setRentCost(held.base_rent);
+    } else if (!availableSlots.some((s) => s.unit_id === slotId)) {
+      setSlotId("");
+    }
+    setStep(2);
+  };
 
   return (
-    <div
-      className={clsx(
-        "fixed",
-        "inset-0",
-        "z-200",
-        "flex",
-        "items-center",
-        "justify-center",
-        "p-4",
-        "overflow-auto",
-      )}
-    >
-      <div
-        className={clsx(
-          "absolute",
-          "inset-0",
-          "bg-black/60",
-          "backdrop-blur-xs",
-          "animate-fade-in",
-          "pointer-events-none",
-        )}
-      />
-
-      <div
-        className={clsx(
-          "relative",
-          "z-10",
-          "w-full",
-          "max-w-lg",
-          "bg-zinc-900",
-          "rounded-2xl",
-          "shadow-2xl",
-          "border",
-          "border-white/5",
-          "overflow-hidden",
-          "animate-fade-in-up",
-          "my-auto",
-          "pointer-events-auto",
-        )}
-      >
-        <div
-          className={clsx(
-            "relative",
-            "bg-primary",
-            "h-32",
-            "flex",
-            "flex-col",
-            "items-center",
-            "justify-center",
-            "px-8",
+    <AdminDialog
+      open={isOpen}
+      onClose={close}
+      title="Register new tenant"
+      description={`Step ${step} of 3: ${STEPS[step]}`}
+      footer={
+        <>
+          {step > 1 && (
+            <Button variant="secondary" icon={<CaretLeft />} disabled={busy} onClick={() => setStep(step === 3 ? 2 : 1)} className="sm:mr-auto">
+              Back
+            </Button>
           )}
-        >
-          <div
-            className={clsx(
-              "w-11",
-              "h-11",
-              "bg-white",
-              "rounded-2xl",
-              "flex",
-              "items-center",
-              "justify-center",
-              "shadow-xl",
-              "mb-2",
-            )}
-          >
-            <Building2 size={20} className="text-primary" />
-          </div>
-          <h2
-            className={clsx(
-              "text-white",
-              "font-semibold",
-              "text-sm",
-            )}
-          >
-            Register New Tenant
-          </h2>
-          <button
-            onClick={() => {
-              reset();
-              onClose();
-            }}
-            className={clsx(
-              "absolute",
-              "top-4",
-              "right-5",
-              "p-2",
-              "text-white/60",
-              "hover:text-white",
-              "transition-colors",
-            )}
-          >
-            <X size={20} />
-          </button>
-        </div>
-
-        <div className={clsx("flex", "items-center", "px-8", "pt-5", "pb-3")}>
-          {STEPS.map((s, i) => (
-            <React.Fragment key={s.key}>
-              <div
-                className={clsx("flex", "flex-col", "items-center", "shrink-0")}
-              >
-                <div
-                  className={`w-9 h-9 rounded-full flex items-center justify-center border-2 ${step === s.key ? "bg-primary border-primary text-white shadow-lg shadow-primary/30" : step > s.key ? "bg-green-500 border-green-500 text-white" : "bg-zinc-800 border-white/5 text-zinc-500"}`}
-                >
-                  {step > s.key ? (
-                    <CheckCircle size={16} />
-                  ) : (
-                    <s.icon size={15} />
-                  )}
-                </div>
-                <span
-                  className={`text-xs font-black uppercase tracking-widest mt-1.5 ${step === s.key ? "text-primary" : "text-zinc-500"}`}
-                >
-                  {s.label}
-                </span>
-              </div>
-              {i < STEPS.length - 1 && (
-                <div
-                  className={`flex-1 h-0.5 mb-5 mx-2 rounded-full ${step > s.key ? "bg-green-400" : "bg-zinc-800"}`}
-                />
-              )}
-            </React.Fragment>
-          ))}
-        </div>
-
-        <div className={clsx("px-8", "pb-8", "pt-2")}>
-          <div className="dark" data-mode="dark">
-            <DraftNote draft={draft} className="mb-3" />
-          </div>
           {step === 1 && (
-            <div className={clsx("space-y-5", "animate-fade-in")}>
-              <div>
-                <label
-                  className={clsx(
-                    "text-xs",
-                    "font-bold",
-                    "text-zinc-500",
-                    "mb-1.5",
-                    "flex",
-                    "items-center",
-                    "gap-1.5",
-                  )}
-                >
-                  <Mail size={11} /> Gmail Address *
-                </label>
-                <input
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  type="email"
-                  placeholder="tenant@gmail.com"
-                  className={clsx(
-                    "w-full",
-                    "px-4",
-                    "py-3",
-                    "bg-zinc-800",
-                    "border",
-                    "border-white/5",
-                    "rounded-xl",
-                    "focus:border-primary",
-                    "focus:outline-hidden",
-                    "text-sm",
-                    "font-medium",
-                  )}
-                />
-              </div>
-              <div>
-                <label
-                  className={clsx(
-                    "text-xs",
-                    "font-bold",
-                    "text-zinc-500",
-                    "block",
-                    "mb-1.5",
-                  )}
-                >
-                  Confirm Gmail *
-                </label>
-                <input
-                  value={confirmEmail}
-                  onChange={(e) => setConfirm(e.target.value)}
-                  type="email"
-                  placeholder="Confirm email"
-                  className={clsx(
-                    "w-full",
-                    "px-4",
-                    "py-3",
-                    "bg-zinc-800",
-                    "border",
-                    "border-white/5",
-                    "rounded-xl",
-                    "focus:border-primary",
-                    "focus:outline-hidden",
-                    "text-sm",
-                    "font-medium",
-                  )}
-                />
-              </div>
-              <div>
-                <label
-                  className={clsx(
-                    "text-xs",
-                    "font-bold",
-                    "text-zinc-500",
-                    "block",
-                    "mb-1.5",
-                  )}
-                >
-                  Temporary Password *
-                </label>
-                <div className={clsx("flex", "items-center", "gap-2")}>
-                  <div className={clsx("relative", "flex-1")}>
-                    <input
-                      value={tempPass}
-                      onChange={(e) => setTempPass(e.target.value)}
-                      type={showPass ? "text" : "password"}
-                      className={clsx(
-                        "w-full",
-                        "pr-10",
-                        "px-4",
-                        "py-3",
-                        "bg-zinc-800",
-                        "border",
-                        "border-white/5",
-                        "rounded-xl",
-                        "focus:border-primary",
-                        "focus:outline-hidden",
-                        "text-sm",
-                        "font-mono",
-                        "font-bold",
-                        "text-white",
-                      )}
-                    />
-                    <button
-                      onClick={() => setShowPass(!showPass)}
-                      className={clsx(
-                        "absolute",
-                        "right-3",
-                        "top-1/2",
-                        "-translate-y-1/2",
-                        "text-zinc-500",
-                        "hover:text-primary",
-                      )}
-                    >
-                      <Eye size={16} />
-                    </button>
-                  </div>
-                  <button
-                    onClick={generatePass}
-                    className={clsx(
-                      "px-3",
-                      "py-3",
-                      "bg-zinc-800",
-                      "border",
-                      "border-white/5",
-                      "text-zinc-300",
-                      "rounded-xl",
-                      "hover:bg-zinc-700",
-                      "font-bold",
-                      "text-xs",
-                    )}
-                  >
-                    <RefreshCw size={14} />
-                  </button>
-                </div>
-              </div>
-              {errorMsg && (
-                <div
-                  className={clsx(
-                    "p-3",
-                    "bg-red-900/20",
-                    "border",
-                    "border-red-900/50",
-                    "text-primary",
-                    "rounded-xl",
-                    "text-xs",
-                    "font-bold",
-                    "flex",
-                    "items-center",
-                    "gap-2",
-                  )}
-                >
-                  <AlertTriangle size={14} /> {errorMsg}
-                </div>
-              )}
-              <button
-                disabled={!canStep1 || isCheckingEmail}
-                onClick={async () => {
-                  setIsCheckingEmail(true);
-                  setErrorMsg(null);
-                  const result = await draft.send(() => checkEmailExists(email));
-                  if (!result) {
-                    setIsCheckingEmail(false);
-                    return;
-                  }
-                  const refused = result.success ? result.problem : result.error;
-                  if (refused) {
-                    setErrorMsg(refused);
-                    setIsCheckingEmail(false);
-                    return;
-                  }
-                  setReuse(
-                    result.success && result.customer
-                      ? { email: email.trim().toLowerCase(), name: result.customer.name, unit: result.unit }
-                      : null,
-                  );
-                  const held = result.success ? result.unit : null;
-                  if (held) {
-                    setSlotId(held.unit_id);
-                    setRentCost(held.base_rent);
-                  } else if (!availableSlots.some((s) => s.unit_id === slotId)) {
-                    setSlotId("");
-                  }
-                  setIsCheckingEmail(false);
-                  setStep(2);
-                }}
-                className={clsx(
-                  "w-full",
-                  "py-3.5",
-                  "mt-2",
-                  "bg-primary",
-                  "text-white",
-                  "font-bold",
-                  "text-xs",
-                  "rounded-xl",
-                  "shadow-lg",
-                  "shadow-primary/20",
-                  "flex",
-                  "items-center",
-                  "justify-center",
-                  "gap-2",
-                  "disabled:opacity-40",
-                )}
-              >
-                {isCheckingEmail ? (
-                  <>
-                    <RefreshCw size={16} className="animate-spin" /> Checking...
-                  </>
-                ) : (
-                  <>
-                    Next: Store Info <ChevronRight size={16} />
-                  </>
-                )}
-              </button>
-            </div>
+            <Button variant="primary" loading={isCheckingEmail} disabled={!canStep1} onClick={checkEmail}>
+              Next: Shop details <CaretRight />
+            </Button>
           )}
-
-          {step > 1 && reusing && (
-            <p className="mb-4 rounded-xl border border-white/10 bg-zinc-800 p-3 text-xs text-zinc-300">
-              {reusing.name} already has a customer account with this email. It becomes the tenant account and keeps its
-              own password and history. The temporary password is not used.
-            </p>
-          )}
-
           {step === 2 && (
-            <div className={clsx("space-y-5", "animate-fade-in")}>
-              <div>
-                <label
-                  className={clsx(
-                    "text-xs",
-                    "font-bold",
-                    "text-zinc-500",
-                    "block",
-                    "mb-1.5",
-                  )}
-                >
-                  Shop Name *
-                </label>
-                <input
-                  value={shopName}
-                  onChange={(e) => setShopName(e.target.value)}
-                  type="text"
-                  placeholder="e.g. Aradilla Tech"
-                  className={clsx(
-                    "w-full",
-                    "px-4",
-                    "py-3",
-                    "bg-zinc-800",
-                    "border",
-                    "border-white/5",
-                    "rounded-xl",
-                    "focus:border-primary",
-                    "focus:outline-hidden",
-                    "text-sm",
-                    "font-medium",
-                  )}
-                />
-              </div>
-              <div>
-                <label
-                  className={clsx(
-                    "text-xs",
-                    "font-bold",
-                    "text-zinc-500",
-                    "block",
-                    "mb-1.5",
-                  )}
-                >
-                  Category *
-                </label>
-                <EditableSelect
-                  ariaLabel="Category"
-                  placeholder="Choose or type a category"
-                  options={CATEGORIES}
-                  value={category}
-                  onChange={setCategory}
-                  inputClassName="h-auto w-full rounded-xl border border-white/5 bg-zinc-800 py-3 pl-4 pr-9 text-sm font-medium text-white ring-0 focus:border-primary"
-                />
-              </div>
-              <div>
-                <label
-                  className={clsx(
-                    "text-xs",
-                    "font-bold",
-                    "text-zinc-500",
-                    "block",
-                    "mb-1.5",
-                  )}
-                >
-                  Phone (Optional)
-                </label>
-                <input
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  type="tel"
-                  placeholder="+63..."
-                  className={clsx(
-                    "w-full",
-                    "px-4",
-                    "py-3",
-                    "bg-zinc-800",
-                    "border",
-                    "border-white/5",
-                    "rounded-xl",
-                    "focus:border-primary",
-                    "focus:outline-hidden",
-                    "text-sm",
-                    "font-medium",
-                  )}
-                />
-              </div>
-              <div className={clsx("flex", "gap-3", "mt-4")}>
-                <button
-                  onClick={() => setStep(1)}
-                  className={clsx(
-                    "px-5",
-                    "py-3.5",
-                    "bg-zinc-800",
-                    "text-zinc-300",
-                    "font-bold",
-                    "text-xs",
-                    "rounded-xl",
-                  )}
-                >
-                  <ChevronLeft size={16} />
-                </button>
-                <button
-                  disabled={!canStep2}
-                  onClick={() => setStep(3)}
-                  className={clsx(
-                    "flex-1",
-                    "py-3.5",
-                    "bg-primary",
-                    "text-white",
-                    "font-bold",
-                    "text-xs",
-                    "rounded-xl",
-                    "shadow-lg",
-                    "shadow-primary/20",
-                    "flex",
-                    "items-center",
-                    "justify-center",
-                    "gap-2",
-                    "disabled:opacity-40",
-                  )}
-                >
-                  Next: Slot <ChevronRight size={16} />
-                </button>
-              </div>
-            </div>
+            <Button variant="primary" disabled={!canStep2} onClick={() => setStep(3)}>
+              Next: Unit and rent <CaretRight />
+            </Button>
           )}
-
           {step === 3 && (
-            <div className={clsx("space-y-5", "animate-fade-in")}>
-              <div>
-                <label className="text-xs font-bold text-zinc-500 block mb-1.5">
-                  Select Slot *
-                </label>
-                <select
-                  value={slotId}
-                  onChange={(e) => handleSlotChange(e.target.value)}
-                  className="w-full px-4 py-3 bg-zinc-800 border border-white/5 rounded-xl focus:border-primary focus:outline-hidden text-sm font-medium text-white"
-                >
-                  <option value="">
-                    {slotsLoading ? "Loading slots..." : "Choose unit..."}
-                  </option>
-                  {slotChoices.map((s) => (
-                    <option key={s.id} value={s.unit_id}>
-                      {s.unit_id}, ₱{s.base_rent.toLocaleString()}
-                    </option>
-                  ))}
-                </select>
-                {approvedUnit && (
-                  <p className="mt-2 text-xs text-zinc-300">
-                    Unit {approvedUnit.unit_id} is held for this customer by their approved reservation. After you add the
-                    account, record the first payment on Rent Requests to start the lease.
-                  </p>
-                )}
-                {slotChoices.length === 0 && !slotsLoading && (
-                  <p className="text-xs text-amber-500 mt-2">
-                    No available slots. Create slots in Space Manager first.
-                  </p>
-                )}
-              </div>
-              <div className={clsx("grid", "grid-cols-2", "gap-4")}>
-                <div>
-                  <label
-                    className={clsx(
-                      "text-xs",
-                      "font-bold",
-                      "text-zinc-500",
-                      "block",
-                      "mb-1.5",
-                    )}
-                  >
-                    Monthly Rent (₱) *
-                  </label>
-                  <input
-                    value={rentCost}
-                    onChange={(e) =>
-                      setRentCost(
-                        e.target.value === "" ? "" : Number(e.target.value),
-                      )
-                    }
-                    type="number"
-                    className={clsx(
-                      "w-full",
-                      "px-4",
-                      "py-3",
-                      "bg-zinc-800",
-                      "border",
-                      "border-white/5",
-                      "rounded-xl",
-                      "text-sm",
-                      "font-semibold",
-                      "text-green-500",
-                      "focus:border-primary",
-                      "focus:outline-hidden",
-                    )}
-                  />
-                </div>
-                <div>
-                  <label
-                    className={clsx(
-                      "text-xs",
-                      "font-bold",
-                      "text-zinc-500",
-                      "mb-1.5",
-                      "flex",
-                      "items-center",
-                      "gap-1.5",
-                    )}
-                  >
-                    Lease Start *
-                  </label>
-                  <input
-                    value={startDate}
-                    onChange={(e) => setStartDate(e.target.value)}
-                    type="date"
-                    className={clsx(
-                      "w-full",
-                      "px-4",
-                      "py-3",
-                      "bg-zinc-800",
-                      "border",
-                      "border-white/5",
-                      "rounded-xl",
-                      "text-sm",
-                      "text-zinc-400",
-                    )}
-                  />
-                </div>
-              </div>
+            <Button variant="primary" icon={<FileArrowDown />} loading={isLoading} disabled={!canStep3 || busy} onClick={handleRegister}>
+              Register and download
+            </Button>
+          )}
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <DraftNote draft={draft} />
 
-              <div>
-                <label
-                  className={clsx(
-                    "text-xs",
-                    "font-bold",
-                    "text-zinc-500",
-                    "block",
-                    "mb-1.5",
-                  )}
-                >
-                  Lease End *
-                </label>
-                <input
-                  value={endDate}
-                  onChange={(e) => setEndDate(e.target.value)}
-                  type="date"
-                  className={clsx(
-                    "w-full",
-                    "px-4",
-                    "py-3",
-                    "bg-zinc-800",
-                    "border",
-                    "border-white/5",
-                    "rounded-xl",
-                    "text-sm",
-                    "text-zinc-400",
-                  )}
+        {step > 1 && reusing && (
+          <div className="space-y-3 rounded-lg border border-kumo-line bg-kumo-recessed p-3 text-sm text-kumo-default">
+            <p>
+              {reusing.name} already has a customer account with this email. It becomes the tenant account and keeps its history.
+            </p>
+            <Checkbox
+              label="Give them a new password"
+              checked={replacePassword}
+              onCheckedChange={(v) => setReplacePassword(v === true)}
+            />
+            <p className="text-kumo-subtle">
+              {replacePassword ? (
+                <>
+                  New password: <span className="font-mono font-semibold text-kumo-default">{tempPass}</span>. It is shown on the
+                  voucher, and their old password stops working.
+                </>
+              ) : (
+                "They keep their old password. The voucher can't show it."
+              )}
+            </p>
+          </div>
+        )}
+
+        {step === 1 && (
+          <>
+            <Input
+              label="Gmail address"
+              required
+              type="email"
+              placeholder="tenant@gmail.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="w-full"
+            />
+            <Input
+              label="Confirm Gmail"
+              required
+              type="email"
+              placeholder="Type the email again"
+              value={confirmEmail}
+              onChange={(e) => setConfirm(e.target.value)}
+              error={confirmEmail && !emailsMatch ? "The emails don't match." : undefined}
+              className="w-full"
+            />
+            <div className="flex items-end gap-2">
+              <div className="min-w-0 flex-1">
+                <Input
+                  label="Temporary password"
+                  required
+                  type={showPass ? "text" : "password"}
+                  autoComplete="new-password"
+                  value={tempPass}
+                  onChange={(e) => setTempPass(e.target.value)}
+                  className="w-full"
                 />
               </div>
-              {successMsg && (
-                <div
-                  className={clsx(
-                    "p-3",
-                    "bg-green-900/20",
-                    "border",
-                    "border-green-900/50",
-                    "text-green-500",
-                    "rounded-xl",
-                    "text-xs",
-                    "font-bold",
-                    "flex",
-                    "items-center",
-                    "gap-2",
-                  )}
-                >
-                  <CheckCircle size={14} /> {successMsg}
-                </div>
-              )}
-
-              {/* Debug: Show what's missing */}
-              {!canStep3 && !isLoading && (
-                <div
-                  className={clsx(
-                    "p-3",
-                    "bg-amber-900/20",
-                    "border",
-                    "border-amber-900/50",
-                    "text-amber-500",
-                    "rounded-xl",
-                    "text-xs",
-                    "font-bold",
-                  )}
-                >
-                  Please fill in:{" "}
-                  {[
-                    !slotId && "Slot",
-                    (rentCost === "" || rentCost === 0) && "Monthly Rent",
-                    !startDate && "Lease Start",
-                    !endDate && "Lease End",
-                  ]
-                    .filter(Boolean)
-                    .join(", ")}
-                </div>
-              )}
-
-              <div
-                style={{
-                  display: "flex",
-                  gap: "12px",
-                  marginTop: "16px",
-                  position: "relative",
-                  zIndex: 100,
-                }}
-              >
-                <button
-                  disabled={isLoading}
-                  onClick={() => setStep(2)}
-                  style={{
-                    padding: "14px 20px",
-                    background: "#27272a",
-                    color: "#d4d4d8",
-                    border: "none",
-                    borderRadius: "12px",
-                    fontWeight: "bold",
-                    fontSize: "12px",
-                    cursor: isLoading ? "not-allowed" : "pointer",
-                  }}
-                >
-                  <ChevronLeft size={16} />
-                </button>
-                <div
-                  role="button"
-                  tabIndex={0}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    if (isLoading) return;
-                    if (!canStep3) {
-                      const missing = [
-                        !slotId && "Slot",
-                        (rentCost === "" || rentCost === 0) && "Monthly Rent",
-                        !startDate && "Lease Start",
-                        !endDate && "Lease End",
-                      ].filter(Boolean);
-                      setErrorMsg(`Please fill in: ${missing.join(", ")}`);
-                      return;
-                    }
-                    handleRegister();
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      if (isLoading) return;
-                      if (!canStep3) {
-                        const missing = [
-                          !slotId && "Slot",
-                          (rentCost === "" || rentCost === 0) && "Monthly Rent",
-                          !startDate && "Lease Start",
-                          !endDate && "Lease End",
-                        ].filter(Boolean);
-                        setErrorMsg(`Please fill in: ${missing.join(", ")}`);
-                        return;
-                      }
-                      handleRegister();
-                    }
-                  }}
-                  style={{
-                    flex: 1,
-                    padding: "14px 20px",
-                    background: isLoading ? "#52525b" : "#BE1E2D",
-                    color: "white",
-                    border: "none",
-                    borderRadius: "12px",
-                    fontWeight: "bold",
-                    fontSize: "12px",
-                    cursor: isLoading ? "not-allowed" : "pointer",
-                    boxShadow: "0 10px 15px -3px rgba(190, 30, 45, 0.3)",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    gap: "8px",
-                    opacity: isLoading ? 0.5 : 1,
-                    userSelect: "none",
-                  }}
-                >
-                  {isLoading ? (
-                    <RefreshCw size={16} className="animate-spin" />
-                  ) : (
-                    <>
-                      <FileDown size={16} /> Register & Download
-                    </>
-                  )}
-                </div>
-              </div>
+              <Button
+                variant="secondary"
+                shape="square"
+                icon={showPass ? <EyeSlash /> : <Eye />}
+                aria-label={showPass ? "Hide password" : "Show password"}
+                title={showPass ? "Hide password" : "Show password"}
+                onClick={() => setShowPass(!showPass)}
+              />
+              <Button
+                variant="secondary"
+                shape="square"
+                icon={<ArrowsClockwise />}
+                aria-label="Make a new password"
+                title="Make a new password"
+                onClick={generatePass}
+              />
             </div>
-          )}
-        </div>
+          </>
+        )}
+
+        {step === 2 && (
+          <>
+            <Input
+              label="Shop name"
+              required
+              placeholder="Aradilla Tech"
+              value={shopName}
+              onChange={(e) => setShopName(e.target.value)}
+              className="w-full"
+            />
+            <EditableSelect
+              label="Category"
+              placeholder="Choose or type a category"
+              options={CATEGORIES}
+              value={category}
+              onChange={setCategory}
+            />
+            <Input
+              label="Phone (optional)"
+              type="tel"
+              placeholder="+63..."
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              className="w-full"
+            />
+          </>
+        )}
+
+        {step === 3 && (
+          <>
+            <div className="space-y-2">
+              <Select
+                label="Unit"
+                value={slotId || null}
+                items={Object.fromEntries(slotChoices.map((s) => [s.unit_id, `${s.unit_id}, ₱${s.base_rent.toLocaleString()}`]))}
+                placeholder={slotsLoading ? "Loading units..." : "Choose a unit"}
+                onValueChange={(v) => handleSlotChange((v as string) || "")}
+                className="w-full"
+              >
+                {slotChoices.map((s) => (
+                  <Select.Option key={s.id} value={s.unit_id}>
+                    {s.unit_id}, ₱{s.base_rent.toLocaleString()}
+                  </Select.Option>
+                ))}
+              </Select>
+              {approvedUnit && (
+                <p className="text-sm text-kumo-subtle">
+                  Unit {approvedUnit.unit_id} is held for this customer by their approved reservation. After you add the account,
+                  record the first payment on Rent Requests to start the lease.
+                </p>
+              )}
+              {slotChoices.length === 0 && !slotsLoading && (
+                <p className="text-sm text-kumo-warning">No units are available. Add or free one in Floor Spaces and Map first.</p>
+              )}
+            </div>
+            <Input
+              label="Monthly rent (₱)"
+              required
+              type="number"
+              min={0}
+              value={rentCost}
+              onChange={(e) => setRentCost(e.target.value === "" ? "" : Number(e.target.value))}
+              className="w-full"
+            />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Input label="Lease start" required type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="w-full" />
+              <Input label="Lease end" required type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} className="w-full" />
+            </div>
+            {missing.length > 0 && <p className="text-sm text-kumo-subtle">Still needed: {missing.join(", ")}</p>}
+            {successMsg && (
+              <p role="status" className="text-sm font-medium text-kumo-success">
+                {successMsg}
+              </p>
+            )}
+          </>
+        )}
+
+        {errorMsg && <Banner variant="error" description={errorMsg} />}
       </div>
-    </div>
+    </AdminDialog>
   );
 }

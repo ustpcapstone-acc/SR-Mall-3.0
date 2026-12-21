@@ -5,7 +5,7 @@ import { invalidateSharedRequest, sharedRequest } from "@/lib/shared-request";
 
 /*
  * The tenant's spaces and the one being worked on, shared by the sidebar and
- * the Find order button so opening a page asks once instead of twice (Next.js
+ * the top bar so opening a page asks once instead of twice (Next.js
  * sends a page's server calls one at a time). Kept briefly: the sidebar still
  * checks again on its own schedule to notice a switch made in another tab.
  */

@@ -597,9 +597,27 @@ model SpaceReservation {
   decidedById  String?
   decidedAt    DateTime?
   createdAt    DateTime  @default(now())
+  visit        OfficeVisit?
 
   @@index([unitId, status])
   @@index([userId])
+}
+
+/// Bookings > Office visits: what the customer of an approved reservation handed
+/// in at the mall office. Read with SQL in apps/web/src/lib/office-visit-server.ts.
+model OfficeVisit {
+  reservationId String           @id
+  reservation   SpaceReservation @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+  /// [{ id, title, received }]
+  checklist     Json             @default("[]")
+  note          String?
+  visitedAt     DateTime?
+  /// Everything was handed in: the unit is not released automatically.
+  completedAt   DateTime?
+  /// When "complete" was taken back: the time limit counts from here.
+  restartAt     DateTime?
+  recordedById  String?
+  updatedAt     DateTime         @default(now()) @updatedAt
 }
 
 /// A space a tenant rents. endDate = rent paid through = next renewal due date.

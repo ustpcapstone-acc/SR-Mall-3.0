@@ -62,9 +62,9 @@ export default function OrdersPage() {
   return (
     <AdminPage title="Orders" description="Reservations and payments from shoppers. Check each receipt, then approve it.">
       <Input
-        aria-label="Search all orders"
+        label="Find order"
         type="search"
-        placeholder="Search name, order number, product or reference"
+        placeholder="Name, order number, product or reference"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         className="w-full sm:w-96"

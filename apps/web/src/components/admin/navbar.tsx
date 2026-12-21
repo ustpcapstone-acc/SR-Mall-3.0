@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useAuth } from "@/app/providers";
 import { useRouter } from "next/navigation";
 import { DashboardThemeToggle } from "../theme-toggle";
-import { AdvanceSimulatorButton } from "./advance-simulator";
 import { SystemTimeButton } from "@/components/system-clock";
 import NotificationDropdown from "../notification-dropdown";
 import { ChevronDown, LogOut, Menu, Search, User } from "lucide-react";
@@ -54,7 +53,6 @@ export const AdminNavbar = ({ onMenuClick }: { onMenuClick?: () => void }) => {
 
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-4">
           <SystemTimeButton />
-          <AdvanceSimulatorButton />
           <DashboardThemeToggle />
           <NotificationDropdown />
 

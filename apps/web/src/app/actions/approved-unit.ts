@@ -7,13 +7,15 @@ import { getPublicViewConfigAction } from "@/app/actions/cms";
 import { contactDetails, textLines, type AboutConfig } from "@/lib/about";
 import { isMissingTable } from "@/lib/account-roles-server";
 import { requireStaffAny } from "@/lib/action-guard";
-import { MAX_APPROVED_DAYS, MAX_BRING, cleanBringItem, type BringItem } from "@/lib/approved-unit";
+import { MAX_APPROVED_DAYS, MAX_BRING, cleanBringItem, type BringItem, type VisitItem } from "@/lib/approved-unit";
 import { approvedUnitOf } from "@/lib/approved-unit-server";
 import { bringList, getApprovedUnitSettings, heldUntil, saveBring, saveDays } from "@/lib/approved-unit-settings-server";
 import { auditChanges } from "@/lib/audit";
 import { recordAudit } from "@/lib/audit-server";
 import { AccessDenied, currentAccount } from "@/lib/auth-server";
 import { systemNow } from "@/lib/clock";
+import { daysUntil } from "@/lib/leasing";
+import { getVisits, visitChecklist } from "@/lib/office-visit-server";
 
 export type ApprovedUnit = {
   unitId: string;
@@ -21,10 +23,14 @@ export type ApprovedUnit = {
   applied: boolean;
   /** The last day to apply or visit, or null when there's no time limit. */
   until: string | null;
+  /** Days until that last day, by System time. 0: it is today, below 0: it passed. */
+  daysLeft: number | null;
   /** Admin > Documents: what to bring to the mall office. */
   documents: BringItem[];
   /** The business permit sent with the reservation. */
   permitOnFile: boolean;
+  /** What the office recorded when they came by. */
+  visit: { visitedAt: string; complete: boolean; items: VisitItem[]; note: string | null } | null;
   office: { address: string; phone: string; email: string; hours: string[] };
 };
 
@@ -36,21 +42,36 @@ export async function getApprovedUnitAction(): Promise<ApprovedUnit | null> {
     const unitId = await approvedUnitOf(account.id);
     if (!unitId) return null;
     const settings = await getApprovedUnitSettings();
-    const [tenant, documents, until, permits, config] = await Promise.all([
+    const [tenant, documents, until, permits, config, approval] = await Promise.all([
       prisma.tenant.findUnique({ where: { userId: account.id }, select: { status: true } }),
       bringList(settings),
       heldUntil(account.id, settings),
       prisma.spaceReservation.count({ where: { unitId, userId: account.id, permitUrl: { not: null } } }),
       getPublicViewConfigAction(),
+      prisma.spaceReservation.findFirst({
+        where: { unitId, userId: account.id, status: "APPROVED" },
+        orderBy: [{ decidedAt: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }],
+        select: { id: true },
+      }),
     ]);
+    const visit = approval && (await getVisits([approval.id])).get(approval.id);
     const about = (config ?? {}) as AboutConfig;
     const { address, phone, email } = contactDetails(about);
     return {
       unitId,
       applied: tenant?.status === "PENDING",
       until: until?.toISOString() ?? null,
+      daysLeft: until && daysUntil(until, systemNow()),
       documents,
       permitOnFile: permits > 0,
+      visit: visit?.visitedAt
+        ? {
+            visitedAt: visit.visitedAt.toISOString(),
+            complete: !!visit.completedAt,
+            items: visitChecklist(documents, visit),
+            note: visit.note,
+          }
+        : null,
       office: { address, phone, email, hours: textLines(about.footerOpeningHours) },
     };
   } catch (error) {

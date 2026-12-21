@@ -18,6 +18,9 @@ import { cancelInvitations, findAccountByEmail, releaseEndedStaff } from "@/lib/
 import { DigitalStorefront } from "@/types/storefront";
 import { revalidatePath } from "next/cache";
 import { occupySlot } from "./space-slot";
+import { after } from "next/server";
+import { notify } from "@/lib/notify";
+import { sameShopName } from "@/lib/shop-name";
 import { recordTenantExit } from "@/lib/tenant-history";
 import { listFloors } from "@/lib/floors-server";
 import { PAGE_SIZE, clampPage, likeText } from "@/lib/paging";
@@ -670,6 +673,8 @@ export async function registerTenantAction(data: {
   category: string;
   unitId: string;
   rentCost: number;
+  /** Give the customer account that becomes the tenant this password too. */
+  replacePassword?: boolean;
 }) {
   try {
     const staff = await requireStaffAny("tenant_monitoring");
@@ -690,11 +695,12 @@ export async function registerTenantAction(data: {
       return { success: false, error: `Unit ${approvedUnit} is already approved for this customer. Choose Unit ${approvedUnit}, or free it in Floor Spaces and Map first.` };
     }
 
-    // 2. A new account needs a temporary password; an existing one keeps its own.
-    if (!found && String(data.password || "").length < 6) {
+    // 2. A new account needs a temporary password; an existing one keeps its own unless staff replace it.
+    const setsPassword = !found || data.replacePassword === true;
+    if (setsPassword && String(data.password || "").length < 6) {
       return { success: false, error: "Use a temporary password of at least 6 characters." };
     }
-    const hashedPassword = found ? null : await bcrypt.hash(data.password, 10);
+    const hashedPassword = setsPassword ? await bcrypt.hash(String(data.password), 10) : null;
     const store = {
       shopName: data.shopName,
       unitId: data.unitId,
@@ -708,7 +714,7 @@ export async function registerTenantAction(data: {
       if (found) {
         const changed = await tx.user.updateMany({
           where: { id: found.id, role: { in: CUSTOMER_ROLES }, isBlacklisted: false },
-          data: { role: "TENANT" },
+          data: { role: "TENANT", ...(hashedPassword ? { password: hashedPassword } : {}) },
         });
         if (!changed.count) throw new Error("This account changed just now. Check the email again.");
         // A refused or past store record is reused, with its history.
@@ -718,7 +724,7 @@ export async function registerTenantAction(data: {
         });
         const tenant = reused.count
           ? await tx.tenant.findUnique({ where: { userId: found.id } })
-          : await tx.tenant.create({ data: { userId: found.id, ...store, galleryUrls: [], products: [] } });
+          : await tx.tenant.create({ data: { userId: found.id, ...store, galleryUrls: [], products: [], createdAt: systemNow() } });
         // The lease still starts with the first payment, on Rent Requests.
         await requestApprovedUnit(tx, tenant.id, found.id);
         return { user: { id: found.id }, tenant };
@@ -727,7 +733,7 @@ export async function registerTenantAction(data: {
         data: { email, password: hashedPassword, name: data.shopName, role: "TENANT" },
       });
       const newTenant = await tx.tenant.create({
-        data: { userId: newUser.id, ...store, galleryUrls: [], products: [] },
+        data: { userId: newUser.id, ...store, galleryUrls: [], products: [], createdAt: systemNow() },
       });
       return { user: newUser, tenant: newTenant };
     });
@@ -746,7 +752,7 @@ export async function registerTenantAction(data: {
       action: "CREATED",
       targetId: result.tenant.id,
       summary: found
-        ? `Made the customer account ${email} the tenant ${data.shopName}`
+        ? `Made the customer account ${email} the tenant ${data.shopName}${setsPassword ? " and gave it a new password" : ""}`
         : `Added the tenant ${data.shopName} (${email})`,
       changes: auditFacts("after", [
         ["Unit", data.unitId],
@@ -760,7 +766,7 @@ export async function registerTenantAction(data: {
         userId: result.user.id,
         tenantId: result.tenant.id,
         shopName: result.tenant.shopName,
-        reusedAccount: !!found,
+        passwordSet: setsPassword,
       },
     };
   } catch (error: any) {
@@ -923,7 +929,8 @@ export async function rejectTenantApplicationAction(tenantId: string, reason: st
     await prisma.$transaction(async (tx) => {
       const decided = await tx.tenant.updateMany({
         where: { id: tenant.id, status: "PENDING" },
-        data: { status: "REJECTED", isOpen: false },
+        // The days to use an approved unit start again from here.
+        data: { status: "REJECTED", isOpen: false, updatedAt: systemNow() },
       });
       if (!decided.count) throw new Error("This application was already decided.");
       await tx.user.updateMany({ where: { id: tenant.userId, role: "TENANT" }, data: { role: "CUSTOMER" } });
@@ -967,28 +974,42 @@ export async function rejectTenantApplicationAction(tenantId: string, reason: st
   }
 }
 
-export async function deleteTenantAction(tenantId: string, _adminUserId?: string) {
+/**
+ * Deletes a shop for good. A current shop also needs `typedName`, its own name
+ * typed by staff, because its leases end with it.
+ */
+export async function deleteTenantAction(tenantId: string, typedName?: string) {
   try {
     const actorId = (await requireStaffAny("tenant_monitoring")).id;
     // First get the tenant to find the associated user
     const tenant = await prisma.tenant.findUnique({
       where: { id: tenantId },
-      include: { user: { select: safeUserSelect } },
+      include: {
+        user: { select: safeUserSelect },
+        leases: { where: { status: "ACTIVE" }, select: { unitId: true, startDate: true }, orderBy: { startDate: "asc" } },
+      },
     });
 
     if (!tenant) {
       return { success: false, error: "Tenant not found" };
     }
-    // A current shop is never deleted: its lease ends first, which saves its history.
-    if (!["PAST", "REJECTED"].includes(tenant.status)) {
-      return { success: false, error: "This shop is not in Tenant History. End its lease first." };
+    if (tenant.status === "PENDING") {
+      return { success: false, error: "This application is still waiting. Reject it first." };
+    }
+    const current = !["PAST", "REJECTED"].includes(tenant.status);
+    if (current) {
+      await requireStaffAny("leasing");
+      if (!sameShopName(typedName, tenant.shopName)) {
+        return { success: false, error: "The shop name doesn't match. Type it again." };
+      }
     }
 
     // The shop's unit, and any the owner holds: an approved reservation is kept
     // under their account, before the shop has a unit of its own.
     const theirUnits = {
       OR: [
-        { unit_id: tenant.unitId },
+        // Never a unit that someone else has now.
+        { unit_id: { in: [tenant.unitId, ...tenant.leases.map((l) => l.unitId)] }, tenant_id: null },
         { status: "OCCUPIED", tenant_id: { in: [tenantId, tenant.userId].filter(Boolean) as string[] } },
       ],
     };
@@ -1007,6 +1028,9 @@ export async function deleteTenantAction(tenantId: string, _adminUserId?: string
         ["Bills deleted with it", bills],
       ]),
     });
+
+    // The summary in Tenant History stays after the shop is gone.
+    if (current) await recordTenantExit(tenantId, "REMOVED", { endedById: actorId, lease: tenant.leases[0] });
 
     // Use a transaction to ensure both operations complete atomically
     await prisma.$transaction(async (tx: any) => {
@@ -1028,6 +1052,17 @@ export async function deleteTenantAction(tenantId: string, _adminUserId?: string
     if (tenant.userId) forgetAccount(tenant.userId);
     // Staff of this store who use their own account become customers again.
     (await releaseEndedStaff()).forEach(forgetAccount);
+    if (current && tenant.userId) {
+      const recipients = [tenant.userId];
+      after(() =>
+        notify("EXPIRING_CONTRACTS", {
+          recipients,
+          title: "Your shop was removed",
+          message: `The management office removed ${tenant.shopName || "your shop"} from SR Mall. You can still use your account as a customer. Contact the office if this is a mistake.`,
+          link: "/account",
+        }),
+      );
+    }
 
     revalidatePath("/admindashboard/tenant-monitoring");
     revalidatePath("/admindashboard/space-manager");

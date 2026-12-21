@@ -73,6 +73,8 @@ export default function RentASpacePage() {
   }
 
   const active = data.leases.filter((l) => l.status === "ACTIVE");
+  const held = data.requests.find((r) => r.status === "PENDING" && r.held);
+  const waiting = data.requests.some((r) => r.status === "PENDING");
   const ended = data.leases.filter((l) => l.status !== "ACTIVE");
   const spaces = data.spaces.filter((s) => floor === "all" || s.floor === floor);
   const pages = Math.max(1, Math.ceil(data.invoices.length / INVOICES_PER_PAGE));
@@ -119,7 +121,11 @@ export default function RentASpacePage() {
         <h2 className="text-lg font-semibold text-kumo-default">Your spaces</h2>
         {active.length === 0 ? (
           <p className="rounded-xl border border-kumo-line bg-kumo-base p-6 text-sm text-kumo-subtle">
-            {data.verified
+            {held
+              ? `Unit ${held.unitId} is held for you. Pay the first rent at the mall office to start your lease. You don't need to request another space.`
+              : waiting
+              ? "Your request is waiting. Pay the first rent at the mall office, and your space will show here."
+              : data.verified
               ? "You don't rent a space yet. Choose one below and send a request."
               : "You don't rent a space yet. See what is available below."}
           </p>

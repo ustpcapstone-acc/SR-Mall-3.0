@@ -1,6 +1,6 @@
 "use server";
 
-import { systemTime } from "@/lib/clock";
+import { systemNow, systemTime } from "@/lib/clock";
 import { syncClock } from "@/lib/clock-server";
 import { auditChanges, auditFacts } from "@/lib/audit";
 import { auditEntry, audited, systemEntry } from "@/lib/audit-server";
@@ -33,6 +33,7 @@ export async function submitInquiryAction(data: {
         imageUrl: data.imageUrl,
         storageKey: data.storageKey,
         status: "PENDING",
+        createdAt: systemNow(), // The 72 hours to review count from here.
       },
     });
 

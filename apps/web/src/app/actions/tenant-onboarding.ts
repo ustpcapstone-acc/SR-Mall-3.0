@@ -9,6 +9,7 @@
  * Renting a space is a separate request the admin approves.
  */
 import { prisma } from "@srmall/database";
+import { systemNow } from "@/lib/clock";
 import bcrypt from "bcryptjs";
 import { after } from "next/server";
 import { currentAccount, startSession } from "@/lib/auth-server";
@@ -187,7 +188,7 @@ export async function registerTenantAction(input: TenantApplication, acceptedTer
             where: { userId: customer.id, status: { in: REAPPLY_STATUSES } },
             data: store,
           });
-          if (!reused.count) await tx.tenant.create({ data: { userId: customer.id, ...store } });
+          if (!reused.count) await tx.tenant.create({ data: { userId: customer.id, ...store, createdAt: systemNow() } });
           // An approved reservation comes along: that unit becomes the shop's.
           const mine = await tx.tenant.findUniqueOrThrow({ where: { userId: customer.id }, select: { id: true } });
           approvedUnit = await requestApprovedUnit(tx, mine.id, customer.id);
@@ -205,7 +206,7 @@ export async function registerTenantAction(input: TenantApplication, acceptedTer
             },
             select: { id: true, name: true, email: true, role: true },
           });
-          await tx.tenant.create({ data: { userId: created.id, ...store } });
+          await tx.tenant.create({ data: { userId: created.id, ...store, createdAt: systemNow() } });
           await tx.termsAcceptance.create({ data: { ...agreement, userId: created.id } });
           return created;
         });
