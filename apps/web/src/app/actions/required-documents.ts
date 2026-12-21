@@ -12,6 +12,8 @@ import { revalidatePath } from "next/cache";
 import { Prisma, prisma } from "@srmall/database";
 import { AccessDenied } from "@/lib/auth-server";
 import { requireStaffAny } from "@/lib/action-guard";
+import { isMissingTable } from "@/lib/account-roles-server";
+import { addDeletedExample, clearDeletedExample, getDeletedExamples } from "@/lib/approved-unit-settings-server";
 import { requireTenantOwner } from "@/lib/workspace-server";
 import { notify } from "@/lib/notify";
 import { recordAudit } from "@/lib/audit-server";
@@ -22,6 +24,7 @@ import { systemNow } from "@/lib/clock";
 import { RETURN_REASON_MAX, TENANT_DOC_FOLDER, documentCheck, type TenantDocument } from "@/lib/tenant-onboarding";
 import {
   DESCRIPTION_MAX,
+  RECOMMENDED_DOCUMENTS,
   REQUIREMENTS_MAX,
   TITLE_MAX,
   storedDocument,
@@ -34,7 +37,7 @@ const fail = (error: string): Fail => ({ success: false, error });
 const errorOf = (e: unknown, fallback: string): Fail => {
   if (e instanceof AccessDenied) return fail(e.message);
   console.error("[REQUIRED_DOCUMENTS]", e);
-  return fail(fallback);
+  return fail(isMissingTable(e) ? "This can't be saved yet: the database update for it is not done." : fallback);
 };
 
 const TENANT_PAGE = "/tenantdashboard/documents";
@@ -194,6 +197,49 @@ export async function deleteRequiredDocumentAction(id: string) {
     return { success: true as const };
   } catch (e) {
     return errorOf(e, "Couldn't delete the document. Please try again.");
+  }
+}
+
+/** Examples on the Documents page the office deleted, by title. */
+export async function getDeletedExamplesAction() {
+  try {
+    await staffOnly();
+    return { success: true as const, data: await getDeletedExamples() };
+  } catch (e) {
+    return errorOf(e, "Couldn't load the examples.");
+  }
+}
+
+/** Takes an example off the Documents page. Required documents are not touched. */
+export async function deleteExampleAction(title: string) {
+  try {
+    const staff = await staffOnly();
+    if (!RECOMMENDED_DOCUMENTS.some((r) => r.title === title)) return fail("This example doesn't exist.");
+    await addDeletedExample(title);
+    await recordAudit(staff.id, { area: "TENANTS", action: "DELETED", summary: `Deleted ${title} from the recommended documents` });
+    revalidatePath(ADMIN_PAGE);
+    return { success: true as const };
+  } catch (e) {
+    return errorOf(e, "Couldn't delete the example. Please try again.");
+  }
+}
+
+/** Brings back one deleted example, or all of them. */
+export async function restoreExamplesAction(title?: string) {
+  try {
+    const staff = await staffOnly();
+    const one = title === undefined ? null : String(title);
+    if (one !== null && !RECOMMENDED_DOCUMENTS.some((r) => r.title === one)) return fail("This example doesn't exist.");
+    await clearDeletedExample(one);
+    await recordAudit(staff.id, {
+      area: "TENANTS",
+      action: "CHANGED",
+      summary: one ? `Brought back ${one} to the recommended documents` : "Brought back every recommended document",
+    });
+    revalidatePath(ADMIN_PAGE);
+    return { success: true as const };
+  } catch (e) {
+    return errorOf(e, "Couldn't bring it back. Please try again.");
   }
 }
 

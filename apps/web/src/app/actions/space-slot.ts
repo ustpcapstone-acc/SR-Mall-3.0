@@ -7,6 +7,8 @@ import { requireSelf, requireStaffAny } from "@/lib/action-guard";
 import { prisma } from "@srmall/database";
 import { revalidatePath } from "next/cache";
 import { notify } from "@/lib/notify";
+import { heldUntil, releaseUnusedApprovedUnits } from "@/lib/approved-unit-settings-server";
+import { formatPHDate } from "@/lib/ph-date";
 import { TERMS_ERROR } from "@/lib/terms";
 import { acceptanceData } from "@/lib/terms-server";
 import { MAX_UNIT_RENT, NO_HOLD, twinMessage, unitKey, unitLock } from "@/lib/unit-rules";
@@ -538,12 +540,14 @@ export async function approveReservationAction(unit_id: string, comment?: string
 
     // 3. Notify User
     if (slot?.tenant_id) {
+      const until = await heldUntil(slot.tenant_id).catch(() => null);
+      const limit = until ? ` Do this by ${formatPHDate(until)}, or the unit becomes available to others.` : "";
       await notify("RESERVATION_UPDATE", {
         recipients: [slot.tenant_id],
         title: `Reservation approved ✅ · Unit ${unit_id}`,
         message: note
-          ? `Unit ${unit_id} is held for you. Become a tenant online, or bring your documents to the mall office, to open your shop there. Admin note: ${note}`
-          : `Unit ${unit_id} is held for you. Become a tenant online, or bring your documents to the mall office, to open your shop there.`,
+          ? `Unit ${unit_id} is held for you. Become a tenant online, or bring your documents to the mall office, to open your shop there.${limit} Admin note: ${note}`
+          : `Unit ${unit_id} is held for you. Become a tenant online, or bring your documents to the mall office, to open your shop there.${limit}`,
         link: "/account",
         email: false,
       });
@@ -559,8 +563,8 @@ export async function approveReservationAction(unit_id: string, comment?: string
           await sendMallEmail(user.email, `Your reservation for Unit ${unit_id} was approved`, {
             eyebrow: "Space reservation",
             title: "Your reservation was approved",
-            message: `Hello ${user.name || "there"}, the unit is held for you. To open your shop there, make your account a tenant account: apply online, or bring your documents to the mall office. Open your account to choose and to see what to bring.`,
-            details: [["Unit", unit_id]],
+            message: `Hello ${user.name || "there"}, the unit is held for you. To open your shop there, make your account a tenant account: apply online, or bring your documents to the mall office. Open your account to choose and to see what to bring.${limit}`,
+            details: [["Unit", unit_id], ["Held until", until && formatPHDate(until)]],
             note: { label: "Note from the mall office", text: note },
             link: "/account",
             ctaLabel: "See my next step",
@@ -713,6 +717,7 @@ export async function processExpiredReservationsAction() {
   try {
     // Also run from public pages and the scheduler: use the current system clock.
     await syncClock();
+    await releaseUnusedApprovedUnits().catch((e) => console.error("[approved units] release failed:", e));
     const reservedSlots = await prisma.areaSlot.findMany({
       where: { status: "RESERVED" },
     });

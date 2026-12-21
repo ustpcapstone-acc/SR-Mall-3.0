@@ -1,38 +1,33 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Dialog } from "@cloudflare/kumo";
 import { getApprovedUnitAction, type ApprovedUnit } from "@/app/actions/approved-unit";
 import { useAuth } from "@/app/providers";
 import { DialogHeader } from "@/components/leasing/shared";
 import { ReservationStepper } from "@/components/reservation-stepper";
+import { isPermit } from "@/lib/approved-unit";
+import { formatPHDate } from "@/lib/ph-date";
+import { requirementLines } from "@/lib/required-documents";
+import { useAutoRefresh } from "@/lib/use-auto-refresh";
 
 /** The signed-in customer's approved unit, or null (also while loading). */
 export function useApprovedUnit() {
   const { user, authReady } = useAuth();
   const id = authReady ? user?.id : undefined;
   const [found, setFound] = useState<{ user: string; unit: ApprovedUnit | null } | null>(null);
-  useEffect(() => {
+  const load = useCallback(async () => {
     if (!id) return;
-    let alive = true;
-    const load = () => {
-      if (document.hidden) return;
-      getApprovedUnitAction().then(
-        (unit) => {
-          if (alive) setFound({ user: id, unit });
-        },
-        () => {},
-      );
-    };
-    load();
-    // The office may approve while this page is in the background.
-    document.addEventListener("visibilitychange", load);
-    return () => {
-      alive = false;
-      document.removeEventListener("visibilitychange", load);
-    };
+    const unit = await getApprovedUnitAction();
+    setFound({ user: id, unit });
   }, [id]);
+  useEffect(() => {
+    // A failed read is tried again by the refresh below.
+    void Promise.resolve().then(load).catch(() => {});
+  }, [load]);
+  // The office may approve, or change the list, while this page is open.
+  useAutoRefresh(load, !!id);
   return found && found.user === id ? found.unit : null;
 }
 
@@ -57,6 +52,11 @@ export function ApprovedUnitPanel({ className = "" }: { className?: string }) {
             ? `Your tenant application was sent. Unit ${unit.unitId} stays held for you and becomes your shop's unit once the mall office verifies your account.`
             : "The unit is held for you. To open your shop there, make this account a tenant account. Choose one way."}
         </p>
+        {!unit.applied && unit.until && (
+          <p className="mt-2 text-sm font-medium text-kumo-default">
+            Do this by {formatPHDate(unit.until)}. After that, Unit {unit.unitId} becomes available to others.
+          </p>
+        )}
       </div>
       <ReservationStepper current={4} />
       {!unit.applied && (
@@ -94,7 +94,6 @@ export function ApprovedUnitPanel({ className = "" }: { className?: string }) {
 
 function OfficeVisit({ unit }: { unit: ApprovedUnit }) {
   const { address, phone, email, hours } = unit.office;
-  const permitListed = unit.documents.some((d) => /permit/i.test(d.title));
   const details = [
     { label: "Address", value: address },
     { label: "Mall hours", value: hours.join("\n") },
@@ -113,25 +112,18 @@ function OfficeVisit({ unit }: { unit: ApprovedUnit }) {
             <li key={d.id} className="px-4 py-3">
               <p className="text-sm font-medium text-kumo-default">{d.title}</p>
               {d.description && <p className="text-sm text-kumo-subtle">{d.description}</p>}
-              {d.lines.length > 0 && (
+              {d.requirements && (
                 <ul className="mt-1 list-disc space-y-0.5 pl-5 text-sm text-kumo-subtle">
-                  {d.lines.map((line) => (
-                    <li key={line}>{line}</li>
+                  {requirementLines(d.requirements).map((line, i) => (
+                    <li key={i}>{line}</li>
                   ))}
                 </ul>
               )}
+              {unit.permitOnFile && isPermit(d.title) && (
+                <p className="mt-1 text-sm text-kumo-subtle">The office has the copy you sent with your reservation. Bring the original too.</p>
+              )}
             </li>
           ))}
-          {!permitListed && (
-            <li className="px-4 py-3">
-              <p className="text-sm font-medium text-kumo-default">Business permit</p>
-              <p className="text-sm text-kumo-subtle">
-                {unit.permitOnFile
-                  ? "The office has the copy you sent with your reservation. Bring the original too."
-                  : "Your current business permit."}
-              </p>
-            </li>
-          )}
           <li className="px-4 py-3">
             <p className="text-sm font-medium text-kumo-default">The email of this account</p>
             <p className="text-sm text-kumo-subtle">

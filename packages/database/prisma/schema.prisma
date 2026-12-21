@@ -1007,6 +1007,21 @@ model RequiredDocument {
   tenants      RequiredDocumentTenant[]
 }
 
+/// Approved reservations (Admin > Documents). One row, read with SQL in
+/// apps/web/src/lib/approved-unit-settings-server.ts.
+model ApprovedUnitSettings {
+  id        String    @id @default("singleton")
+  /// Days to become a tenant. Empty: no time limit.
+  days      Int?
+  /// When the limit was turned on or made shorter.
+  daysSince DateTime?
+  /// What to bring to the mall office. Empty: follows RequiredDocument.
+  bring     Json?
+  /// Titles of recommended documents the office deleted from the examples.
+  deletedExamples Json?
+  updatedAt DateTime  @default(now()) @updatedAt
+}
+
 /// One tenant asked for one document, with the file they sent.
 model RequiredDocumentTenant {
   id             String           @id @default(uuid())

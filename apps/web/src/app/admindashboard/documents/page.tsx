@@ -11,12 +11,13 @@ import {
 } from "@/app/actions/required-documents";
 import { AdminDialog, AdminPage, EmptyNote, Pager, Panel, SearchField } from "@/components/admin/page-kit";
 import { DocumentDetails } from "@/components/admin/document-details";
+import { OfficeVisitSettings } from "@/components/admin/office-visit";
+import { RecommendedDocuments } from "@/components/admin/recommended-documents";
 import { DocumentForm, type DocumentDraft } from "@/components/admin/document-form";
 import { PAGE_SIZE } from "@/lib/paging";
-import { RECOMMENDED_DOCUMENTS } from "@/lib/required-documents";
 import { useAutoRefresh } from "@/lib/use-auto-refresh";
 
-/** The documents incoming tenants must submit: add, edit and delete. Their files are checked in Tenant Monitoring. */
+/** The documents incoming tenants must submit, and what customers bring to the office: add, edit and delete. Their files are checked in Tenant Monitoring. */
 export default function AdminDocumentsPage() {
   const [data, setData] = useState<AdminRequiredDocument[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -157,31 +158,13 @@ export default function AdminDocumentsPage() {
         {data && shown.length > PAGE_SIZE && <Pager page={current} total={shown.length} onChange={setPage} />}
       </Panel>
 
-      <Panel title="Recommended documents" description="Only examples. Tenants don't see these. Add one, then change the text to fit the mall.">
-        <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {RECOMMENDED_DOCUMENTS.map((r) => (
-            <li key={r.title} className="flex flex-col justify-between gap-3 rounded-lg border border-kumo-line p-4">
-              <div>
-                <p className="text-sm font-medium text-kumo-default">{r.title}</p>
-                <p className="mt-0.5 text-sm text-kumo-subtle">{r.description}</p>
-              </div>
-              <div className="flex items-center gap-3">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  icon={<Plus />}
-                  disabled={!data}
-                  aria-label={`Add ${r.title}`}
-                  onClick={() => setDraft({ ...blank, title: r.title, description: r.description, requirements: r.requirements.join("\n") })}
-                >
-                  Add
-                </Button>
-                {added.has(r.title.toLowerCase()) && <span className="text-sm text-kumo-success">Already added</span>}
-              </div>
-            </li>
-          ))}
-        </ul>
-      </Panel>
+      <OfficeVisitSettings version={data} />
+
+      <RecommendedDocuments
+        added={added}
+        disabled={!data}
+        onAdd={(r) => setDraft({ ...blank, title: r.title, description: r.description, requirements: r.requirements.join("\n") })}
+      />
 
       {draft && data && (
         <DocumentForm

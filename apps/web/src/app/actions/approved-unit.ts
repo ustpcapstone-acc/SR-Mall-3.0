@@ -1,18 +1,28 @@
 "use server";
 
+import { randomUUID } from "crypto";
+import { revalidatePath } from "next/cache";
 import { prisma } from "@srmall/database";
 import { getPublicViewConfigAction } from "@/app/actions/cms";
 import { contactDetails, textLines, type AboutConfig } from "@/lib/about";
+import { isMissingTable } from "@/lib/account-roles-server";
+import { requireStaffAny } from "@/lib/action-guard";
+import { MAX_APPROVED_DAYS, MAX_BRING, cleanBringItem, type BringItem } from "@/lib/approved-unit";
 import { approvedUnitOf } from "@/lib/approved-unit-server";
-import { currentAccount } from "@/lib/auth-server";
-import { requirementLines } from "@/lib/required-documents";
+import { bringList, getApprovedUnitSettings, heldUntil, saveBring, saveDays } from "@/lib/approved-unit-settings-server";
+import { auditChanges } from "@/lib/audit";
+import { recordAudit } from "@/lib/audit-server";
+import { AccessDenied, currentAccount } from "@/lib/auth-server";
+import { systemNow } from "@/lib/clock";
 
 export type ApprovedUnit = {
   unitId: string;
   /** Their tenant application is already with the office. */
   applied: boolean;
-  /** Admin > Documents: what the office asks from new tenants. */
-  documents: { id: string; title: string; description: string | null; lines: string[] }[];
+  /** The last day to apply or visit, or null when there's no time limit. */
+  until: string | null;
+  /** Admin > Documents: what to bring to the mall office. */
+  documents: BringItem[];
   /** The business permit sent with the reservation. */
   permitOnFile: boolean;
   office: { address: string; phone: string; email: string; hours: string[] };
@@ -25,12 +35,11 @@ export async function getApprovedUnitAction(): Promise<ApprovedUnit | null> {
     if (account?.type !== "CUSTOMER") return null;
     const unitId = await approvedUnitOf(account.id);
     if (!unitId) return null;
-    const [tenant, documents, permits, config] = await Promise.all([
+    const settings = await getApprovedUnitSettings();
+    const [tenant, documents, until, permits, config] = await Promise.all([
       prisma.tenant.findUnique({ where: { userId: account.id }, select: { status: true } }),
-      prisma.requiredDocument.findMany({
-        orderBy: { createdAt: "asc" },
-        select: { id: true, title: true, description: true, requirements: true },
-      }),
+      bringList(settings),
+      heldUntil(account.id, settings),
       prisma.spaceReservation.count({ where: { unitId, userId: account.id, permitUrl: { not: null } } }),
       getPublicViewConfigAction(),
     ]);
@@ -39,17 +48,140 @@ export async function getApprovedUnitAction(): Promise<ApprovedUnit | null> {
     return {
       unitId,
       applied: tenant?.status === "PENDING",
-      documents: documents.map((d) => ({
-        id: d.id,
-        title: d.title,
-        description: d.description,
-        lines: requirementLines(d.requirements ?? ""),
-      })),
+      until: until?.toISOString() ?? null,
+      documents,
       permitOnFile: permits > 0,
       office: { address, phone, email, hours: textLines(about.footerOpeningHours) },
     };
   } catch (error) {
     console.error("[APPROVED_UNIT]", error);
     return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Mall office: Admin > Documents
+// ---------------------------------------------------------------------------
+
+type Fail = { success: false; error: string };
+const fail = (error: string): Fail => ({ success: false, error });
+const errorOf = (e: unknown, fallback: string): Fail => {
+  if (e instanceof AccessDenied) return fail(e.message);
+  console.error("[OFFICE_VISIT]", e);
+  return fail(isMissingTable(e) ? "This can't be saved yet: the database update for it is not done." : fallback);
+};
+const staffOnly = () => requireStaffAny("tenant_monitoring");
+const PAGE = "/admindashboard/documents";
+
+export type OfficeVisit = {
+  items: BringItem[];
+  /** The office changed the list, so it no longer follows the required documents. */
+  own: boolean;
+  days: number | null;
+};
+
+export async function getOfficeVisitAction(): Promise<{ success: true; data: OfficeVisit } | Fail> {
+  try {
+    await staffOnly();
+    const settings = await getApprovedUnitSettings();
+    return { success: true, data: { items: await bringList(settings), own: !!settings.bring, days: settings.days } };
+  } catch (e) {
+    return errorOf(e, "Couldn't load what customers bring to the office.");
+  }
+}
+
+/** Adds something to bring, or changes it. The first change makes the list the office's own. */
+export async function saveBringItemAction(input: Partial<BringItem>) {
+  try {
+    const staff = await staffOnly();
+    const clean = cleanBringItem(input);
+    if (typeof clean === "string") return fail(clean);
+    const items = await bringList(await getApprovedUnitSettings());
+    const old = input.id ? items.find((i) => i.id === input.id) : null;
+    if (input.id && !old) return fail("This was already removed.");
+    if (!old && items.length >= MAX_BRING) return fail(`The list can have ${MAX_BRING} at most.`);
+    if (items.some((i) => i !== old && i.title.toLowerCase() === clean.title.toLowerCase())) {
+      return fail(`${clean.title} is already on the list.`);
+    }
+    await saveBring(old ? items.map((i) => (i === old ? { id: old.id, ...clean } : i)) : [...items, { id: randomUUID(), ...clean }]);
+    await recordAudit(staff.id, {
+      area: "TENANTS",
+      action: old ? "CHANGED" : "CREATED",
+      summary: `${old ? "Changed" : "Added"} ${clean.title} on the list of what to bring to the mall office`,
+      ...(old && {
+        changes: auditChanges([
+          ["Title", old.title, clean.title],
+          ["Description", old.description, clean.description],
+          ["Requirements", old.requirements, clean.requirements],
+        ]),
+      }),
+    });
+    revalidatePath(PAGE);
+    return { success: true as const };
+  } catch (e) {
+    return errorOf(e, "Couldn't save it. Please try again.");
+  }
+}
+
+export async function removeBringItemAction(id: string) {
+  try {
+    const staff = await staffOnly();
+    const items = await bringList(await getApprovedUnitSettings());
+    const gone = items.find((i) => i.id === id);
+    if (!gone) return fail("This was already removed.");
+    await saveBring(items.filter((i) => i !== gone));
+    await recordAudit(staff.id, {
+      area: "TENANTS",
+      action: "DELETED",
+      summary: `Removed ${gone.title} from the list of what to bring to the mall office`,
+    });
+    revalidatePath(PAGE);
+    return { success: true as const };
+  } catch (e) {
+    return errorOf(e, "Couldn't remove it. Please try again.");
+  }
+}
+
+/** Drops the office's own list and follows the required documents again. */
+export async function followRequiredDocumentsAction() {
+  try {
+    const staff = await staffOnly();
+    await saveBring(null);
+    await recordAudit(staff.id, {
+      area: "TENANTS",
+      action: "CHANGED",
+      summary: "Made the list of what to bring to the mall office follow the required documents",
+    });
+    revalidatePath(PAGE);
+    return { success: true as const };
+  } catch (e) {
+    return errorOf(e, "Couldn't change the list. Please try again.");
+  }
+}
+
+/** How many days a customer has to use an approved unit. Null: no time limit. */
+export async function saveApprovedDaysAction(input: number | null) {
+  try {
+    const staff = await staffOnly();
+    const days = input === null ? null : Number(input);
+    if (days !== null && (!Number.isInteger(days) || days < 1 || days > MAX_APPROVED_DAYS)) {
+      return fail(`Enter 1 to ${MAX_APPROVED_DAYS} days, or leave it empty for no time limit.`);
+    }
+    const before = await getApprovedUnitSettings();
+    if (before.days === days) return { success: true as const };
+    // Turned on or made shorter: units already approved get the full days from today.
+    const restart = days !== null && (before.days === null || days < before.days);
+    await saveDays(days, days === null ? null : restart ? systemNow() : before.daysSince);
+    const words = (n: number | null) => (n === null ? "No time limit" : `${n} day${n === 1 ? "" : "s"}`);
+    await recordAudit(staff.id, {
+      area: "BOOKINGS",
+      action: "CHANGED",
+      summary: "Changed how long an approved unit is held",
+      changes: auditChanges([["Held for", words(before.days), words(days)]]),
+    });
+    revalidatePath(PAGE);
+    return { success: true as const };
+  } catch (e) {
+    return errorOf(e, "Couldn't save the time limit. Please try again.");
   }
 }
