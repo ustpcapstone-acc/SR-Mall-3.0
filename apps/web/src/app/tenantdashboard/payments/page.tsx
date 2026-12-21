@@ -46,7 +46,7 @@ export default function PaymentsPage() {
     setReceiptFor(r.id);
     try {
       await generateTenantReceiptPDF(
-        { id: r.id, invoiceNumber: r.invoiceNumber, referenceNo: r.referenceNo, month: r.month, dueDate: r.date, amount: r.amount, paidAt: r.paidAt, method: r.method, unitId: r.unitId },
+        { id: r.id, invoiceNumber: r.invoiceNumber, referenceNo: r.referenceNo, description: r.description, dueDate: r.date, amount: r.amount, paidAt: r.paidOn ?? r.paidAt, method: r.method, unitId: r.unitId },
         { shopName: result?.data?.shopName, unitId: result?.data?.space?.unitId },
       );
     } catch (e) {
