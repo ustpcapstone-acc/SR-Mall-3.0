@@ -7,7 +7,7 @@ import { safeUserSelect } from "@/lib/user-select";
 import { after } from "next/server";
 import { notifyChatMessage } from "@/lib/notify-chat";
 import { markConversationReadAction } from "@/app/actions/chat-queries";
-import { isChatBlocked } from "@/lib/chat-block";
+import { chatBlockError } from "@/lib/chat-block";
 import { canSpeakAs, isStandIn } from "@/lib/chat-access";
 import { logSpace } from "@/lib/space-log-server";
 
@@ -88,9 +88,9 @@ export async function sendMessage(data: {
     }
 
     // Block check and the existing-conversation lookup are also independent.
-    const [isBlocked, existingConversation] = await Promise.all([
+    const [blockError, existingConversation] = await Promise.all([
       // Check if targetUser has blocked sender from sending chat messages
-      isChatBlocked(targetUser.id, sender.id),
+      chatBlockError(sender.id, targetUser.id),
       // Check if conversation already exists in either direction
       prisma.conversation.findFirst({
         where:
@@ -116,12 +116,7 @@ export async function sendMessage(data: {
       }),
     ]);
 
-    if (isBlocked) {
-      return {
-        success: false,
-        error: "This recipient is currently not accepting incoming messages from you.",
-      };
-    }
+    if (blockError) return { success: false, error: blockError };
 
     // Create a new conversation channel if it doesn't exist
     const conversation =

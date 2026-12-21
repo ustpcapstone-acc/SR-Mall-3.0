@@ -30,7 +30,9 @@ import {
   BlockedBanner,
   ChatConfirmModal,
   ChatDaySeparator,
+  BlockedLabel,
   UnsendButton,
+  useBlockList,
   useChatBlock,
 } from "@/components/chat/chat-ui";
 import { toast } from "sonner";
@@ -535,7 +537,8 @@ function CustomerMessenger({ inbox }: { inbox: Inbox }) {
   const activeOther =
     activeChat && (activeChat.userId === user?.id ? activeChat.target : activeChat.user);
   const canBlockActive = Boolean(activeOther && activeOther.role !== "ADMIN" && activeChat?.type !== "ADMIN");
-  const block = useChatBlock(user?.id, canBlockActive ? activeOther?.id : null);
+  const blockList = useBlockList(user?.id);
+  const block = useChatBlock(user?.id, canBlockActive ? activeOther?.id : null, blockList.reload);
   const [confirmBlock, setConfirmBlock] = useState(false);
 
   const [unsendTarget, setUnsendTarget] = useState<any | null>(null);
@@ -590,7 +593,8 @@ function CustomerMessenger({ inbox }: { inbox: Inbox }) {
   const toAdmin = otherPerson?.role === "ADMIN" || activeChat?.type === "ADMIN";
   const activeName = otherPerson?.name || otherPerson?.email || "SR Mall member";
   const activeKind = toAdmin ? "SR Mall office" : "Shopper";
-  const blocked = canBlockActive && block.blockedByMe;
+  // Blocked either way: by the shop, or the customer blocked the shop.
+  const blocked = canBlockActive && (block.blockedByMe || block.blocksMe);
   const avatarOf = (url?: string | null) => (url ? optimizedImage(url, 96) : null);
 
   return (
@@ -655,7 +659,12 @@ function CustomerMessenger({ inbox }: { inbox: Inbox }) {
                               {formatConversationTime(chat.messages?.[0]?.createdAt || chat.updatedAt)}
                             </span>
                           </span>
-                          <span className="block truncate text-xs text-kumo-subtle">{isOffice ? "SR Mall office" : "Shopper"}</span>
+                          <span className="flex items-center gap-2 text-xs text-kumo-subtle">
+                            <span className="truncate">{isOffice ? "SR Mall office" : "Shopper"}</span>
+                            {!isOffice && person?.id && (blockList.byMe.has(person.id) || blockList.ofMe.has(person.id)) && (
+                              <BlockedLabel byMe={blockList.byMe.has(person.id)} />
+                            )}
+                          </span>
                           <span className="flex items-center gap-2">
                             <span className={cn("flex-1 truncate text-sm", unread > 0 ? "font-medium text-kumo-default" : "text-kumo-subtle")}>
                               {lastMsg}
@@ -760,7 +769,11 @@ function CustomerMessenger({ inbox }: { inbox: Inbox }) {
                 <div ref={messagesEndRef} />
               </div>
 
-              {blocked && <BlockedBanner text="You blocked this customer. Unblock them to continue the conversation." />}
+              {canBlockActive && block.blockedByMe ? (
+                <BlockedBanner text="You blocked this customer. They can't message your shop." onUnblock={() => setConfirmBlock(true)} />
+              ) : (
+                blocked && <BlockedBanner text="This customer isn't accepting messages from your shop." />
+              )}
 
               <div className="shrink-0 border-t border-kumo-line p-3">
                 {imagePreview && (

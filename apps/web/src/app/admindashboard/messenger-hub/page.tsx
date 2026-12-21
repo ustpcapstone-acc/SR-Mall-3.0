@@ -40,6 +40,7 @@ import {
   ChatConfirmModal,
   ChatDaySeparator,
   UnsendButton,
+  useBlockList,
   useChatBlock,
 } from "@/components/chat/chat-ui";
 import { toast } from "sonner";
@@ -161,7 +162,8 @@ function MessengerHubContent() {
       .catch(() => {});
   }, []);
   const canBlockActive = Boolean(activeOtherUser && activeOtherUser.role !== "ADMIN");
-  const block = useChatBlock(portalAdminId, canBlockActive ? activeOtherUser?.id : null);
+  const blockList = useBlockList(portalAdminId);
+  const block = useChatBlock(portalAdminId, canBlockActive ? activeOtherUser?.id : null, blockList.reload);
   const [confirmBlock, setConfirmBlock] = useState(false);
   const activeSuspended = Boolean(activeOtherUser?.isBlacklisted);
 
@@ -720,6 +722,9 @@ function MessengerHubContent() {
                           <span className="block truncate text-xs text-kumo-subtle">
                             {isTenant ? `Tenant${displayUnit ? `, Unit ${displayUnit}` : ""}` : "Customer"}
                             {isBlocked && <span className="font-semibold text-kumo-danger">, suspended</span>}
+                            {!isBlocked && otherUser?.id && blockList.byMe.has(otherUser.id) && (
+                              <span className="font-semibold text-kumo-danger">, blocked</span>
+                            )}
                           </span>
                           <span className="flex items-center gap-2">
                             <span className={cn("flex-1 truncate text-sm", unread > 0 ? "font-medium text-kumo-default" : "text-kumo-subtle")}>
@@ -856,9 +861,10 @@ function MessengerHubContent() {
                 <BlockedBanner
                   text={
                     block.blockedByMe
-                      ? "This user is blocked from messaging the mall. Unblock them to reply."
+                      ? "You blocked this user. They can't message the mall. Unblock them to reply."
                       : "This account is suspended. They can't send messages until it's restored in User Management."
                   }
+                  onUnblock={block.blockedByMe ? () => setConfirmBlock(true) : undefined}
                 />
               )}
 

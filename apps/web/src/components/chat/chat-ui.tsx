@@ -7,21 +7,27 @@ import { toast } from "sonner";
 import { formatDayLabel } from "@/lib/chat-time";
 
 /**
- * Whether `meId` has blocked `otherId` from messaging them, plus a setter.
- * Backed by the BlockedChatUser table (sendMessage/replyToConversation
- * reject messages from a blocked sender).
+ * Whether `meId` has blocked `otherId` from messaging them, whether `otherId`
+ * has blocked `meId`, plus a setter. Backed by the BlockedChatUser table
+ * (sendMessage/replyToConversation refuse a message blocked either way).
  */
-export function useChatBlock(meId?: string | null, otherId?: string | null) {
+export function useChatBlock(meId?: string | null, otherId?: string | null, onChange?: (blocked: boolean) => void) {
   const [blockedByMe, setBlockedByMe] = useState(false);
+  const [blocksMe, setBlocksMe] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     setBlockedByMe(false);
+    setBlocksMe(false);
     if (!meId || !otherId) return;
     import("@/app/actions/chat-queries")
-      .then(({ checkBlockStatusAction }) => checkBlockStatusAction(meId, otherId))
-      .then((blocked) => !cancelled && setBlockedByMe(Boolean(blocked)))
+      .then(({ checkBlockStatusAction }) => Promise.all([checkBlockStatusAction(meId, otherId), checkBlockStatusAction(otherId, meId)]))
+      .then(([mine, theirs]) => {
+        if (cancelled) return;
+        setBlockedByMe(Boolean(mine));
+        setBlocksMe(Boolean(theirs));
+      })
       .catch(() => {});
     return () => {
       cancelled = true;
@@ -37,7 +43,8 @@ export function useChatBlock(meId?: string | null, otherId?: string | null) {
         const res: any = await toggleBlockUserAction(meId, otherId, next);
         if (res?.success) {
           setBlockedByMe(next);
-          toast.success(next ? "User blocked" : "User unblocked");
+          onChange?.(next);
+          toast.success(next ? "Blocked. They can't message you now." : "Unblocked. You can message each other again.");
           return true;
         }
         toast.error(res?.error || "Couldn't update block status");
@@ -46,10 +53,44 @@ export function useChatBlock(meId?: string | null, otherId?: string | null) {
         setBusy(false);
       }
     },
-    [meId, otherId],
+    [meId, otherId, onChange],
   );
 
-  return { blockedByMe, setBlocked, busy };
+  return { blockedByMe, blocksMe, setBlocked, busy };
+}
+
+/**
+ * The ids `meId` blocked and the ids that blocked `meId`, for "Blocked" labels
+ * in chat lists. `shops` lists shop keys instead (the shopper's chat list).
+ */
+export function useBlockList(meId?: string | null, shops = false) {
+  const empty = { byMe: new Set<string>(), ofMe: new Set<string>() };
+  const [lists, setLists] = useState<{ for: string; byMe: Set<string>; ofMe: Set<string> } | null>(null);
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    if (!meId) return;
+    import("@/app/actions/chat-queries")
+      .then((m) => (shops ? m.listShopBlocksAction(meId) : m.listChatBlocksAction(meId)))
+      .then((r) => !cancelled && setLists({ for: meId, byMe: new Set(r.byMe), ofMe: new Set(r.ofMe) }))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [meId, shops, version]);
+  const reload = useCallback(() => setVersion((v) => v + 1), []);
+  // A list loaded for another account is never shown.
+  const shown = meId && lists?.for === meId ? lists : empty;
+  return { byMe: shown.byMe, ofMe: shown.ofMe, reload };
+}
+
+/** Small "Blocked" label for a chat list row. */
+export function BlockedLabel({ byMe }: { byMe: boolean }) {
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-kumo-danger" title={byMe ? "You blocked them" : "They blocked you"}>
+      <Ban size={12} aria-hidden /> {byMe ? "Blocked" : "Not accepting messages"}
+    </span>
+  );
 }
 
 /** Header button: Block / Unblock. */
@@ -76,10 +117,20 @@ export function BlockToggleButton({
 }
 
 /** Banner above the composer while a conversation is blocked. */
-export function BlockedBanner({ text }: { text: string }) {
+export function BlockedBanner({ text, onUnblock }: { text: string; onUnblock?: () => void }) {
   return (
     <div className="flex items-center gap-2 border-t border-kumo-line bg-kumo-danger-tint px-4 py-2.5 text-sm font-medium text-kumo-danger">
-      <Ban size={14} className="shrink-0" /> {text}
+      <Ban size={14} className="shrink-0" />
+      <span className="min-w-0 flex-1">{text}</span>
+      {onUnblock && (
+        <button
+          type="button"
+          onClick={onUnblock}
+          className="shrink-0 cursor-pointer rounded-lg border border-kumo-line bg-kumo-base px-3 py-1 text-sm font-medium text-kumo-default hover:bg-kumo-tint"
+        >
+          Unblock
+        </button>
+      )}
     </div>
   );
 }

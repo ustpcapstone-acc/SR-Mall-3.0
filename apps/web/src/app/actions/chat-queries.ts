@@ -9,7 +9,7 @@ import { workspaceScope } from "@/lib/workspace-server";
 import { actingUserId, currentAccount } from "@/lib/auth-server";
 import { holds, requireStaffAny } from "@/lib/action-guard";
 import { canSpeakAs, isStandIn, requireConversations, requireSpeaker } from "@/lib/chat-access";
-import { isChatBlocked } from "@/lib/chat-block";
+import { chatBlockError, isChatBlocked } from "@/lib/chat-block";
 import { prisma } from "@srmall/database";
 import { safeUserSelect } from "@/lib/user-select";
 import { after } from "next/server";
@@ -664,9 +664,9 @@ export async function replyToConversation(
           : conversation.userId;
 
     // Block check and the sender lookup are independent, one round trip.
-    const [isBlocked, senderUser] = await Promise.all([
+    const [blockError, senderUser] = await Promise.all([
       // Check if recipient has blocked sender from sending messages (messaging-only block)
-      isChatBlocked(recipientId, senderId),
+      chatBlockError(senderId, recipientId),
       // Check if sender account is blacklisted/suspended
       prisma.user.findUnique({
         where: { id: senderId },
@@ -680,12 +680,7 @@ export async function replyToConversation(
       }),
     ]);
 
-    if (isBlocked) {
-      return {
-        success: false,
-        error: "This recipient is currently not accepting incoming messages from you.",
-      };
-    }
+    if (blockError) return { success: false, error: blockError };
 
     if (senderUser?.isBlacklisted) {
       return { success: false, error: "Your account is currently suspended. You cannot send messages." };
@@ -907,6 +902,43 @@ export async function isBlockedByShopAction(tenantId: string, userId: string): P
   if (!tenantId || !(await canSpeakAs(userId))) return false;
   const tenant = await prisma.tenant.findUnique({ where: { id: (await shopRef(tenantId)).tenantId }, select: { userId: true } });
   return tenant ? isChatBlocked(tenant.userId, userId) : false;
+}
+
+/** Who `meId` has blocked and who has blocked `meId` in messages, as user ids. */
+export async function listChatBlocksAction(meId: string): Promise<{ byMe: string[]; ofMe: string[] }> {
+  if (!meId || !(await canSpeakAs(meId))) return { byMe: [], ofMe: [] };
+  const rows = await prisma.blockedChatUser.findMany({
+    where: { OR: [{ blockerId: meId }, { blockedId: meId }] },
+    select: { blockerId: true, blockedId: true },
+  });
+  return {
+    byMe: rows.filter((r) => r.blockerId === meId).map((r) => r.blockedId),
+    ofMe: rows.filter((r) => r.blockedId === meId).map((r) => r.blockerId),
+  };
+}
+
+/**
+ * For a shopper's chat list: the shops (their tenant and shop ids, the keys the
+ * list uses) the shopper blocked, and those that blocked the shopper.
+ */
+export async function listShopBlocksAction(meId: string): Promise<{ byMe: string[]; ofMe: string[] }> {
+  const blocks = await listChatBlocksAction(meId);
+  const owners = [...new Set([...blocks.byMe, ...blocks.ofMe])];
+  if (!owners.length) return { byMe: [], ofMe: [] };
+  const tenants = await prisma.tenant.findMany({
+    where: { userId: { in: owners } },
+    select: { id: true, userId: true, unitShops: { select: { id: true } } },
+  });
+  const keysOf = (ids: string[]) =>
+    tenants.filter((t) => ids.includes(t.userId)).flatMap((t) => [t.id, ...t.unitShops.map((s) => s.id)]);
+  return { byMe: keysOf(blocks.byMe), ofMe: keysOf(blocks.ofMe) };
+}
+
+/** The account behind a shop (tenant or shop id). Chat blocks are recorded against it. */
+export async function shopOwnerIdAction(shopOrTenantId: string): Promise<string | null> {
+  if (!shopOrTenantId || !(await currentAccount())) return null;
+  const tenant = await prisma.tenant.findUnique({ where: { id: (await shopRef(shopOrTenantId)).tenantId }, select: { userId: true } });
+  return tenant?.userId ?? null;
 }
 
 // Block or unblock a user strictly for messaging (does NOT disable, suspend, or delete account)

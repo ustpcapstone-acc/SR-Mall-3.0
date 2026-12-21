@@ -29,7 +29,7 @@ import {
   replaceOptimistic,
 } from "@/lib/chat-messages";
 import { formatMessageTime, startsNewDay } from "@/lib/chat-time";
-import { ChatConfirmModal, ChatDaySeparator, UnsendButton } from "@/components/chat/chat-ui";
+import { BlockToggleButton, BlockedLabel, ChatConfirmModal, ChatDaySeparator, UnsendButton, useBlockList, useChatBlock } from "@/components/chat/chat-ui";
 import { toast } from "sonner";
 import { useDraft } from "@/lib/drafts/use-draft";
 import { DraftNote } from "@/components/drafts/draft-note";
@@ -140,6 +140,23 @@ export const ChatBox = ({
   // Real DB Messages state
   const [dbMessages, setDbMessages] = useState<any[]>([]);
   const [isRecipientBlocking, setIsRecipientBlocking] = useState(false);
+  // Shoppers can block a shop (not the mall office). Blocks are kept against the shop's account.
+  const [shopOwnerId, setShopOwnerId] = useState<string | null>(null);
+  const [confirmShopBlock, setConfirmShopBlock] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    setShopOwnerId(null);
+    if (!user?.id || recipient !== "shop" || !selectedShop.id) return;
+    import("@/app/actions/chat-queries")
+      .then(({ shopOwnerIdAction }) => shopOwnerIdAction(selectedShop.id!))
+      .then((id) => alive && setShopOwnerId(id && id !== user.id ? id : null))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [user?.id, recipient, selectedShop.id]);
+  const shopBlocks = useBlockList(user?.id, true);
+  const shopBlock = useChatBlock(user?.id, recipient === "shop" ? shopOwnerId : null, shopBlocks.reload);
   // Live update + pagination state
   const [conversationIds, setConversationIds] = useState<string[]>([]);
   /** The thread on screen, to drop an answer about one left behind. */
@@ -421,7 +438,7 @@ export const ChatBox = ({
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !lightboxImageUrl && !unsendTarget && !isLoginModalOpen) onClose();
+      if (e.key === "Escape" && !lightboxImageUrl && !unsendTarget && !confirmShopBlock && !isLoginModalOpen) onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -660,8 +677,12 @@ export const ChatBox = ({
         : `Hello, I would like to inquire about leasing Unit ${slotId}.`;
     }
 
+    if (shopBlock.blockedByMe) {
+      toast.error("You blocked this shop. Unblock it to send a message.");
+      return;
+    }
     if (isRecipientBlocking) {
-      toast.error("This recipient is currently not accepting messages from you.");
+      toast.error(recipient === "admin" ? "The mall office isn't accepting your messages." : "This shop isn't accepting your messages.");
       return;
     }
 
@@ -736,7 +757,8 @@ export const ChatBox = ({
 
 
   const isUserBlocked = !!(user as any)?.isBlacklisted;
-  const blocked = isUserBlocked || isRecipientBlocking;
+  const iBlockedShop = recipient === "shop" && shopBlock.blockedByMe;
+  const blocked = isUserBlocked || isRecipientBlocking || iBlockedShop;
   const threadName = recipient === "admin" ? "Mall Administration" : selectedShop.name;
   const ROW = "flex w-full cursor-pointer items-center gap-3 rounded-xl border p-3 text-left hover:bg-kumo-tint";
 
@@ -791,7 +813,12 @@ export const ChatBox = ({
               </p>
             </div>
           </div>
-          <Button variant="ghost" shape="square" icon={<X />} aria-label="Close chat" title="Close (Esc)" onClick={onClose} />
+          <div className="flex shrink-0 items-center gap-1">
+            {viewMode === "chat" && isAuthenticated && recipient === "shop" && shopOwnerId && (
+              <BlockToggleButton blocked={shopBlock.blockedByMe} onClick={() => setConfirmShopBlock(true)} />
+            )}
+            <Button variant="ghost" shape="square" icon={<X />} aria-label="Close chat" title="Close (Esc)" onClick={onClose} />
+          </div>
         </div>
 
         {viewMode === "list" ? (
@@ -873,6 +900,9 @@ export const ChatBox = ({
                                     {row.fromMe ? "You: " : ""}
                                     {row.lastMessage || "Photo"}
                                   </span>
+                                  {row.kind !== "admin" && (shopBlocks.byMe.has(row.key) || shopBlocks.ofMe.has(row.key)) && (
+                                    <BlockedLabel byMe={shopBlocks.byMe.has(row.key)} />
+                                  )}
                                   {unread && (
                                     <span
                                       aria-label={`${row.unread} unread`}
@@ -907,7 +937,11 @@ export const ChatBox = ({
                             <ShopAvatar name={shop.name} logo={shop.logo} />
                             <span className="min-w-0 flex-1">
                               <span className="block truncate text-sm font-semibold text-kumo-default">{shop.name}</span>
-                              <span className="block text-sm text-kumo-subtle">Start a conversation</span>
+                              {shop.id && (shopBlocks.byMe.has(shop.id) || shopBlocks.ofMe.has(shop.id)) ? (
+                                <BlockedLabel byMe={shopBlocks.byMe.has(shop.id)} />
+                              ) : (
+                                <span className="block text-sm text-kumo-subtle">Start a conversation</span>
+                              )}
                             </span>
                           </button>
                         ))}
@@ -928,11 +962,26 @@ export const ChatBox = ({
           <>
             {/* Blocked User Notice */}
             {blocked && (
-              <p className="shrink-0 border-b border-kumo-line bg-kumo-danger-tint px-4 py-2.5 text-sm font-medium text-kumo-danger">
-                {isUserBlocked
-                  ? "Your account is suspended. Messaging is disabled."
-                  : "This recipient is currently not accepting incoming messages from you."}
-              </p>
+              <div className="flex shrink-0 items-center gap-2 border-b border-kumo-line bg-kumo-danger-tint px-4 py-2.5 text-sm font-medium text-kumo-danger">
+                <span className="min-w-0 flex-1">
+                  {isUserBlocked
+                    ? "Your account is suspended. Messaging is disabled."
+                    : iBlockedShop
+                      ? "You blocked this shop. It can't message you."
+                      : recipient === "admin"
+                        ? "The mall office isn't accepting your messages."
+                        : "This shop isn't accepting your messages."}
+                </span>
+                {!isUserBlocked && iBlockedShop && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmShopBlock(true)}
+                    className="shrink-0 cursor-pointer rounded-lg border border-kumo-line bg-kumo-base px-3 py-1 text-sm font-medium text-kumo-default hover:bg-kumo-tint"
+                  >
+                    Unblock
+                  </button>
+                )}
+              </div>
             )}
 
             {/* Messages Area */}
@@ -1155,6 +1204,23 @@ export const ChatBox = ({
         </div>
       )}
 
+      {confirmShopBlock && (
+        <ChatConfirmModal
+          title={shopBlock.blockedByMe ? "Unblock this shop?" : "Block this shop?"}
+          message={
+            shopBlock.blockedByMe
+              ? "You and the shop will be able to message each other again."
+              : "The shop won't be able to message you, and you won't be able to message it, until you unblock it. Order updates still reach you."
+          }
+          confirmLabel={shopBlock.blockedByMe ? "Unblock" : "Block"}
+          tone={shopBlock.blockedByMe ? "neutral" : "danger"}
+          busy={shopBlock.busy}
+          onCancel={() => setConfirmShopBlock(false)}
+          onConfirm={async () => {
+            if (await shopBlock.setBlocked(!shopBlock.blockedByMe)) setConfirmShopBlock(false);
+          }}
+        />
+      )}
       {unsendTarget && (
         <ChatConfirmModal
           title="Unsend message?"
