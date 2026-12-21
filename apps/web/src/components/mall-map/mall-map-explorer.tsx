@@ -258,7 +258,7 @@ export function MallMapExplorer({
                 />
               </label>
               <div className="flex flex-wrap gap-1.5" role="toolbar" aria-label="Filter by category">
-                {CATEGORIES.map((c) => (
+                {CATEGORIES.filter((c) => c.id === cat || shown.some((p) => p.cat === c.id)).map((c) => (
                   <button
                     key={c.id}
                     type="button"

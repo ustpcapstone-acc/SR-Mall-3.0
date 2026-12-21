@@ -4,7 +4,7 @@
 export type Pt = [number, number];
 export type MapFloorId = 'loft' | 'ug' | 'lg';
 export type MapFloor = { id: MapFloorId; short: string; name: string; image: string };
-export type MapCategoryId = 'shops' | 'food' | 'events' | 'services' | 'restroom' | 'transit' | 'parking';
+export type MapCategoryId = 'shops' | 'sports' | 'food' | 'events' | 'services' | 'restroom' | 'transit' | 'parking';
 export type MapCategory = { id: MapCategoryId; name: string; icon: string };
 /** One place as drawn on the plan. Name, category and description can be changed on the admin Mall Map page. */
 export type BasePlace = {
@@ -70,6 +70,7 @@ export const DEFAULT_FLOOR: MapFloorId = 'ug';
 
 export const CATEGORIES: MapCategory[] = [
   { id: 'shops', name: 'Shops', icon: 'bag' },
+  { id: 'sports', name: 'Sports Equipment', icon: 'dumbbell' },
   { id: 'food', name: 'Food & Dining', icon: 'food' },
   { id: 'events', name: 'Events & Leisure', icon: 'star' },
   { id: 'services', name: 'Services', icon: 'wrench' },

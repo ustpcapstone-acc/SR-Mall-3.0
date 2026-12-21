@@ -17,6 +17,7 @@ import { CATEGORY, FLOOR, MAP_STATUS, toLatLng, type MapPlace } from "@/lib/mall
 
 const ICONS: Record<string, string> = {
   bag: '<path d="M6 7h12l1 14H5L6 7z"/><path d="M9 10V6a3 3 0 0 1 6 0v4"/>',
+  dumbbell: '<path d="M8 12h8M8 6v12M5 8v8M2.5 10.5v3M16 6v12M19 8v8M21.5 10.5v3"/>',
   food: '<path d="M7 3v8M5 3v5a2 2 0 0 0 4 0V3M7 11v10M17 21V3c-2 1-3 4-3 7h3"/>',
   star: '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>',
   wrench: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/>',
