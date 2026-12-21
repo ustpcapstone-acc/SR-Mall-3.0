@@ -399,9 +399,12 @@ export const Navbar = ({ config: propConfig }: NavbarProps = {}) => {
 
           {/* Right: Actions */}
           <div className={clsx("flex items-center gap-2 sm:gap-3 shrink-0")}>
-            <p className="hidden 2xl:block text-sm text-kumo-subtle whitespace-nowrap">
-              Open daily, {config?.footerOpeningHours?.trim() || "10 AM to 9 PM"}
-            </p>
+            {/* Signed in, the account buttons need the room (the hours are in the footer). */}
+            {!isAuthenticated && (
+              <p className="hidden 2xl:block text-sm text-kumo-subtle whitespace-nowrap">
+                Open daily, {config?.footerOpeningHours?.trim() || "10 AM to 9 PM"}
+              </p>
+            )}
 
             {isAuthenticated ? (
               <div
@@ -418,7 +421,7 @@ export const Navbar = ({ config: propConfig }: NavbarProps = {}) => {
                 {user && dashboardHref(user.role) === "/account" && (
                   <Link
                     href="/become-a-tenant"
-                    className="hidden xl:inline-flex items-center px-5 py-2.5 rounded-xl border border-primary/40 text-primary font-bold text-sm hover:bg-primary/10 transition-colors"
+                    className="hidden 2xl:inline-flex items-center px-5 py-2.5 rounded-xl border border-primary/40 text-primary font-bold text-sm hover:bg-primary/10 transition-colors"
                   >
                     Become a Tenant
                   </Link>
@@ -436,7 +439,7 @@ export const Navbar = ({ config: propConfig }: NavbarProps = {}) => {
                       "bg-white",
                       "text-black",
                       "font-semibold",
-                      "text-xs",
+                      "text-xs",
                       "rounded-full",
                       "hover:bg-kumo-tint",
                       "transition-colors",
@@ -502,7 +505,7 @@ export const Navbar = ({ config: propConfig }: NavbarProps = {}) => {
                       >
                         <span
                           className={clsx(
-                            "text-xs sm:text-xs",
+                            "max-w-24 truncate text-xs sm:text-xs",
                             "font-bold",
                             "text-kumo-default",
                             "",
@@ -563,7 +566,7 @@ export const Navbar = ({ config: propConfig }: NavbarProps = {}) => {
                             className={clsx(
                               "text-xs",
                               "font-semibold",
-                              "text-kumo-subtle",
+                              "text-kumo-subtle",
                             )}
                           >
                             Account Overview
@@ -629,7 +632,7 @@ export const Navbar = ({ config: propConfig }: NavbarProps = {}) => {
                               "text-primary",
                               "hover:bg-primary/5",
                               "rounded-xl",
-                              "transition-colors",
+                              "transition-colors",
                             )}
                           >
                             <LogOut size={16} /> Sign Out
