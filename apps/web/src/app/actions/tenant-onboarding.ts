@@ -10,6 +10,7 @@
  */
 import { prisma } from "@srmall/database";
 import { systemNow } from "@/lib/clock";
+import { releaseIfEnded } from "@/lib/approved-unit-settings-server";
 import bcrypt from "bcryptjs";
 import { after } from "next/server";
 import { currentAccount, startSession } from "@/lib/auth-server";
@@ -143,6 +144,8 @@ export async function registerTenantAction(input: TenantApplication, acceptedTer
     if (customer) {
       const problem = problemFor(customer);
       if (problem) return { success: false, error: problem };
+      // An approved unit whose time is over doesn't come with the application.
+      await releaseIfEnded(customer.id);
     } else {
       const found = await findAccountByEmail(a.email);
       if (found) return emailRefused(found.kind === "CUSTOMER" ? SIGN_IN_TO_APPLY : applyProblem(found)!);

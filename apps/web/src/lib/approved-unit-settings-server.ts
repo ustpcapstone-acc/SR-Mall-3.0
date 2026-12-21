@@ -10,6 +10,7 @@ import { PERMIT_ITEM, REMIND_DAYS, isPermit, type BringItem } from "@/lib/approv
 import { approvedUnits } from "@/lib/approved-unit-server";
 import { systemEntry } from "@/lib/audit-server";
 import { systemNow } from "@/lib/clock";
+import { syncClock } from "@/lib/clock-server";
 import { notify } from "@/lib/notify";
 import { getVisits } from "@/lib/office-visit-server";
 import { formatPHDate, phDayEnd, toPHDateInput } from "@/lib/ph-date";
@@ -148,11 +149,39 @@ export async function heldUntil(userId: string, settings?: ApprovedUnitSettings)
 export const heldLimits = async (settings: ApprovedUnitSettings) =>
   new Map((await heldWithLimit(settings)).map((h) => [h.userId, h.until]));
 
+/** The time to use their approved unit is over, by System time, and the job hasn't released it yet. */
+export async function holdEnded(userId: string) {
+  const until = await heldUntil(userId);
+  return !!until && until.getTime() <= systemNow().getTime();
+}
+
+/**
+ * Approved units whose time is over but which the job hasn't released yet, with
+ * who held them. Public pages show them as available, so the list is right on a
+ * simulated date too, where the job only runs when it is asked to.
+ */
+export async function endedUnits(): Promise<Map<string, string>> {
+  try {
+    await syncClock();
+    const now = systemNow().getTime();
+    const held = await heldWithLimit(await getApprovedUnitSettings());
+    return new Map(held.filter((h) => h.until.getTime() <= now).map((h) => [h.unitId, h.userId]));
+  } catch (e) {
+    console.error("[approved units] ended list failed:", e);
+    return new Map();
+  }
+}
+
+/** Before a customer reserves or applies: lets go of a unit whose time is over. */
+export async function releaseIfEnded(userId: string) {
+  if (await holdEnded(userId)) await releaseUnusedApprovedUnits(userId);
+}
+
 /** Runs with the reservation job: reminds, then releases units nobody used in time. */
-export async function releaseUnusedApprovedUnits() {
+export async function releaseUnusedApprovedUnits(only?: string) {
   const settings = await getApprovedUnitSettings();
   const now = systemNow().getTime();
-  for (const { userId, reservationId, name, unitId, until } of await heldWithLimit(settings)) {
+  for (const { userId, reservationId, name, unitId, until } of await heldWithLimit(settings, only)) {
     const left = until.getTime() - now;
     const day = formatPHDate(until);
     if (left > 0) {

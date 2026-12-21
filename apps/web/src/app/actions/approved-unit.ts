@@ -2,6 +2,7 @@
 
 import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { prisma } from "@srmall/database";
 import { getPublicViewConfigAction } from "@/app/actions/cms";
 import { contactDetails, textLines, type AboutConfig } from "@/lib/about";
@@ -9,11 +10,11 @@ import { isMissingTable } from "@/lib/account-roles-server";
 import { requireStaffAny } from "@/lib/action-guard";
 import { MAX_APPROVED_DAYS, MAX_BRING, cleanBringItem, type BringItem, type VisitItem } from "@/lib/approved-unit";
 import { approvedUnitOf } from "@/lib/approved-unit-server";
-import { bringList, getApprovedUnitSettings, heldUntil, saveBring, saveDays } from "@/lib/approved-unit-settings-server";
+import { bringList, getApprovedUnitSettings, heldUntil, releaseIfEnded, saveBring, saveDays } from "@/lib/approved-unit-settings-server";
 import { auditChanges } from "@/lib/audit";
 import { recordAudit } from "@/lib/audit-server";
 import { AccessDenied, currentAccount } from "@/lib/auth-server";
-import { systemNow } from "@/lib/clock";
+import { clockState, systemNow } from "@/lib/clock";
 import { daysUntil } from "@/lib/leasing";
 import { getVisits, visitChecklist } from "@/lib/office-visit-server";
 
@@ -54,6 +55,13 @@ export async function getApprovedUnitAction(): Promise<ApprovedUnit | null> {
         select: { id: true },
       }),
     ]);
+    const now = systemNow();
+    // Over from the exact time, also when that is later today.
+    const daysLeft = until && (until.getTime() <= now.getTime() ? Math.min(-1, daysUntil(until, now)) : daysUntil(until, now));
+    // Real time: release it now. On a simulated date only "Run today's jobs" does.
+    if (daysLeft !== null && daysLeft < 0 && !clockState().enabled) {
+      after(() => releaseIfEnded(account.id).catch((e) => console.error("[APPROVED_UNIT] release", e)));
+    }
     const visit = approval && (await getVisits([approval.id])).get(approval.id);
     const about = (config ?? {}) as AboutConfig;
     const { address, phone, email } = contactDetails(about);
@@ -61,7 +69,7 @@ export async function getApprovedUnitAction(): Promise<ApprovedUnit | null> {
       unitId,
       applied: tenant?.status === "PENDING",
       until: until?.toISOString() ?? null,
-      daysLeft: until && daysUntil(until, systemNow()),
+      daysLeft,
       documents,
       permitOnFile: permits > 0,
       visit: visit?.visitedAt

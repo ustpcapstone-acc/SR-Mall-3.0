@@ -28,7 +28,7 @@ import {
   type TenantApplication,
 } from "@/lib/tenant-onboarding";
 import { useDraft } from "@/lib/drafts/use-draft";
-import { useApprovedUnit } from "@/components/approved-unit";
+import { holdIsOver, useApprovedUnit } from "@/components/approved-unit";
 import { DraftNote } from "@/components/drafts/draft-note";
 import { EditableSelect } from "@/components/editable-select";
 
@@ -92,7 +92,8 @@ function ReviewRow({ label, value }: { label: string; value: string }) {
 export default function BecomeATenantPage() {
   const router = useRouter();
   const { user, authReady, login } = useAuth();
-  const approved = useApprovedUnit();
+  const found = useApprovedUnit();
+  const approved = found && !holdIsOver(found) ? found : null;
   const [step, setStep] = useState(0);
   const [form, setForm] = useState<TenantApplication>(EMPTY);
   const [errors, setErrors] = useState<StepErrors>({});

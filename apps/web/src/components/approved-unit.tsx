@@ -31,12 +31,30 @@ export function useApprovedUnit() {
   return found && found.user === id ? found.unit : null;
 }
 
+/** The time limit passed: the unit can't be used any more. */
+export const holdIsOver = (unit: ApprovedUnit) => !!unit.until && unit.daysLeft !== null && unit.daysLeft < 0;
+
 /** After the office approves a reservation: two ways to turn the unit into a shop. */
 export function ApprovedUnitPanel({ className = "" }: { className?: string }) {
   const unit = useApprovedUnit();
   const router = useRouter();
   const [officeOpen, setOfficeOpen] = useState(false);
   if (!unit) return null;
+  if (holdIsOver(unit)) {
+    return (
+      <section aria-labelledby="approved-unit" className={`rounded-xl border border-kumo-line bg-kumo-base p-5 sm:p-6 ${className}`}>
+        <h2 id="approved-unit" className="text-xl font-semibold text-kumo-default">
+          Unit {unit.unitId} is no longer held for you
+        </h2>
+        <p className="mt-1 text-sm text-kumo-subtle">
+          The time to become a tenant ended on {formatPHDate(unit.until!)}. You can reserve a unit again at any time.
+        </p>
+        <Button variant="secondary" className="mt-4" onClick={() => router.push("/available-spaces")}>
+          See available spaces
+        </Button>
+      </section>
+    );
+  }
   const { visit } = unit;
   const complete = !!visit?.complete;
   const missing = visit?.items.filter((i) => !i.received) ?? [];
@@ -112,16 +130,6 @@ const leftText = (days: number) => (days === 0 ? "Today is the last day" : `${da
 /** How long the unit is still held, by System time. Nothing when the office set no time limit. */
 function TimeLimit({ unit, what }: { unit: ApprovedUnit; what: string }) {
   if (!unit.until || unit.daysLeft === null) return null;
-  if (unit.daysLeft < 0) {
-    return (
-      <div className="rounded-lg border border-kumo-line bg-kumo-recessed p-4">
-        <p className="text-sm font-semibold text-kumo-danger">The time limit ended on {formatPHDate(unit.until)}</p>
-        <p className="mt-1 text-sm text-kumo-default">
-          Unit {unit.unitId} can become available to others at any time. Contact the mall office if you still want it.
-        </p>
-      </div>
-    );
-  }
   return (
     <div className="rounded-lg border border-kumo-line bg-kumo-recessed p-4">
       <p className="text-sm font-semibold text-kumo-warning">Time limit: {leftText(unit.daysLeft)}</p>

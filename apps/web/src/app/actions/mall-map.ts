@@ -6,6 +6,7 @@
  * descriptions, photos, hours, hidden places and the unit each place is.
  */
 import { revalidatePath } from "next/cache";
+import { endedUnits } from "@/lib/approved-unit-settings-server";
 import { prisma, type Prisma } from "@srmall/database";
 import { AccessDenied } from "@/lib/auth-server";
 import { requireStaffAny } from "@/lib/action-guard";
@@ -107,13 +108,15 @@ const shopCard = (s: Shop): MapShop => ({
 /** Units linked to places, with their shop (when rented) and availability. */
 async function unitsFor(unitIds: string[]): Promise<Record<string, MapUnit>> {
   if (!unitIds.length) return {};
-  const [slots, shops] = await Promise.all([
+  const [rows, shops, ended] = await Promise.all([
     prisma.areaSlot.findMany({
       where: { unit_id: { in: unitIds } },
       select: { id: true, unit_id: true, status: true, sqm_size: true, base_rent: true, space_images: true },
     }),
     listPublicShops(),
+    endedUnits(),
   ]);
+  const slots = rows.map((s) => (ended.has(s.unit_id) ? { ...s, status: "AVAILABLE" } : s));
   return Object.fromEntries(
     slots.map((s) => {
       const shop = shops.find((sh) => sh.unitIds.includes(s.unit_id));

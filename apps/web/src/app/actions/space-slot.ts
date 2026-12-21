@@ -7,7 +7,7 @@ import { requireSelf, requireStaffAny } from "@/lib/action-guard";
 import { prisma } from "@srmall/database";
 import { revalidatePath } from "next/cache";
 import { notify } from "@/lib/notify";
-import { heldUntil, releaseUnusedApprovedUnits } from "@/lib/approved-unit-settings-server";
+import { endedUnits, heldUntil, holdEnded, releaseIfEnded, releaseUnusedApprovedUnits } from "@/lib/approved-unit-settings-server";
 import { formatPHDate } from "@/lib/ph-date";
 import { TERMS_ERROR } from "@/lib/terms";
 import { acceptanceData } from "@/lib/terms-server";
@@ -302,9 +302,10 @@ export async function upsertAreaSlot(data: {
 
 /** Slots for public pages: same data, but the rent only while a unit is open. */
 export async function getPublicAreaSlots() {
-  const res = await readAreaSlots();
+  const [res, ended] = await Promise.all([readAreaSlots(), endedUnits()]);
   if (!res.success || !res.data) return res;
-  return { success: true, data: res.data.map((s) => ({ ...s, base_rent: listedRent(s) })) };
+  const slots = res.data.map((s) => (ended.has(s.unit_id) ? { ...s, status: "AVAILABLE", tenant_id: null } : s));
+  return { success: true, data: slots.map((s) => ({ ...s, base_rent: listedRent(s) })) };
 }
 
 export async function getAvailableSlots() {
@@ -342,7 +343,7 @@ export async function occupySlot(unit_id: string) {
  * per account: rented, approved (even before the shop is set up) or waiting.
  */
 async function reserveBlock(account: { id: string; role: string }) {
-  const [tenantProfile, occupiedUnit, waiting] = await Promise.all([
+  const [tenantProfile, held, waiting, ended] = await Promise.all([
     prisma.tenant.findUnique({
       where: { userId: account.id },
       select: { status: true, unitId: true },
@@ -356,7 +357,10 @@ async function reserveBlock(account: { id: string; role: string }) {
       where: { tenant_id: account.id, status: "RESERVED", updatedAt: { gt: new Date(systemTime() - RESERVATION_HOLD_MS) } },
       select: { unit_id: true },
     }),
+    holdEnded(account.id),
   ]);
+  // An approved unit nobody used in time no longer counts.
+  const occupiedUnit = ended ? null : held;
   const activeTenant = tenantProfile?.status === "ACTIVE";
   const unit =
     occupiedUnit?.unit_id ||
@@ -430,6 +434,10 @@ export async function reserveSlotAction(
     }
     userName = reserver.name || reserver.email.split("@")[0] || userName;
 
+    await releaseIfEnded(reserver.id);
+    // Someone else's time for this unit may be over too.
+    const lastHolder = (await endedUnits()).get(unit_id);
+    if (lastHolder) await releaseIfEnded(lastHolder);
     const block = await reserveBlock(reserver);
     if (block) return { success: false, ...block };
 
