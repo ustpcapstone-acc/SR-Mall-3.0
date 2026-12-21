@@ -646,35 +646,35 @@ export default function PublicViewCMSPage() {
                 </Field>
               </SettingsCard>
               <SettingsCard title="Social links" sub="Shown in the footer and on the About Us page">
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                    <Field label="Instagram" error={configErrors.footerInstagram}>
-                      <input
-                        type="url"
-                        value={config.footerInstagram ?? ""}
-                        onChange={(e) => handleConfigChange("footerInstagram", e.target.value)}
-                        className="cms-input"
-                        placeholder="https://instagram.com/srmall"
-                      />
-                    </Field>
-                    <Field label="Facebook" error={configErrors.footerFacebook}>
-                      <input
-                        type="url"
-                        value={config.footerFacebook ?? ""}
-                        onChange={(e) => handleConfigChange("footerFacebook", e.target.value)}
-                        className="cms-input"
-                        placeholder="https://facebook.com/srmall"
-                      />
-                    </Field>
-                    <Field label="Website" error={configErrors.footerWebsite}>
-                      <input
-                        type="url"
-                        value={config.footerWebsite ?? ""}
-                        onChange={(e) => handleConfigChange("footerWebsite", e.target.value)}
-                        className="cms-input"
-                        placeholder="https://srmall.com"
-                      />
-                    </Field>
-                  </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                  <Field label="Instagram" error={configErrors.footerInstagram}>
+                    <input
+                      type="url"
+                      value={config.footerInstagram ?? ""}
+                      onChange={(e) => handleConfigChange("footerInstagram", e.target.value)}
+                      className="cms-input"
+                      placeholder="https://instagram.com/srmall"
+                    />
+                  </Field>
+                  <Field label="Facebook" error={configErrors.footerFacebook}>
+                    <input
+                      type="url"
+                      value={config.footerFacebook ?? ""}
+                      onChange={(e) => handleConfigChange("footerFacebook", e.target.value)}
+                      className="cms-input"
+                      placeholder="https://facebook.com/srmall"
+                    />
+                  </Field>
+                  <Field label="Website" error={configErrors.footerWebsite}>
+                    <input
+                      type="url"
+                      value={config.footerWebsite ?? ""}
+                      onChange={(e) => handleConfigChange("footerWebsite", e.target.value)}
+                      className="cms-input"
+                      placeholder="https://srmall.com"
+                    />
+                  </Field>
+                </div>
               </SettingsCard>
             </div>
           )}
@@ -1243,69 +1243,69 @@ export default function PublicViewCMSPage() {
           </>
         }
       >
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <InputGroup label="Type">
-                  <select
-                    value={lostFoundForm.type}
-                    onChange={(e) => setLostFoundForm(prev => ({ ...prev, type: e.target.value as "LOST" | "FOUND" }))}
-                    className="cms-input"
-                  >
-                    <option value="FOUND">Found Item</option>
-                    <option value="LOST">Lost Item</option>
-                  </select>
-                </InputGroup>
-                <InputGroup label="Title">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <InputGroup label="Type">
+            <select
+              value={lostFoundForm.type}
+              onChange={(e) => setLostFoundForm(prev => ({ ...prev, type: e.target.value as "LOST" | "FOUND" }))}
+              className="cms-input"
+            >
+              <option value="FOUND">Found Item</option>
+              <option value="LOST">Lost Item</option>
+            </select>
+          </InputGroup>
+          <InputGroup label="Title">
+            <input
+              value={lostFoundForm.title}
+              onChange={(e) => setLostFoundForm(prev => ({ ...prev, title: e.target.value }))}
+              className="cms-input"
+              placeholder="E.g. Blue Umbrella"
+            />
+          </InputGroup>
+          <InputGroup label="Location">
+            <input
+              value={lostFoundForm.location}
+              onChange={(e) => setLostFoundForm(prev => ({ ...prev, location: e.target.value }))}
+              className="cms-input"
+              placeholder="E.g. Near Entrance 1"
+            />
+          </InputGroup>
+          <InputGroup label="Date">
+            <input
+              type="date"
+              value={lostFoundForm.date}
+              onChange={(e) => setLostFoundForm(prev => ({ ...prev, date: e.target.value }))}
+              className="cms-input"
+            />
+          </InputGroup>
+          <div className="md:col-span-2">
+            <InputGroup label="Description">
+              <textarea
+                value={lostFoundForm.description}
+                onChange={(e) => setLostFoundForm(prev => ({ ...prev, description: e.target.value }))}
+                className="cms-input min-h-[80px] resize-none"
+              />
+            </InputGroup>
+          </div>
+          <div className="md:col-span-2">
+            <InputGroup label="Image">
+              <div className="flex gap-4 items-center">
+                {lostFoundForm.imageUrl && (
+                  <img src={lostFoundForm.imageUrl} alt="Item photo" className="w-16 h-16 rounded-xl object-cover" />
+                )}
+                <label className={cn(LINK_BUTTON, "shrink-0 border border-kumo-line text-kumo-default hover:bg-kumo-tint")}>
+                  {isSaving ? "Uploading..." : "Upload image"}
                   <input
-                    value={lostFoundForm.title}
-                    onChange={(e) => setLostFoundForm(prev => ({ ...prev, title: e.target.value }))}
-                    className="cms-input"
-                    placeholder="E.g. Blue Umbrella"
+                    type="file"
+                    className="hidden"
+                    accept="image/*"
+                    onChange={handleLostFoundUpload}
                   />
-                </InputGroup>
-                <InputGroup label="Location">
-                  <input
-                    value={lostFoundForm.location}
-                    onChange={(e) => setLostFoundForm(prev => ({ ...prev, location: e.target.value }))}
-                    className="cms-input"
-                    placeholder="E.g. Near Entrance 1"
-                  />
-                </InputGroup>
-                <InputGroup label="Date">
-                  <input
-                    type="date"
-                    value={lostFoundForm.date}
-                    onChange={(e) => setLostFoundForm(prev => ({ ...prev, date: e.target.value }))}
-                    className="cms-input"
-                  />
-                </InputGroup>
-                <div className="md:col-span-2">
-                  <InputGroup label="Description">
-                    <textarea
-                      value={lostFoundForm.description}
-                      onChange={(e) => setLostFoundForm(prev => ({ ...prev, description: e.target.value }))}
-                      className="cms-input min-h-[80px] resize-none"
-                    />
-                  </InputGroup>
-                </div>
-                <div className="md:col-span-2">
-                  <InputGroup label="Image">
-                    <div className="flex gap-4 items-center">
-                      {lostFoundForm.imageUrl && (
-                        <img src={lostFoundForm.imageUrl} alt="Item photo" className="w-16 h-16 rounded-xl object-cover" />
-                      )}
-                      <label className={cn(LINK_BUTTON, "shrink-0 border border-kumo-line text-kumo-default hover:bg-kumo-tint")}>
-                        {isSaving ? "Uploading..." : "Upload image"}
-                        <input
-                          type="file"
-                          className="hidden"
-                          accept="image/*"
-                          onChange={handleLostFoundUpload}
-                        />
-                      </label>
-                    </div>
-                  </InputGroup>
-                </div>
+                </label>
               </div>
+            </InputGroup>
+          </div>
+        </div>
       </AdminDialog>
 
       {/* Styled Components - Logic */}
