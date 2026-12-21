@@ -39,6 +39,7 @@ const CATEGORIES = [
   "Health & Wellness",
   "Beauty & Cosmetics",
   "Services",
+  "Sports Equipment",
   "Books & Hobbies",
   "Other",
 ];

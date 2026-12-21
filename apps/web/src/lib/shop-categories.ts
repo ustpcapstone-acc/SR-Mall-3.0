@@ -6,6 +6,7 @@ export const SHOP_CATEGORIES = [
   "Health & Wellness",
   "Beauty & Cosmetics",
   "Services",
+  "Sports Equipment",
   "Books & Hobbies",
   "Other",
 ] as const;
