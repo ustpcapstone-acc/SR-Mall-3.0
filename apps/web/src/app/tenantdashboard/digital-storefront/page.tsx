@@ -39,7 +39,7 @@ const STORE_CATEGORIES = [
 ];
 
 // Matches the filter buttons on the public /products page.
-const PRODUCT_CATEGORIES = ["Food", "Fashion", "Sports", "Electronics", "Living", "Beauty", "Others"];
+const PRODUCT_CATEGORIES = ["Food", "Fashion", "Outfit", "Sports", "Electronics", "Living", "Beauty", "Others"];
 
 // Sensible default for a new item, based on the store's own category.
 const defaultProductCategory = (storeCategory?: string | null) =>

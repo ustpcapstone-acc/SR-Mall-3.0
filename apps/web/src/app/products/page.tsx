@@ -36,6 +36,7 @@ export default function AllProductsPage() {
   const categories = [
     "All Categories",
     "Fashion",
+    "Outfit",
     "Sports",
     "Electronics",
     "Food",

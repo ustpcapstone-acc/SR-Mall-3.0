@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { Search, X, Navigation, Tag } from "lucide-react";
 import Link from "next/link";
-import { HERO_SLIDE_MS, heroGroup, nextSpot, spreadByOwner, type HeroSpot } from "@/lib/hero-ads";
+import { HERO_SLIDE_MS, nextAd, spreadByOwner } from "@/lib/hero-ads";
 import { optimizedImage, optimizedVideo, realPicture, videoPoster } from "@/lib/media";
 
 /** A promo belongs to its tenant; each mall ad stands on its own. */
@@ -44,7 +44,7 @@ export const AdBanner = ({
   setSelectedProduct?: (val: any) => void;
 }) => {
   const [localAds, setLocalAds] = useState<any[]>([]);
-  const [spot, setSpot] = useState<HeroSpot>({ start: 0, pos: 0 });
+  const [shown, setShown] = useState(0);
 
   useEffect(() => {
     // Combine Mall Ads, Tenant Promos, and Extra Carousel Items
@@ -93,11 +93,9 @@ export const AdBanner = ({
   // slide's full-size image and video downloaded (and played) at once.
   const [warm, setWarm] = useState<Set<number>>(() => new Set([0, 1]));
   const total = Math.max(localAds.length, 1);
-  // The three ads taking turns now, and the one of them on screen.
-  const group = heroGroup(spot, total);
-  const currentIndex = group[spot.pos] ?? 0;
-  const next = nextSpot(spot, total);
-  const upNext = (next.start + next.pos) % total;
+  // Every live ad takes its turn. When the list gets shorter, start again.
+  const currentIndex = shown < total ? shown : 0;
+  const upNext = nextAd(currentIndex, total);
   if (!warm.has(currentIndex) || !warm.has(upNext)) {
     // Adjusting state while rendering (React's pattern for derived state).
     setWarm(new Set([...warm, currentIndex, upNext]));
@@ -108,10 +106,11 @@ export const AdBanner = ({
     if (localAds.length <= 1) return;
 
     const interval = setInterval(() => {
-      setSpot((prev) => nextSpot(prev, localAds.length));
+      setShown((prev) => nextAd(prev < localAds.length ? prev : 0, localAds.length));
     }, HERO_SLIDE_MS);
     return () => clearInterval(interval);
-  }, [localAds.length]);
+    // Restarts on every change of ad, so one chosen by a dot gets its full time.
+  }, [localAds.length, currentIndex]);
 
   const fetchActiveAds = async () => {
     try {
@@ -312,19 +311,19 @@ export const AdBanner = ({
       {/* Slide Indicators */}
       {localAds.length > 1 && (
         <div className="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-2 z-20 bg-white/50 dark:bg-charcoal/50 backdrop-blur-md px-3 py-2 rounded-full border border-kumo-line">
-          {group.map((index, pos) => (
+          {localAds.map((ad, pos) => (
             <button
               suppressHydrationWarning
-              key={pos}
+              key={`${ad.id}-${pos}`}
               type="button"
-              onClick={() => setSpot((s) => ({ ...s, pos }))}
-              aria-label={`Show ad ${pos + 1} of ${group.length}`}
-              aria-current={pos === spot.pos ? "true" : undefined}
+              onClick={() => setShown(pos)}
+              aria-label={`Show ad ${pos + 1} of ${localAds.length}`}
+              aria-current={pos === currentIndex ? "true" : undefined}
               // The dot stays small; the padding gives fingers a 22px+ target.
               className="group/dot -m-2 p-2 flex items-center"
             >
               <span
-                className={`block h-1.5 rounded-full transition-all ${pos === spot.pos ? "bg-primary w-4" : "w-1.5 bg-slate-400 dark:bg-white/50 group-hover/dot:bg-primary dark:group-hover/dot:bg-white"}`}
+                className={`block h-1.5 rounded-full transition-all ${pos === currentIndex ? "bg-primary w-4" : "w-1.5 bg-slate-400 dark:bg-white/50 group-hover/dot:bg-primary dark:group-hover/dot:bg-white"}`}
               />
             </button>
           ))}
