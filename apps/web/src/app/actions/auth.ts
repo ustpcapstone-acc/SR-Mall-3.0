@@ -4,6 +4,9 @@ import { logStoreSignIn } from "@/lib/space-log-server";
 import { auditChanges, auditFacts } from "@/lib/audit";
 import { auditEntry, auditSignIn } from "@/lib/audit-server";
 import { prisma } from "@srmall/database";
+import { systemNow } from "@/lib/clock";
+import { requestApprovedUnit } from "@/lib/approved-unit-server";
+import { startUnverifiedTenant } from "@/lib/unverified-tenant-server";
 import bcrypt from "bcryptjs";
 import { randomInt } from "crypto";
 import { getBaseUrl } from "@/utils/get-base-url";
@@ -460,6 +463,7 @@ export async function getUsersPageAction(input: { page?: number; search?: string
         isBlacklisted: true,
         isSuperuser: true,
         createdAt: true,
+        tenant: { select: { status: true } },
       },
     });
     const counts: Record<string, number> = { ALL: 0, BLACKLISTED: suspended };
@@ -663,7 +667,13 @@ export async function updateUserRoleAction(userId: string, newRole: string, _act
     });
 
     // Tenant leaving via a role change → history snapshot (before the unit is freed).
-    if (user.role === "TENANT" && newRole !== "TENANT" && user.tenant && user.tenant.status !== "PAST") {
+    const wasUnverified = ["PENDING", "REJECTED"].includes(user.tenant?.status ?? "");
+    if (user.role === newRole) return { success: true };
+    if (newRole === "TENANT" && user.isBlacklisted) {
+      return { success: false, error: "This account is suspended. Restore it first." };
+    }
+
+    if (user.role === "TENANT" && newRole !== "TENANT" && user.tenant && user.tenant.status !== "PAST" && !wasUnverified) {
       const { recordTenantExit } = await import("@/lib/tenant-history");
       await recordTenantExit(user.tenant.id, "ROLE_CHANGED", { endedById: actingAdminId });
     }
@@ -684,7 +694,12 @@ export async function updateUserRoleAction(userId: string, newRole: string, _act
         }
         await tx.tenant.update({
           where: { id: user.tenant.id },
-          data: { status: "PAST", unitId: "UNASSIGNED" }
+          // Never verified: it was an application, not a tenancy.
+          data: { status: wasUnverified ? "REJECTED" : "PAST", unitId: "UNASSIGNED" }
+        });
+        await tx.rentRequest.updateMany({
+          where: { tenantId: user.tenant.id, status: "PENDING" },
+          data: { status: "CANCELLED", decidedAt: systemNow() },
         });
       }
 
@@ -692,15 +707,34 @@ export async function updateUserRoleAction(userId: string, newRole: string, _act
         where: { id: userId },
         data: { role: newRole },
       });
-      if (user.role !== newRole) await tx.auditLog.create({ data: entry });
+      if (newRole === "TENANT") {
+        // Not verified yet: they fill in the details and documents of "Become a tenant".
+        const store = await startUnverifiedTenant(tx, userId);
+        await requestApprovedUnit(tx, store.id, userId);
+      }
+      await tx.auditLog.create({ data: entry });
     });
 
     if (newRole !== "CUSTOMER") await cancelInvitations(userId);
     forgetAccount(userId);
     revalidatePath("/admindashboard/user-management");
+    revalidatePath("/admindashboard/tenant-monitoring");
+    if (newRole === "TENANT") {
+      after(async () => {
+        const { notify } = await import("@/lib/notify");
+        await notify("MERCHANT_APPLICATION_UPDATE", {
+          recipients: [userId],
+          title: "Your account is now a tenant account",
+          message:
+            "The mall office made your account a tenant account. It isn't verified yet. Sign in as a tenant with the same email and password, then fill in your business details and upload your documents on Home.",
+          link: "/login?role=tenant",
+        });
+      });
+    }
     return { success: true };
   } catch (error) {
     if (error instanceof AccessDenied) return { success: false, error: error.message };
+    console.error("[UPDATE_USER_ROLE]", error);
     return { success: false, error: "Failed to update user role." };
   }
 }

@@ -23,6 +23,7 @@ import { EditableSelect } from "@/components/editable-select";
 
 const CATEGORIES = [
   "Fashion",
+  "Sports Equipment",
   "Electronics",
   "Food & Dining",
   "Health & Beauty",

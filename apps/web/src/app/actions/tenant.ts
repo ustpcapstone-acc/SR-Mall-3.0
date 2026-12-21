@@ -29,6 +29,7 @@ import { findShop, listPublicShops, ownShop, shopKey, shopOfLease, type Shop } f
 import { resolveWorkspace } from "@/lib/workspace-server";
 import { AccessDenied, forgetAccount, type Account } from "@/lib/auth-server";
 import { documentCheck, type TenantDocument } from "@/lib/tenant-onboarding";
+import { detailsMissing } from "@/lib/unverified-tenant-server";
 import { askIncomingTenants } from "@/lib/incoming-documents-server";
 import { approvedUnitOf, approvedUnits, giveChosenUnit } from "@/lib/approved-unit-server";
 import { toPHDateInput } from "@/lib/ph-date";
@@ -808,6 +809,9 @@ export async function approveTenantAction(tenantId: string, chosenUnit?: string)
     }
     if (tenant.user?.isBlacklisted) {
       return { success: false, error: "This account is blocked. Unblock it in User Management first." };
+    }
+    if (detailsMissing(tenant)) {
+      return { success: false, error: "Can't verify yet: the tenant hasn't filled in their business details. They do it on their tenant Home." };
     }
     // Verified means every document on the admin's list is in and none was sent back.
     const docs = documentCheck(

@@ -7,6 +7,9 @@ import { getMyDocumentsAction } from "@/app/actions/tenant-documents";
 import { DocumentChecklist, type DocumentsData } from "@/components/tenant/document-checklist";
 import { RequestedDocuments } from "@/components/tenant/requested-documents";
 import { formatPHDate } from "@/lib/ph-date";
+import { getMyBusinessDetailsAction } from "@/app/actions/tenant-onboarding";
+import { BusinessDetailsForm } from "@/components/tenant/business-details-form";
+import type { BusinessDetails } from "@/components/tenant/business-fields";
 import { documentCheck, permitText } from "@/lib/tenant-onboarding";
 
 /**
@@ -65,6 +68,36 @@ export function DocumentsReminder() {
 
 function VerifyAccountCard() {
   const [check, setCheck] = useState<ReturnType<typeof documentCheck> | null>(null);
+  /** Undefined while loading, null when nothing is missing. */
+  const [details, setDetails] = useState<BusinessDetails | null | undefined>(undefined);
+
+  useEffect(() => {
+    let alive = true;
+    getMyBusinessDetailsAction()
+      // If it can't be read, the documents still show.
+      .then((res) => alive && setDetails(res.success ? res.data : null))
+      .catch(() => alive && setDetails(null));
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  if (details === undefined) return null;
+  if (details) {
+    return (
+      <section className="space-y-4 rounded-xl border border-kumo-line bg-kumo-base p-5 sm:p-6">
+        <div>
+          <h2 className="text-lg font-semibold text-kumo-default">Tell us about your business</h2>
+          <p className="mt-1 text-sm text-kumo-subtle">
+            Your account is a tenant account, but it isn&apos;t verified yet. Fill in these details first, then upload your documents. The
+            mall office checks them and verifies your account.
+          </p>
+        </div>
+        {/* The page's name and steps change with it, so load everything again. */}
+        <BusinessDetailsForm start={details} onSaved={() => window.location.reload()} />
+      </section>
+    );
+  }
 
   const status = !check?.requiredCount
     ? null

@@ -15,7 +15,6 @@ import {
   registerTenantAction,
   type Applicant,
 } from "@/app/actions/tenant-onboarding";
-import { SHOP_CATEGORIES } from "@/lib/shop-categories";
 import { RentalTerms } from "@/components/rental-terms";
 import { AGREE_ERROR, AgreeToTerms } from "@/components/agree-to-terms";
 import { TERMS_VERSION } from "@/lib/legal";
@@ -30,7 +29,7 @@ import {
 import { useDraft } from "@/lib/drafts/use-draft";
 import { holdIsOver, useApprovedUnit } from "@/components/approved-unit";
 import { DraftNote } from "@/components/drafts/draft-note";
-import { EditableSelect } from "@/components/editable-select";
+import { BusinessFields } from "@/components/tenant/business-fields";
 
 const STEPS = [
   { title: "Account", description: "Your sign-in details" },
@@ -328,47 +327,13 @@ export default function BecomeATenantPage() {
 
               {step === 1 && (
                 <>
-                  <Input
-                    label="Registered business name"
-                    description="As shown on your DTI or SEC registration."
-                    value={form.companyName}
-                    onChange={set("companyName")}
-                    error={errors.companyName} aria-invalid={!!errors.companyName}
-                  />
-                  <Input
-                    label="Store name"
-                    description="The name shoppers will see in the mall directory."
-                    value={form.shopName}
-                    onChange={set("shopName")}
-                    error={errors.shopName} aria-invalid={!!errors.shopName}
-                  />
-                  <EditableSelect
-                    label="Business category"
-                    placeholder="Choose or type a category"
-                    options={SHOP_CATEGORIES}
-                    value={form.category}
-                    onChange={(category) => {
-                      setForm((f) => ({ ...f, category }));
-                      setErrors((er) => ({ ...er, category: undefined }));
+                  <BusinessFields
+                    value={form}
+                    errors={errors}
+                    onChange={(field, value) => {
+                      setForm((f) => ({ ...f, [field]: value }));
+                      setErrors((er) => ({ ...er, [field]: undefined }));
                     }}
-                    error={errors.category}
-                    className="w-full"
-                  />
-                  <Input
-                    label="Business phone"
-                    type="tel"
-                    autoComplete="tel"
-                    value={form.phone}
-                    onChange={set("phone")}
-                    error={errors.phone} aria-invalid={!!errors.phone}
-                  />
-                  <Input
-                    label="Business address"
-                    autoComplete="street-address"
-                    description="Your registered address, not the mall unit."
-                    value={form.businessAddress}
-                    onChange={set("businessAddress")}
-                    error={errors.businessAddress} aria-invalid={!!errors.businessAddress}
                   />
                 </>
               )}

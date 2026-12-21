@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { DownloadSimple } from "@phosphor-icons/react";
 import { FixUserRolesBanner } from "@/components/admin/fix-user-roles-banner";
 import { ReviewsModeration } from "@/components/admin/reviews-moderation";
+import { confirmAction } from "@/components/confirm-dialog";
 import { useAuth } from "@/app/providers";
 import { useTabParam } from "@/lib/use-tab-param";
 import { useDebounced, usePageFor, useServerData } from "@/lib/use-server-page";
@@ -87,13 +88,30 @@ export default function UserManagement() {
   };
 
 
-  const handleRoleChange = async (id: string, newRole: string) => {
+  const handleRoleChange = async (id: string, newRole: string, name: string) => {
+    const ok = await confirmAction(
+      newRole === "TENANT"
+        ? {
+            title: `Make ${name} a tenant?`,
+            description:
+              "Their account becomes a tenant account that isn't verified yet. They sign in as a tenant, fill in their business details and upload the required documents. You then verify them in Tenant Monitoring.",
+            confirmLabel: "Make tenant",
+            destructive: false,
+          }
+        : {
+            title: `Change ${name} back to a customer?`,
+            description: "They lose their tenant dashboard. If they have a shop, it closes and its unit becomes available to others.",
+            confirmLabel: "Change to customer",
+          },
+    );
+    if (!ok) return;
     setIsProcessing(id);
     const { updateUserRoleAction } = await import("@/app/actions/auth");
     const res = await updateUserRoleAction(id, newRole, currentUser?.id);
     if (res.success) {
-      toast.success(`Role changed to ${roleLabel(newRole)}`);
+      toast.success(newRole === "TENANT" ? "Now a tenant, not verified yet. They were told what to fill in." : `Role changed to ${roleLabel(newRole)}`);
       patchUser(id, { role: newRole });
+      reload();
     } else {
       toast.error((res as any).error || "Couldn't change the role.");
     }
@@ -235,12 +253,13 @@ export default function UserManagement() {
                               </Link>
                             </p>
                           ) : item.role === "CUSTOMER" || item.role === "TENANT" ? (
+                            <>
                             <Select
                               aria-label={`Role of ${nameOf(item)}`}
                               value={item.role}
                               items={ROLE_ITEMS}
                               disabled={isProcessing === item.id}
-                              onValueChange={(v) => v && v !== item.role && handleRoleChange(item.id, v as string)}
+                              onValueChange={(v) => v && v !== item.role && handleRoleChange(item.id, v as string, nameOf(item))}
                               className="w-36"
                             >
                               {Object.entries(ROLE_ITEMS).map(([value, label]) => (
@@ -249,6 +268,10 @@ export default function UserManagement() {
                                 </Select.Option>
                               ))}
                             </Select>
+                            {item.role === "TENANT" && (!item.tenant || item.tenant.status === "PENDING") && (
+                              <p className="mt-1 text-xs text-kumo-warning">Not verified yet</p>
+                            )}
+                            </>
                           ) : (
                             <p className="text-sm text-kumo-default">{roleLabel(item.role)}</p>
                           )}

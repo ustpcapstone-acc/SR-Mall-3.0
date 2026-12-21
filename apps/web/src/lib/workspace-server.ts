@@ -5,6 +5,7 @@
  */
 import { cookies } from "next/headers";
 import { prisma } from "@srmall/database";
+import { startUnverifiedTenant } from "@/lib/unverified-tenant-server";
 import { AccessDenied, currentAccount } from "@/lib/auth-server";
 
 export const WORKSPACE_COOKIE = "srmall_ws";
@@ -94,10 +95,17 @@ export async function requireTenant() {
   if (!account || account.type !== "TENANT") throw new AccessDenied("Please sign in as a tenant.");
   if (account.isBlacklisted) throw new AccessDenied("Your account is restricted. Please contact the management office.");
   const staff = account.tenantStaff;
-  const tenant = await prisma.tenant.findUnique({
-    where: staff ? { id: staff.tenantId } : { userId: account.id },
-    select: { id: true, userId: true, shopName: true, status: true },
-  });
+  const read = () =>
+    prisma.tenant.findUnique({
+      where: staff ? { id: staff.tenantId } : { userId: account.id },
+      select: { id: true, userId: true, shopName: true, status: true },
+    });
+  let tenant = await read();
+  if (!tenant && !staff) {
+    // Made a tenant without a store record: they start unverified. Two pages may do this at once.
+    await startUnverifiedTenant(prisma, account.id).catch(() => {});
+    tenant = await read();
+  }
   if (!tenant) throw new AccessDenied("Tenant record not found. Please contact the management office.");
   return { ...tenant, staff };
 }

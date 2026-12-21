@@ -35,6 +35,9 @@ import { cancelInvitations, findAccountByEmail } from "@/lib/account-roles-serve
 import { guardEmailCheck } from "@/lib/login-guard";
 import { recordSiteTerms, siteTermsProblem } from "@/lib/site-terms-server";
 import { requestApprovedUnit } from "@/lib/approved-unit-server";
+import { UNNAMED_SHOP, detailsMissing } from "@/lib/unverified-tenant-server";
+import { AccessDenied } from "@/lib/auth-server";
+import { requireTenantOwner } from "@/lib/workspace-server";
 
 type Result =
   | { success: true; redirectTo: string; user: { id: string; name: string; email: string; role: string } | null }
@@ -254,3 +257,78 @@ export async function registerTenantAction(input: TenantApplication, acceptedTer
 }
 
 class Refused extends Error {}
+
+// ── A customer the mall office made a tenant (User Management) ───────────────
+
+type Business = Pick<TenantApplication, "companyName" | "shopName" | "category" | "phone" | "businessAddress">;
+const BUSINESS = { companyName: true, shopName: true, category: true, phone: true, businessAddress: true, status: true } as const;
+
+/** What a new tenant account still has to fill in, or null when nothing is missing. */
+export async function getMyBusinessDetailsAction(): Promise<{ success: true; data: Business | null } | { success: false; error: string }> {
+  try {
+    const owner = await requireTenantOwner();
+    const t = await prisma.tenant.findUniqueOrThrow({
+      where: { id: owner.id },
+      select: { ...BUSINESS, user: { select: { phone: true } } },
+    });
+    if (t.status !== "PENDING" || !detailsMissing(t)) return { success: true, data: null };
+    const unnamed = t.shopName === UNNAMED_SHOP;
+    return {
+      success: true,
+      data: {
+        companyName: t.companyName ?? "",
+        shopName: unnamed ? "" : t.shopName,
+        category: unnamed ? "" : t.category,
+        phone: t.phone ?? t.user.phone ?? "",
+        businessAddress: t.businessAddress ?? "",
+      },
+    };
+  } catch (error) {
+    if (error instanceof AccessDenied) return { success: false, error: error.message };
+    console.error("[BUSINESS_DETAILS]", error);
+    return { success: false, error: "Couldn't load your business details." };
+  }
+}
+
+/** Saves them with the same checks and agreement as "Become a tenant". */
+export async function saveMyBusinessDetailsAction(
+  input: Business,
+  acceptedTerms?: boolean,
+): Promise<{ success: true } | { success: false; error: string; fieldErrors?: StepErrors }> {
+  try {
+    const owner = await requireTenantOwner();
+    const a: Business = {
+      companyName: String(input?.companyName ?? "").trim(),
+      shopName: String(input?.shopName ?? "").trim(),
+      category: cleanCategory(input?.category, ""),
+      phone: String(input?.phone ?? "").trim(),
+      businessAddress: String(input?.businessAddress ?? "").trim(),
+    };
+    const fieldErrors = checkBusiness(a);
+    if (a.shopName === UNNAMED_SHOP) fieldErrors.shopName = "Enter the store name shoppers will see.";
+    if (Object.keys(fieldErrors).length) return { success: false, error: "Please fix the highlighted fields.", fieldErrors };
+    if (acceptedTerms !== true) return { success: false, error: TERMS_ERROR };
+
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: owner.userId }, select: { name: true, email: true } });
+    const agreement = await acceptanceData({ name: user.name || user.email, email: user.email }, "REGISTRATION");
+    await prisma.$transaction(async (tx) => {
+      const saved = await tx.tenant.updateMany({ where: { id: owner.id, status: "PENDING" }, data: a });
+      if (!saved.count) throw new Refused("Your account was already decided. Reload the page.");
+      await tx.termsAcceptance.create({ data: { ...agreement, userId: owner.userId } });
+    });
+    after(async () => {
+      const { notify } = await import("@/lib/notify");
+      await notify("NEW_TENANT_APPLICATION", {
+        roles: ["ADMIN"],
+        title: "New tenant filled in their details",
+        message: `${a.shopName} (${a.companyName}) filled in their business details. Verify the account once their required documents are in.`,
+        link: "/admindashboard/tenant-monitoring",
+      });
+    });
+    return { success: true };
+  } catch (error) {
+    if (error instanceof Refused || error instanceof AccessDenied) return { success: false, error: error.message };
+    console.error("[SAVE_BUSINESS_DETAILS]", error);
+    return { success: false, error: "Couldn't save your business details. Please try again." };
+  }
+}
