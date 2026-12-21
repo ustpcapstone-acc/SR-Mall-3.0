@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Banner, Button, Checkbox, Loader, cn } from "@cloudflare/kumo";
-import { Copy, UploadSimple } from "@phosphor-icons/react";
+import { Copy, DownloadSimple, UploadSimple } from "@phosphor-icons/react";
 import { toast } from "sonner";
 import { AdminDialog } from "@/components/admin/page-kit";
 import { submitDepositSlip } from "@/app/actions/finance";
@@ -21,6 +21,29 @@ async function copy(value: string, what: string) {
   } catch {
     // Browsers block copying on a plain http address.
     toast.error(`Couldn't copy. Type the ${what.toLowerCase()} instead.`);
+  }
+}
+
+/** Saves the QR picture, so it can be scanned from the gallery in a GCash or bank app. */
+async function downloadQr(way: QrPayment) {
+  const name = `SR-Mall-${way.method.replace(/[^a-z0-9]+/gi, "-")}-QR`;
+  try {
+    const res = await fetch(way.imageUrl);
+    if (!res.ok) throw new Error(String(res.status));
+    const blob = await res.blob();
+    const ext = blob.type.split("/")[1]?.replace("jpeg", "jpg") || "png";
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${name}.${ext}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch {
+    // The picture host may not allow downloads from this page: open it so it can be saved by hand.
+    window.open(way.imageUrl, "_blank", "noopener");
+    toast.info("The QR code opened in a new tab. Press and hold or right-click it to save it.");
   }
 }
 
@@ -142,9 +165,6 @@ export function ProofDialog({
             <p className="text-sm text-kumo-subtle">Amount to pay</p>
             <p className="text-2xl font-semibold tabular-nums text-kumo-default">{peso(amount)}</p>
           </div>
-          <Button size="sm" variant="secondary" icon={<Copy />} onClick={() => copy(amount.toFixed(2), "Amount")}>
-            Copy amount
-          </Button>
         </div>
 
         {!ways ? (
@@ -184,9 +204,12 @@ export function ProofDialog({
                   <dt className="sr-only">Account number</dt>
                   <dd className="text-lg font-semibold tabular-nums text-kumo-default wrap-anywhere">{way.accountNumber}</dd>
                 </dl>
-                <div className="flex justify-center">
+                <div className="flex flex-wrap justify-center gap-2">
                   <Button size="sm" variant="secondary" icon={<Copy />} onClick={() => copy(way.accountNumber, "Account number")}>
                     Copy number
+                  </Button>
+                  <Button size="sm" variant="secondary" icon={<DownloadSimple />} onClick={() => downloadQr(way)}>
+                    Download QR code
                   </Button>
                 </div>
               </div>
