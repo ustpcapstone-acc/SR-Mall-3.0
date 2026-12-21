@@ -15,12 +15,6 @@ import { canOpen } from "@/lib/permissions";
  */
 const CHOICES = [
   {
-    key: "renewal",
-    title: "A tenant is paying to renew their lease",
-    how: "On Renewals, choose the lease and press Record payment.",
-    href: "/admindashboard/renewals",
-  },
-  {
     key: "request",
     title: "A tenant is paying for a new space",
     how: "On Rent Requests, open the request and press Approve and send e-invoice.",
@@ -28,7 +22,7 @@ const CHOICES = [
   },
   {
     key: "bill",
-    title: "A tenant is paying an unpaid bill",
+    title: "A tenant is paying rent or another bill",
     how: "On Tenant Monitoring, open the tenant, go to the Payments tab and press Record payment on the bill.",
     href: "/admindashboard/tenant-monitoring",
   },

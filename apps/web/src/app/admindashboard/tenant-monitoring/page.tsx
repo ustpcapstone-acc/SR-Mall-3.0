@@ -1798,7 +1798,7 @@ export default function TenantMonitoring() {
                 <LeaseList tenant={selectedTenant} />
                 {selectedTenant.leaseEnding && (
                   <p className={cn("text-sm font-medium", selectedTenant.leaseEnding.days < 0 ? "text-kumo-danger" : "text-kumo-warning")}>
-                    {endingText(selectedTenant.leaseEnding)}, Unit {selectedTenant.leaseEnding.unitId}. Renew it on the Renewals page.
+                    {endingText(selectedTenant.leaseEnding)}, Unit {selectedTenant.leaseEnding.unitId}. It renews when its rent bill is paid.
                   </p>
                 )}
                 {docsNeedAction(selectedTenant) && (

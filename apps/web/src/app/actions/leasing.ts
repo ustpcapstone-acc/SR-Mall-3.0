@@ -980,21 +980,6 @@ async function sendRenewalNotices(out: Awaited<ReturnType<typeof renewLease>>) {
   await sendInvoiceNotice(out.lease.tenant.userId, out.invoice, out.lease.unitId);
 }
 
-export async function recordRenewalAction(leaseId: string, form: PaymentForm) {
-  try {
-    const staff = await requireStaffAny("leasing", "payments");
-    const pay = checkPayment(form);
-    const by = await staffActor(staff.id);
-    const audit = await auditor(staff.id);
-    const out = await prisma.$transaction((tx) => renewLease(tx, leaseId, pay, by, audit));
-    after(() => sendRenewalNotices(out));
-    revalidateLeasing();
-    return { success: true as const, invoiceId: out.invoice.id, paidThrough: out.newEnd.toISOString() };
-  } catch (e) {
-    return errorOf(e, "Couldn't record the renewal.");
-  }
-}
-
 /** Staff correct a mistake on an active lease: the paid-through date or the monthly rent. */
 export async function editLeaseAction(leaseId: string, form: LeaseEdit) {
   try {

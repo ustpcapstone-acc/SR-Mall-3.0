@@ -6,22 +6,17 @@ import { toast } from "sonner";
 import {
   editLeaseAction,
   listRenewalsAction,
-  recordRenewalAction,
   saveLeaseSettingsAction,
   type RenewalRow,
 } from "@/app/actions/leasing";
 import { useMyStaffAccess } from "@/lib/use-staff-access";
 import { STAGE_LABEL, UPCOMING_WINDOW_DAYS, addDays, daysUntil, peso, renewalStage, type LeaseSettingsData, type RenewalStage } from "@/lib/leasing";
-import { paidThroughAfter } from "@/lib/rent-bills";
 import { useServerData } from "@/lib/use-server-page";
 import { formatPHDate, phDayStart, toPHDateInput } from "@/lib/ph-date";
 import {
   DialogHeader,
   InvoiceButton,
-  PaymentFields,
   StatusText,
-  initialPayment,
-  toPaymentForm,
 } from "@/components/leasing/shared";
 import { EndLeaseDialog } from "@/components/leasing/end-lease-dialog";
 import { RecoverDialog } from "@/components/leasing/recover-dialog";
@@ -44,7 +39,6 @@ export default function RenewalsPage() {
   // Loads again every minute and on return to the tab, so counts stay current.
   const { data, error, reload } = useServerData(null, listRenewalsAction, null, { live: true });
   const [tab, setTab] = useState<Tab>("UPCOMING");
-  const [renewId, setRenewId] = useState<string | null>(null);
   const [endId, setEndId] = useState<string | null>(null);
   const [editId, setEditId] = useState<string | null>(null);
   const [recoverId, setRecoverId] = useState<string | null>(null);
@@ -64,7 +58,6 @@ export default function RenewalsPage() {
   }, [data]);
 
   const leases = data?.leases ?? [];
-  const renewing = leases.find((l) => l.id === renewId) ?? null;
   const ending = leases.find((l) => l.id === endId) ?? null;
   const editing = leases.find((l) => l.id === editId) ?? null;
   const recovering = leases.find((l) => l.id === recoverId) ?? null;
@@ -101,7 +94,8 @@ export default function RenewalsPage() {
         <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-kumo-default">Renewals</h1>
         <p className="mt-1 max-w-2xl text-sm text-kumo-subtle">
           Each lease is paid through a date. Tenants are reminded before it, get a grace period after it, and are removed
-          from the space automatically if they still have not paid when the grace period ends.
+          from the space automatically if they still have not paid when the grace period ends. A lease renews when its rent
+          bill is paid on Payments.
         </p>
       </header>
 
@@ -236,20 +230,13 @@ export default function RenewalsPage() {
                           Recover
                         </Button>
                       )}
-                      {l.status === "ACTIVE" && (
+                      {canLease && l.status === "ACTIVE" && (
                         <>
-                          {canLease && (
-                            <>
-                              <Button size="sm" variant="secondary-destructive" onClick={() => setEndId(l.id)}>
-                                End lease
-                              </Button>
-                              <Button size="sm" variant="secondary" onClick={() => setEditId(l.id)}>
-                                Edit
-                              </Button>
-                            </>
-                          )}
-                          <Button size="sm" variant="primary" onClick={() => setRenewId(l.id)}>
-                            Record payment
+                          <Button size="sm" variant="secondary-destructive" onClick={() => setEndId(l.id)}>
+                            End lease
+                          </Button>
+                          <Button size="sm" variant="secondary" onClick={() => setEditId(l.id)}>
+                            Edit
                           </Button>
                         </>
                       )}
@@ -261,21 +248,6 @@ export default function RenewalsPage() {
           </Table>
         </div>
       )}
-
-      <Dialog.Root open={!!renewing} onOpenChange={(o) => !o && setRenewId(null)}>
-        <Dialog size="lg" className="max-h-[90svh] w-[calc(100vw-1.5rem)] max-w-xl overflow-y-auto p-5 sm:p-7">
-          {renewing && (
-            <RenewForm
-              key={renewing.id}
-              lease={renewing}
-              onDone={() => {
-                setRenewId(null);
-                reload();
-              }}
-            />
-          )}
-        </Dialog>
-      </Dialog.Root>
 
       <Dialog.Root open={!!editing} onOpenChange={(o) => !o && setEditId(null)}>
         <Dialog size="base" className="max-h-[90svh] w-[calc(100vw-1.5rem)] max-w-md overflow-y-auto p-5 sm:p-7">
@@ -317,79 +289,6 @@ export default function RenewalsPage() {
         }}
       />
     </div>
-  );
-}
-
-function RenewForm({ lease, onDone }: { lease: RenewalRow; onDone: () => void }) {
-  const open = lease.openBill;
-  const extra = open ? Math.round((open.amount - open.months * lease.monthlyRent) * 100) / 100 : 0;
-  const [payment, setPayment] = useState(() => {
-    const start = initialPayment(open?.months ?? 1, lease.monthlyRent);
-    return open ? { ...start, amount: String(open.amount) } : start;
-  });
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [done, setDone] = useState<{ invoiceId: string; paidThrough: string } | null>(null);
-  const months = Number(payment.months) || 0;
-  // The same rule the server uses.
-  const newDate = months > 0 && months >= (open?.months ?? 0) ? paidThroughAfter(lease.endDate, months, open) : null;
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
-    setError(null);
-    const res = await recordRenewalAction(lease.id, toPaymentForm(payment));
-    setSaving(false);
-    if (!res.success) return setError(res.error);
-    toast.success(`Unit ${lease.unitId} renewed. The e-invoice was sent.`);
-    setDone({ invoiceId: res.invoiceId, paidThrough: res.paidThrough });
-  };
-
-  if (done) {
-    return (
-      <>
-        <DialogHeader title="Renewal recorded" />
-        <p className="text-sm text-kumo-default">
-          {lease.shopName} is paid through {formatPHDate(done.paidThrough)}, and the paid e-invoice was sent to them.
-        </p>
-        <div className="mt-5 flex justify-end gap-2">
-          <InvoiceButton invoiceId={done.invoiceId} label="Download e-invoice" size="base" />
-          <Button variant="primary" onClick={onDone}>
-            Done
-          </Button>
-        </div>
-      </>
-    );
-  }
-
-  return (
-    <>
-      <DialogHeader
-        title={`Renew Unit ${lease.unitId}`}
-        description={`${lease.shopName}, paid through ${formatPHDate(lease.endDate)}`}
-      />
-      <form onSubmit={submit} className="space-y-4">
-        {error && <Banner variant="error" description={error} />}
-        {open && (
-          <Banner
-            variant={open.checking ? "error" : "default"}
-            description={
-              open.checking
-                ? `A deposit slip is waiting for bill ${open.invoiceNumber}. Approve or reject it on Payments before recording a renewal.`
-                : `Bill ${open.invoiceNumber} for ${peso(open.amount)} was already sent. This payment settles it first.`
-            }
-          />
-        )}
-        <PaymentFields value={payment} onChange={setPayment} monthlyRent={lease.monthlyRent} monthsLabel="Months to add" extra={extra} />
-        {newDate && <p className="text-sm text-kumo-subtle">New paid-through date: {formatPHDate(newDate)}.</p>}
-        <div className="flex justify-end gap-2">
-          <Dialog.Close render={(props) => <Button {...props} variant="secondary">Cancel</Button>} />
-          <Button type="submit" variant="primary" loading={saving} disabled={open?.checking}>
-            Record and send e-invoice
-          </Button>
-        </div>
-      </form>
-    </>
   );
 }
 
