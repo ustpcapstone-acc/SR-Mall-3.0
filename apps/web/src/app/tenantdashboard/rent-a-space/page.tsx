@@ -81,7 +81,7 @@ export default function RentASpacePage() {
   const invoices = data.invoices.slice(page * INVOICES_PER_PAGE, (page + 1) * INVOICES_PER_PAGE);
 
   const cancel = async (id: string, held: boolean) => {
-    if (!(await confirmAction({ title: "Cancel this request?", description: held ? "This unit is held for you from your approved reservation. If you cancel, it becomes available to others." : "The mall office will no longer review it. You can send a new one later.", confirmLabel: "Cancel request", cancelLabel: "Keep request" }))) return;
+    if (!(await confirmAction({ title: "Cancel this request?", description: held ? "This unit is held for you. If you cancel, it becomes available to others." : "The mall office will no longer review it. You can send a new one later.", confirmLabel: "Cancel request", cancelLabel: "Keep request" }))) return;
     setBusyId(id);
     const res = await cancelRentRequestAction(id);
     setBusyId(null);
@@ -217,7 +217,7 @@ export default function RentASpacePage() {
                       <StatusText status={r.status} label={r.status === "PENDING" ? "Waiting for payment" : undefined} />
                       {r.held && (
                         <p className="max-w-xs text-xs text-kumo-subtle">
-                          Held for you from your approved reservation. Pay the first rent at the mall office to start your lease.
+                          Held for you. Pay the first rent at the mall office to start your lease.
                         </p>
                       )}
                       {r.adminComment && <p className="max-w-xs text-xs text-kumo-subtle">{r.adminComment}</p>}

@@ -35,16 +35,35 @@ export const approvedUnitOf = async (userId: string, db: Db = prisma) =>
   (await approvedUnits([userId], db)).get(userId) ?? null;
 
 /** Asks to rent the approved unit for its new tenant, once. The office approves it after the first payment. */
-export async function requestApprovedUnit(tx: Prisma.TransactionClient, tenantId: string, userId: string) {
+export async function requestApprovedUnit(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  userId: string,
+  note = "From the approved reservation. The unit is held for this tenant.",
+) {
   const unitId = await approvedUnitOf(userId, tx);
   if (!unitId) return null;
   const waiting = await tx.rentRequest.count({ where: { tenantId, unitId, status: "PENDING" } });
   if (!waiting) {
     await tx.rentRequest.create({
-      data: { tenantId, unitId, months: 12, note: "From the approved reservation. The unit is held for this tenant.", createdAt: systemNow() },
+      data: { tenantId, unitId, months: 12, note, createdAt: systemNow() },
     });
   }
   return unitId;
+}
+
+/**
+ * The unit staff chose while verifying or registering a tenant: held for them
+ * like an approved reservation, with a rent request that waits for the first
+ * payment. Only the lease made from it gives the tenant a shop in the unit.
+ */
+export async function giveChosenUnit(tx: Prisma.TransactionClient, tenantId: string, userId: string, unitId: string) {
+  const claimed = await tx.areaSlot.updateMany({
+    where: { unit_id: unitId, OR: [{ status: "AVAILABLE" }, { status: "OCCUPIED", tenant_id: userId }] },
+    data: { status: "OCCUPIED", tenant_id: userId },
+  });
+  if (!claimed.count) throw new Error(`Unit ${unitId} is not available any more. Choose another unit.`);
+  return requestApprovedUnit(tx, tenantId, userId, "Chosen by the mall office. The unit is held for this tenant.");
 }
 
 /** Puts the approved unit back on the list when its rent request is refused or cancelled. */

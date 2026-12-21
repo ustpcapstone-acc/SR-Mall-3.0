@@ -600,7 +600,9 @@ export default function TenantMonitoring() {
       const result = await approveTenantAction(tenantId, selectedUnitForApproval || undefined);
       if (result.success) {
         setToast({
-          msg: "Account verified. The tenant can now use the whole dashboard.",
+          msg: selectedUnitForApproval
+            ? `Account verified. Unit ${selectedUnitForApproval} is held for them. Approve it in Rent Requests with the first payment to start the lease.`
+            : "Account verified. The tenant can now use the whole dashboard.",
           type: "success",
         });
         setSelectedTenant(null);

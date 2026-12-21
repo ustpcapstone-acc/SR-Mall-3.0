@@ -30,7 +30,7 @@ import { resolveWorkspace } from "@/lib/workspace-server";
 import { AccessDenied, forgetAccount, type Account } from "@/lib/auth-server";
 import { documentCheck, type TenantDocument } from "@/lib/tenant-onboarding";
 import { askIncomingTenants } from "@/lib/incoming-documents-server";
-import { approvedUnitOf, approvedUnits, requestApprovedUnit } from "@/lib/approved-unit-server";
+import { approvedUnitOf, approvedUnits, giveChosenUnit } from "@/lib/approved-unit-server";
 import { toPHDateInput } from "@/lib/ph-date";
 import { systemNow } from "@/lib/clock";
 
@@ -726,7 +726,7 @@ export async function registerTenantAction(data: {
           ? await tx.tenant.findUnique({ where: { userId: found.id } })
           : await tx.tenant.create({ data: { userId: found.id, ...store, galleryUrls: [], products: [], createdAt: systemNow() } });
         // The lease still starts with the first payment, on Rent Requests.
-        await requestApprovedUnit(tx, tenant.id, found.id);
+        await giveChosenUnit(tx, tenant.id, found.id, data.unitId);
         return { user: { id: found.id }, tenant };
       }
       const newUser = await tx.user.create({
@@ -735,6 +735,7 @@ export async function registerTenantAction(data: {
       const newTenant = await tx.tenant.create({
         data: { userId: newUser.id, ...store, galleryUrls: [], products: [], createdAt: systemNow() },
       });
+      await giveChosenUnit(tx, newTenant.id, newUser.id, data.unitId);
       return { user: newUser, tenant: newTenant };
     });
     if (found) {
@@ -745,8 +746,8 @@ export async function registerTenantAction(data: {
     revalidatePath("/");
     revalidatePath("/admindashboard/tenant-monitoring");
 
-    // Occupy the slot after successful registration
-    await occupySlot(data.unitId);
+    revalidatePath("/admindashboard/space-manager");
+    revalidatePath("/admindashboard/rent-requests");
     await recordAudit(staff.id, {
       area: "TENANTS",
       action: "CREATED",
@@ -799,6 +800,7 @@ export async function approveTenantAction(tenantId: string, chosenUnit?: string)
     // An approved reservation is the shop's unit; without one, the unit staff chose (if any).
     const approvedUnit = await approvedUnitOf(tenant.userId);
     const unitId = approvedUnit ?? chosenUnit;
+    const givenUnit = unitId && unitId !== "PENDING_ASSIGNMENT" ? unitId : null;
     const fromCustomer = CUSTOMER_ROLES.includes(applicantRole);
     // Only a customer (or the tenant account made by the form) can be approved.
     if (!fromCustomer && applicantRole !== "TENANT") {
@@ -839,33 +841,30 @@ export async function approveTenantAction(tenantId: string, chosenUnit?: string)
         data: { role: "TENANT" },
       });
       if (!decided.count || !account.count) throw new Error("This application changed just now. Reload and try again.");
-      await requestApprovedUnit(tx, tenantId, tenant.userId);
+      if (givenUnit) await giveChosenUnit(tx, tenantId, tenant.userId, givenUnit);
       await tx.auditLog.create({ data: entry });
     });
     await cancelInvitations(tenant.userId);
     // Their customer session ends: the next sign-in is as a tenant.
     forgetAccount(tenant.userId);
 
-    if (unitId && unitId !== "PENDING_ASSIGNMENT") {
-      await occupySlot(unitId);
-    }
-
     revalidatePath("/admindashboard/tenant-monitoring");
     revalidatePath("/admindashboard/space-manager");
+    revalidatePath("/admindashboard/rent-requests");
     revalidatePath("/");
 
     const { notify } = await import("@/lib/notify");
     await notify("MERCHANT_APPLICATION_UPDATE", {
       recipients: [tenant.userId],
       title: `Your account is verified · ${tenant.shopName}`,
-      message: `The mall office checked your documents and verified your account${unitId && unitId !== "PENDING_ASSIGNMENT" ? `. Unit ${unitId} is yours` : ""}. ${fromCustomer ? "Sign in again as a tenant, with the same email and password." : "Your whole tenant dashboard is open now."} ${approvedUnit ? `Pay the first rent for Unit ${approvedUnit} at the mall office to start your lease.` : "You can rent a space and set up your storefront."}`,
+      message: `The mall office checked your documents and verified your account${givenUnit ? `. Unit ${givenUnit} is held for you` : ""}. ${fromCustomer ? "Sign in again as a tenant, with the same email and password." : "Your whole tenant dashboard is open now."} ${givenUnit ? `Pay the first rent for Unit ${givenUnit} at the mall office to start your lease.` : "You can rent a space and set up your storefront."}`,
       link: fromCustomer ? "/login?role=tenant" : "/tenantdashboard",
       email: false,
     });
 
     // Gmail Notification to User
-    const nextStep = approvedUnit
-      ? `pay the first rent for Unit ${approvedUnit} at the mall office to start your lease`
+    const nextStep = givenUnit
+      ? `pay the first rent for Unit ${givenUnit} at the mall office to start your lease`
       : "rent a space and set up your storefront";
     if (tenant.user && tenant.user.email) {
       try {
@@ -878,7 +877,7 @@ export async function approveTenantAction(tenantId: string, chosenUnit?: string)
             : `Hello ${tenant.user.name || "there"}, the mall office checked your documents and verified your account. Your whole tenant dashboard is open: ${nextStep}.`,
           details: [
             ["Shop", tenant.shopName],
-            ["Unit", unitId && unitId !== "PENDING_ASSIGNMENT" ? unitId : null],
+            ["Unit", givenUnit],
           ],
           link: fromCustomer ? "/login?role=tenant" : "/tenantdashboard",
           ctaLabel: fromCustomer ? "Sign in as a tenant" : "Open my dashboard",
@@ -1185,7 +1184,11 @@ export async function adminUpdateTenantAction(
         }
       }
       // 2. Occupy new slot
-      await occupySlot(data.unitId);
+      const newUnit = data.unitId;
+      const leased = await prisma.lease.count({ where: { tenantId, status: "ACTIVE" } });
+      if (leased || currentTenant.status !== "ACTIVE") await occupySlot(newUnit);
+      // Not renting yet: held for them, waiting for the first payment.
+      else await prisma.$transaction((tx) => giveChosenUnit(tx, tenantId, currentTenant.userId, newUnit));
     }
 
     // Handle Rent update if provided

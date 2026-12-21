@@ -288,7 +288,7 @@ function ReviewRequest({ request: r, onDone }: { request: RentRequestRow; onDone
           )}
           {r.held && (
             <p className="mt-3 text-sm text-kumo-default">
-              Held for this tenant by their approved reservation. Approve once they paid the first rent.
+              Held for this tenant. Approve once they paid the first rent.
             </p>
           )}
           {r.status === "PENDING" && r.space && r.space.status !== "AVAILABLE" && !r.held && (
